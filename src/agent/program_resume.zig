@@ -275,16 +275,22 @@ fn decode(scratch: *Scratch, value: []const u8) ?[]const u8 {
     if (len > scratch.bytes.len - scratch.used) return null;
     const out = scratch.bytes[scratch.used..][0..len];
     decoder.decode(out, value) catch return null;
-    const utf8 = std.unicode.Utf8View.init(out) catch return null;
-    var iter = utf8.iterator();
-    while (iter.nextCodepoint()) |codepoint| {
-        if (codepoint < 0x20 or (codepoint >= 0x7f and codepoint <= 0x9f)) return null;
-    }
+    if (!validText(out)) return null;
     scratch.used += len;
     return out;
 }
 
-fn validCommand(text: []const u8) bool {
+pub fn validText(text: []const u8) bool {
+    const utf8 = std.unicode.Utf8View.init(text) catch return false;
+    var iter = utf8.iterator();
+    while (iter.nextCodepoint()) |codepoint| {
+        if (codepoint < 0x20 or (codepoint >= 0x7f and codepoint <= 0x9f)) return false;
+    }
+    return true;
+}
+
+pub fn validCommand(text: []const u8) bool {
+    if (text.len == 0) return false;
     if (std.mem.indexOfScalar(u8, text, '=') != null) return false;
     if (text[0] == '/') return true;
     return text[0] != '-' and !std.mem.eql(u8, text, ".") and !std.mem.eql(u8, text, "..") and

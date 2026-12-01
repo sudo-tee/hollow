@@ -388,6 +388,9 @@ This is a real-window lifecycle smoke check, not pixel-level visual inspection o
 - Owner crashes, host reboots, and WSL shutdown do not preserve live processes.
   Linux owners can recover the saved layout with dead-pane placeholders instead.
   Press Enter in a placeholder to restart the original shell or command in its saved directory.
+- Linux owners can save authenticated OSC 7577 program resume reports from persistent panes.
+  Reports can contain command-line arguments and are stored in the owner's private session files.
+  Hollow does not yet execute the reported commands after recovery.
 - Windows-owned WSL keepalives are implemented; otherwise-idle spare-distro survival remains unqualified.
 - Native real-window lifecycle and same-protocol bundle replacement are qualified in private fixtures; permissive-launcher GUI owner startup, visual inspection, and historical version skew remain separate checks.
 

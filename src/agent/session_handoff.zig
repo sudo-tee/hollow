@@ -28,6 +28,7 @@ pub const PaneState = struct {
     /// Shell-reported foreground command; the VT snapshot does not carry it.
     foreground: []const u8 = "",
     recovered: ?struct { title: []const u8, cwd: []const u8 } = null,
+    program_resume: ?@import("resume_records.zig").Handoff = null,
 };
 
 pub const SessionState = struct {
