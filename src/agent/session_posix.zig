@@ -1569,7 +1569,7 @@ pub const Owner = struct {
         const uid = c.geteuid();
         var process: resume_process.Process = undefined;
         const clear = report.argv.len == 0;
-        try resume_process.inspect(report.pid, pane.pid, pane.master, uid, !clear and report.cwd == null, &process);
+        try resume_process.inspect(report.pid, pane.pid, pane.master, uid, if (clear) null else report.argv[0], !clear and report.cwd == null, &process);
         var times = pane.resume_times;
         if (!times.remember(report.pid, report.time, @divFloor(now, 1000))) return error.ResourceExhausted;
         if (clear) {
