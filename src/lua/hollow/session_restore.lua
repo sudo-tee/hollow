@@ -244,7 +244,7 @@ local function restore_domain(domain, entries, fallback)
     end
   end
 
-  local function attach(entry)
+  local function attach(entry, recover)
     local entry_key = key(domain, entry.id)
     if inflight[entry_key] then
       state.uncertain = true
@@ -255,7 +255,7 @@ local function restore_domain(domain, entries, fallback)
     busy(1)
     local ok = pcall(hollow.term.attach_session, entry.id, {
       domain = domain,
-      trace_intent = "restore",
+      trace_intent = recover and "recover" or "restore",
       on_complete = function(result)
         inflight[entry_key] = nil
         state.pending = state.pending - 1
@@ -309,6 +309,8 @@ local function restore_domain(domain, entries, fallback)
           M.forget(domain, entry.id)
         elseif session.open then
           state.restored = state.restored + 1
+        elseif session.state == "recoverable" then
+          attach(entry, true)
         elseif session.attached then
           elsewhere[#elsewhere + 1] = entry
         else

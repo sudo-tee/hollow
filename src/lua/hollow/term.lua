@@ -438,9 +438,10 @@ function M.setup(hollow, host_api)
       opts.trace_intent ~= nil
       and opts.trace_intent ~= "open"
       and opts.trace_intent ~= "restore"
+      and opts.trace_intent ~= "recover"
     then
       error(
-        "hollow.term.attach_session(session_id, opts) expects opts.trace_intent to be open or restore"
+        "hollow.term.attach_session(session_id, opts) expects opts.trace_intent to be open, restore, or recover"
       )
     end
     host_api.attach_session({

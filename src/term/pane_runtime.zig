@@ -658,6 +658,12 @@ pub const RuntimeContext = struct {
     }
 
     pub fn refreshTitle(self: *RuntimeContext, runtime: *GhosttyRuntime, fallback_title: []const u8, shell_command: []const u8) void {
+        if (self.term.pty) |*backend| {
+            if (backend.* == .session and backend.session.recovered and self.node.title.len > 0) {
+                self.node.title_dirty = false;
+                return;
+            }
+        }
         if (self.node.title_is_manual) {
             if (runtime.terminalTitle(self.allocator, self.term.terminal) catch null) |title| {
                 self.allocator.free(title);

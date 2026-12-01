@@ -309,6 +309,17 @@ describe("workspace switcher sessions", function()
     harness.assert_equal(#rows("session"), 0, "attached session should stay hidden")
   end)
 
+  it("recovers a selected on-disk session without prompting for takeover", function()
+    open_switcher()
+    complete_list("main", { { id = "s1", state = "recoverable", attached = false } })
+    local item = rows("session")[1]
+    harness.assert_equal(item.session_badge, "recoverable")
+    action("select")(item)
+    harness.assert_equal(#calls.confirm, 0)
+    harness.assert_equal(calls.attach[1].id, "s1")
+    harness.assert_equal(calls.attach[1].opts.trace_intent, "recover")
+  end)
+
   it("restores the row when an attach fails", function()
     open_switcher()
     complete_list("main", { { id = "s1", attached = false, open = false, panes = {} } })

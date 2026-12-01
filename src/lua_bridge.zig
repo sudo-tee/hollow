@@ -6477,7 +6477,7 @@ fn l_attach_session(state: *State) callconv(.c) c_int {
     if (ctx.app_callbacks) |cbs| {
         if (cbs.attach_session) |attach| {
             const intent_text = luaStringField(api, state, opts_idx, "trace_intent") orelse "open";
-            const intent: @import("agent/session_protocol.zig").AttachIntent = if (std.mem.eql(u8, intent_text, "restore")) .restore else .open;
+            const intent = std.meta.stringToEnum(@import("agent/session_protocol.zig").AttachIntent, intent_text) orelse .open;
             attach(cbs.app, session_id, domain_name, name, callback_ref, intent);
             return 0;
         }

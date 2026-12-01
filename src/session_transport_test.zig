@@ -556,6 +556,114 @@ test "updated connector preserves an old owner's live session and replaces it af
     try replaceOldOwner(true);
 }
 
+test "POSIX owner recovers the saved layout after SIGKILL and SIGTERM" {
+    const c = @import("posix_c");
+    for ([_]c_int{ c.SIGKILL, c.SIGTERM }) |signal| try recoverOwner(signal);
+}
+
+fn sessionReply(connection: *transport.Connection, request: p.Request) !std.json.Parsed(p.Reply) {
+    const id = try connection.request(request);
+    const message = try waitMessage(connection, .reply);
+    defer message.deinit();
+    const reply = try std.json.parseFromSlice(p.Reply, a, message.payload, .{ .ignore_unknown_fields = true, .allocate = .alloc_always, .max_value_len = p.control_limit });
+    errdefer reply.deinit();
+    try std.testing.expectEqual(id, reply.value.id);
+    return reply;
+}
+
+fn recoverOwner(signal: c_int) !void {
+    const c = @import("posix_c");
+    const path = std.testing.environ.getAlloc(a, "HOLLOW_TEST_AGENT") catch return error.SkipZigTest;
+    defer a.free(path);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(io.get(), ".", a);
+    defer a.free(dir);
+    const runtime_env = try std.fmt.allocPrint(a, "HOLLOW_SESSION_DIR={s}/socket", .{dir});
+    defer a.free(runtime_env);
+    const state_env = try std.fmt.allocPrint(a, "XDG_STATE_HOME={s}", .{dir});
+    defer a.free(state_env);
+    const options: transport.Options = .{
+        .connector = .{ .argv = &.{ "/usr/bin/env", runtime_env, state_env } },
+        .agent = .{ .path = path },
+        .ghostty_identity = "test",
+    };
+    defer {
+        if (transport.Connection.create(a, io.get(), options)) |cleanup| {
+            defer cleanup.destroy();
+            if (sessionReply(cleanup, .{ .id = 0, .op = .kill_server })) |reply| reply.deinit() else |_| {}
+            waitEnded(cleanup) catch {};
+        } else |_| {}
+    }
+    const first = try transport.Connection.create(a, io.get(), options);
+    defer first.destroy();
+    const first_welcome = try waitMessage(first, .welcome);
+    defer first_welcome.deinit();
+    const old = try p.parse(p.Welcome, a, first_welcome.payload);
+    defer old.deinit();
+    const spawn: p.Spawn = .{
+        .argv = &.{ "/bin/sh", "-c", "printf 'recovery-shell\\n'; read -r ignored" },
+        .cwd = dir,
+        .shell_integration = false,
+        .close_on_exit = true,
+    };
+    const created = try sessionReply(first, .{ .id = 0, .op = .create, .spawn = spawn });
+    defer created.deinit();
+    const session = created.value.session.?;
+    try waitShellOutput(first, "recovery-shell");
+    const added = try sessionReply(first, .{ .id = 0, .op = .spawn, .spawn = spawn });
+    defer added.deinit();
+    const saved = try sessionReply(first, .{ .id = 0, .op = .layout, .revision = added.value.revision.?, .layout = "saved-layout" });
+    defer saved.deinit();
+    try std.testing.expect(saved.value.ok);
+    try std.testing.expectEqual(@as(c_int, 0), c.kill(@intCast(old.value.owner_pid), signal));
+    try waitEnded(first);
+
+    const corrupt_rel = "hollow/sessions/00000000000000000000000000000001.json";
+    try tmp.dir.writeFile(io.get(), .{ .sub_path = corrupt_rel, .data = "{\"unexpected\":true}" });
+    const corrupt_path = try std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ dir, corrupt_rel }, 0);
+    defer a.free(corrupt_path);
+    try std.testing.expectEqual(@as(c_int, 0), c.chmod(corrupt_path.ptr, 0o600));
+    const second = try transport.Connection.create(a, io.get(), options);
+    defer second.destroy();
+    const second_welcome = try waitMessage(second, .welcome);
+    defer second_welcome.deinit();
+    const restarted = try p.parse(p.Welcome, a, second_welcome.payload);
+    defer restarted.deinit();
+    try std.testing.expect(old.value.host.len != 0);
+    try std.testing.expectEqualStrings(old.value.host, restarted.value.host);
+    const listed = try sessionReply(second, .{ .id = 0, .op = .list });
+    defer listed.deinit();
+    try std.testing.expectEqual(@as(usize, 1), listed.value.sessions.?.len);
+    try std.testing.expectEqualStrings("recoverable", listed.value.sessions.?[0].state.?);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io.get(), corrupt_rel, .{}));
+    const recovered = try sessionReply(second, .{ .id = 0, .op = .recover, .session = session.id });
+    defer recovered.deinit();
+    const restored = recovered.value.session.?;
+    try std.testing.expectEqualStrings(session.id, restored.id);
+    try std.testing.expectEqualStrings("saved-layout", restored.layout);
+    try std.testing.expectEqual(@as(usize, 2), restored.panes.len);
+    for (restored.panes, [_]u32{ session.panes[0].id, added.value.pane.? }) |pane, id| {
+        try std.testing.expectEqual(id, pane.id);
+        try std.testing.expectEqual(@as(?i32, p.restarted_exit), pane.exit);
+        try std.testing.expectEqualStrings(dir, pane.cwd);
+        try std.testing.expect(!pane.close_on_exit);
+    }
+    const duplicate = try sessionReply(second, .{ .id = 0, .op = .recover, .session = session.id });
+    defer duplicate.deinit();
+    try std.testing.expectEqualStrings("SessionNotFound", duplicate.value.@"error".?);
+    const resumed = try sessionReply(second, .{ .id = 0, .op = .respawn, .pane = restored.panes[0].id });
+    defer resumed.deinit();
+    try std.testing.expect(resumed.value.ok and resumed.value.close_on_exit.?);
+    try waitShellOutput(second, "recovery-shell");
+    const killed = try sessionReply(second, .{ .id = 0, .op = .kill, .session = session.id });
+    defer killed.deinit();
+    try std.testing.expect(killed.value.ok);
+    const recovered_rel = try std.fmt.allocPrint(a, "hollow/sessions/{s}.json", .{session.id});
+    defer a.free(recovered_rel);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io.get(), recovered_rel, .{}));
+}
+
 fn replaceOldOwner(active: bool) !void {
     const path = std.testing.environ.getAlloc(a, "HOLLOW_TEST_AGENT") catch return error.SkipZigTest;
     defer a.free(path);

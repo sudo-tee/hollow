@@ -356,7 +356,11 @@ pub const Controller = struct {
                     if (entry.respawn_request != parsed.value.id) continue;
                     // Revive before any new output is read; the reply precedes it.
                     if (parsed.value.ok) if (entry.node) |node| {
-                        node.content.terminal.pty.?.session.status = null;
+                        const backend = &node.content.terminal.pty.?.session;
+                        backend.status = null;
+                        if (backend.recovered) node.title_dirty = true;
+                        backend.recovered = false;
+                        if (parsed.value.close_on_exit) |policy| backend.close_on_exit = policy;
                     };
                     break;
                 };

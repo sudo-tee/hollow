@@ -179,6 +179,7 @@ pub const Owner = struct {
             },
             .transfer => try self.transferTab(client, req),
             .hold_wsl => return error.Unsupported, // Native transport owns WSL pins.
+            .recover => return error.Unsupported,
             .list => {
                 const infos = try temp.alloc(p.SessionInfo, self.count);
                 for (self.sessions[0..self.count], infos) |s, *entry| entry.* = try info(temp, s);
