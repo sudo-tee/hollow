@@ -48,3 +48,11 @@ Unknown flags, positional arguments after the command prefix, and the `--` separ
 
 Rules may remove words but cannot add or reorder them.
 An unmatched or refused record is not executed.
+
+## Recovery event
+
+`workspace:resumed` reports `workspace_id`, `session_id`, and a `panes` array with `{ owner_pane_id, outcome }` for each pane.
+The outcome is `placeholder` when no program was approved, `launch_queued` when the owner started the shell and handed it the command, or `launch_failed` when the owner could not prepare the launch.
+Older owners that do not report outcomes produce `unknown`.
+`launch_queued` does not mean the program started successfully; shell integration still needs to run it at the first prompt.
+The event does not include command arguments.

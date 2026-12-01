@@ -184,6 +184,7 @@
 ---| "workspace:new"
 ---| "workspace:changed"
 ---| "workspace:closed"
+---| "workspace:resumed"
 ---| "session:handoff"
 ---| "session:notice"
 ---| "session:takeover"
@@ -242,6 +243,7 @@
 ---@field ["workspace:new"] { workspace: HollowWorkspace, index: integer }
 ---@field ["workspace:changed"] { workspace: HollowWorkspace, index: integer }
 ---@field ["workspace:closed"] { name?: string, session_id?: string, session_host?: string, session_ended?: boolean } `session_ended` is true only when the owner ended the session, false when just this client's views closed
+---@field ["workspace:resumed"] { workspace_id: integer, session_id: string, panes: HollowResumePaneOutcome[] }
 ---@field ["session:handoff"] { from: string, to: string, ok: boolean } The persistent-session owner replaced its runtime in place (`ok`), or the attempt failed and `from` kept serving; builds are 12-digit IDs
 ---@field ["session:notice"] { id: integer, close?: boolean, connecting?: boolean, level?: HollowNotifyLevel, title?: string, message?: string } A persistent-session connect or failure notice changed; `close` events carry only `id`. Call `host_api.activate_session_notice(id)` to cancel a connect or dismiss a failure
 ---@field ["session:takeover"] { workspace_id: integer, phase: "none"|"idle"|"confirming"|"connecting"|"failed", reason?: string } The active workspace's session moved to another window (`phase` other than `"none"`) and its reclaim progressed; `reason` names a failure
@@ -2011,6 +2013,10 @@ function term.attach_session(session_id, opts) end
 ---@field pane integer Owner pane ID
 ---@field record string Owner-provided record fingerprint
 ---@field argv string[] Approved subsequence of the original argv (internal recovery use)
+
+---@class HollowResumePaneOutcome
+---@field owner_pane_id integer Owner pane ID, not the GUI pane ID
+---@field outcome "placeholder"|"launch_queued"|"launch_failed"|"unknown"
 
 ---@class HollowSessionPaneInfo
 ---@field id integer Owner pane id

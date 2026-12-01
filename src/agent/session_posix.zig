@@ -938,7 +938,7 @@ pub const Owner = struct {
             .list => {
                 self.expireRecovery();
                 var list: std.ArrayList(p.SessionInfo) = .empty;
-                for (self.sessions.items) |s| if (!s.meta.ended) try list.append(arena, try self.info(arena, s));
+                for (self.sessions.items) |s| if (!s.meta.ended) try list.append(arena, try self.info(arena, s, null));
                 for (self.recoverable[0..self.recoverable_len]) |*entry| {
                     if (self.findSession(&entry.id) != null) continue;
                     try list.append(arena, .{ .id = &entry.id, .revision = entry.revision, .attached = false, .state = "recoverable" });
@@ -954,16 +954,17 @@ pub const Owner = struct {
                 // a process whose create request is then rejected.
                 if (req.layout) |layout| try s.meta.setInitialLayout(self.a, layout);
                 _ = try self.spawnPane(s, req.spawn orelse .{}, false);
-                self.attach(client, s, req.id, &.{});
+                self.attach(client, s, req.id, &.{}, null);
             },
             .attach => {
                 const s = self.findSession(req.session orelse return error.MissingSession) orelse return error.SessionNotFound;
-                self.attach(client, s, req.id, req.panes);
+                self.attach(client, s, req.id, req.panes, null);
             },
             .recover => {
-                const s = try self.recoverSession(arena, req.session orelse return error.MissingSession, req.resume_approvals orelse &.{});
+                const approvals = req.resume_approvals orelse &.{};
+                const s = try self.recoverSession(arena, req.session orelse return error.MissingSession, approvals);
                 s.meta.creator = client.trace_identity;
-                self.attach(client, s, req.id, req.panes);
+                self.attach(client, s, req.id, req.panes, approvals);
             },
             .resume_candidates => {
                 const candidates = try self.resumeCandidates(arena, req.session orelse return error.MissingSession);
@@ -1030,7 +1031,7 @@ pub const Owner = struct {
         }
     }
 
-    fn info(self: *Owner, arena: std.mem.Allocator, s: *Session) !p.SessionInfo {
+    fn info(self: *Owner, arena: std.mem.Allocator, s: *Session, approvals: ?[]const p.ResumeApproval) !p.SessionInfo {
         _ = self;
         var panes: std.ArrayList(p.PaneInfo) = .empty;
         for (s.panes.items) |pane| if (!pane.removed) try panes.append(arena, .{
@@ -1043,8 +1044,15 @@ pub const Owner = struct {
             .exit = pane.status,
             .close_on_exit = pane.recovered == null and pane.close_on_exit,
             .recovered = if (pane.recovered != null) true else null,
+            .resume_outcome = if (approvals) |approved| recoveryOutcome(pane, approved) else null,
         });
         return .{ .id = &s.meta.id, .attached = s.client != null, .revision = s.meta.revision, .layout = s.meta.layout, .panes = panes.items };
+    }
+
+    fn recoveryOutcome(pane: *const Pane, approvals: []const p.ResumeApproval) p.ResumeOutcome {
+        if (pane.pending_resume != null) return .launch_queued;
+        for (approvals) |approval| if (approval.pane == pane.id) return .launch_failed;
+        return .placeholder;
     }
 
     fn transferTab(self: *Owner, client: *Client, request: p.Request) !void {
@@ -1086,7 +1094,7 @@ pub const Owner = struct {
 
     /// Attach with take-over: the reply carries the session, then each pane
     /// gets a snapshot (see `serveSnapshots`) and live output resumes.
-    fn attach(self: *Owner, client: *Client, s: *Session, id: u64, sizes: []const p.PaneSize) void {
+    fn attach(self: *Owner, client: *Client, s: *Session, id: u64, sizes: []const p.PaneSize, approvals: ?[]const p.ResumeApproval) void {
         s.meta.offer = null;
         if (client.session) |old| if (old != s) self.detach(client, old);
         if (attachment.link(client, s)) |other| {
@@ -1102,7 +1110,7 @@ pub const Owner = struct {
         defer arena_state.deinit();
         // Existing edge: metadata OOM can reject after spawn/takeover. Keep
         // this ordering here; transactional attachment admission is separate.
-        const session_info = self.info(arena_state.allocator(), s) catch return self.replyError(client, id, error.OutOfMemory);
+        const session_info = self.info(arena_state.allocator(), s, approvals) catch return self.replyError(client, id, error.OutOfMemory);
         self.reply(client, .{ .id = id, .session = session_info });
         if (client.dead) return;
         for (s.panes.items) |pane| if (!pane.removed) {
@@ -1306,7 +1314,9 @@ pub const Owner = struct {
             s.meta.next_pane = @max(s.meta.next_pane, @as(u64, pane.id) + 1);
         }
         if (launches.items.len != approvals.len) return error.InvalidResumeApproval;
-        var session_info = try self.info(arena, s);
+        // Approved panes serialize as launch_failed here, the same width as
+        // launch_queued once the owner has started their shells.
+        var session_info = try self.info(arena, s, approvals);
         session_info.attached = true;
         const reply_bytes = try p.stringify(arena, p.Reply{ .id = std.math.maxInt(u64), .session = session_info });
         if (reply_bytes.len > p.control_limit) return error.PayloadTooLarge;

@@ -327,6 +327,7 @@ pub fn pump(app: *App) void {
                 pending.connection = null; // Ownership now belongs to App controller.
                 const callback_ref = pending.callback_ref;
                 const generation = pending.lua_generation;
+                const recovering = pending.operation.request.op == .recover;
                 app.session_opens[index] = null;
                 app.session_open_count -= 1;
                 pending.destroy();
@@ -338,6 +339,13 @@ pub fn pump(app: *App) void {
                         break;
                     }
                 };
+                if (recovering and workspace_index != null) {
+                    app.emitLuaBuiltInEvent("workspace:resumed", .{ .workspace_resumed = .{
+                        .workspace_id = workspace_id,
+                        .session_id = info.id,
+                        .panes = info.panes,
+                    } });
+                }
                 complete(app, callback_ref, generation, workspace_index);
             },
         }
@@ -402,7 +410,7 @@ fn mockConnection(a: std.mem.Allocator) !*transport.Connection {
         connection.client.deinit();
         connection.arena.deinit();
     }
-    const welcome = try p.stringify(a, p.Welcome{ .ghostty = "test", .snapshot = .binary, .owner_pid = 1 });
+    const welcome = try p.stringify(a, p.Welcome{ .ghostty = "test", .snapshot = .binary, .owner_pid = 1, .features = &.{"recover"} });
     defer a.free(welcome);
     try connection.client.receive(p.header(.welcome, 0, welcome.len), welcome);
     return connection;
@@ -510,6 +518,58 @@ test "session borrowers reclaim confirms then replaces in place or preserves the
             try std.testing.expectEqual(@as(?anyerror, if (mode == 1) error.Rejected else error.SessionHostChanged), current.session_reclaim_error);
             try std.testing.expect(connection.client.nextWrite() == null);
         }
+    }
+}
+
+test "session borrowers workspace resumed emits only after explicit recovery" {
+    const a = std.testing.allocator;
+    for ([_]p.Op{ .recover, .attach }) |op| {
+        const app = try a.create(App);
+        defer a.destroy(app);
+        app.* = App.init(a);
+        defer app.deinit();
+        app.ghostty = try @import("../term/ghostty.zig").Runtime.init(a, null);
+        app.mux = @import("../mux.zig").Mux.init(a);
+        app.lua = try @import("../lua_bridge.zig").Runtime.initForTests(a, &app.config);
+        const lua = &app.lua.?;
+        try lua.runString(
+            \\events = {}
+            \\hollow = { _emit_builtin_event = function(name, payload)
+            \\  if name == "workspace:resumed" then events[#events + 1] = payload end
+            \\end }
+        );
+        const pending = try Pending.prepareWithInput(a, .{ .id = 0, .op = op, .session = "saved" }, "guest", null, no_ref, lua.generation, 1, null);
+        app.session_opens[0] = pending;
+        app.session_open_count = 1;
+        const connection = try mockConnection(a);
+        pending.connection = connection;
+        pending.operation.bind(connection);
+        pump(app);
+        try lua.runString("assert(#events == 0)");
+        const outgoing = connection.client.nextWrite().?;
+        defer outgoing.deinit();
+        const request = try p.parse(p.Request, a, outgoing.payload);
+        defer request.deinit();
+        const body = try p.stringify(a, p.Reply{ .id = request.value.id, .session = .{
+            .id = "saved",
+            .attached = true,
+            .revision = 2,
+            .panes = &.{
+                .{ .id = 7, .cols = 80, .rows = 24, .resume_outcome = .launch_queued, .cwd = "/not-in-event" },
+                .{ .id = 8, .cols = 80, .rows = 24 },
+            },
+        } });
+        defer a.free(body);
+        try connection.client.receive(p.header(.reply, 0, body.len), body);
+        pump(app);
+        try std.testing.expect(app.mux.?.activeWorkspace() != null);
+        try lua.runString(if (op == .recover)
+            \\assert(#events == 1 and events[1].session_id == "saved" and events[1].workspace_id)
+            \\local panes = events[1].panes
+            \\assert(#panes == 2 and panes[1].owner_pane_id == 7 and panes[1].outcome == "launch_queued")
+            \\assert(panes[1].cwd == nil and panes[1].argv == nil and panes[2].outcome == "unknown")
+        else
+            "assert(#events == 0)");
     }
 }
 

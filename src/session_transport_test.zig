@@ -734,6 +734,7 @@ test "POSIX owner validates and persists OSC 7577 across handoff without saving 
     defer recovered.deinit();
     try std.testing.expect(recovered.value.ok);
     try std.testing.expectEqual(@as(?i32, p.restarted_exit), recovered.value.session.?.panes[0].exit);
+    try std.testing.expectEqual(p.ResumeOutcome.placeholder, recovered.value.session.?.panes[0].resume_outcome.?);
     try expectRecordCount(tmp.dir, state_path, pane, 1);
 }
 
@@ -849,6 +850,7 @@ test "approved recovery runs literal argv once after Bash startup" {
     } });
     defer recovered.deinit();
     try std.testing.expect(recovered.value.ok);
+    try std.testing.expectEqual(p.ResumeOutcome.launch_queued, recovered.value.session.?.panes[0].resume_outcome.?);
     try waitShellOutput(second, "RESUME_COMMAND_RAN");
     const ran = try tmp.dir.readFileAlloc(io.get(), "ran", a, .limited(1024));
     defer a.free(ran);
