@@ -649,6 +649,200 @@ fn sessionReply(connection: *transport.Connection, request: p.Request) !std.json
     return reply;
 }
 
+const report_script =
+    \\umask 077
+    \\printf '%s' "${OSC7577_TOKEN-}" > "token-$PROBE"
+    \\printf 'RESUME_READY\n'
+    \\while read -r mode pid time; do
+    \\  case "$mode" in
+    \\    quit) exit 0 ;;
+    \\    clear) command=clear=1 ;;
+    \\    invalid) command=argv=Li9iaW4 ;;
+    \\    *) command=argv=c2g=,LS1yZXN1bWU= ;;
+    \\  esac
+    \\  if [ "$pid" = self ]; then pid=$$; fi
+    \\  fields="pid=$pid:time=$time:$command"
+    \\  token=${OSC7577_TOKEN-}
+    \\  if [ "$mode" = wrongmac ]; then token=bad-token; fi
+    \\  hash=$(printf '%s:%s' "$fields" "$token" | /usr/bin/sha256sum)
+    \\  printf '\033]7577;%s:mac=%s\007RESUME_DONE\n' "$fields" "${hash%% *}"
+    \\done
+    \\
+;
+
+test "POSIX owner validates and persists OSC 7577 across handoff without saving its token" {
+    const c = @import("posix_c");
+    std.Io.Dir.accessAbsolute(io.get(), "/usr/bin/sha256sum", .{}) catch return error.SkipZigTest;
+    const path = std.testing.environ.getAlloc(a, "HOLLOW_TEST_AGENT") catch return error.SkipZigTest;
+    defer a.free(path);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(io.get(), ".", a);
+    defer a.free(dir);
+    try tmp.dir.writeFile(io.get(), .{ .sub_path = "probe.sh", .data = report_script });
+    const older = try oldAgent(path, dir);
+    defer a.free(older);
+    const runtime_env = try std.fmt.allocPrint(a, "HOLLOW_SESSION_DIR={s}/socket", .{dir});
+    defer a.free(runtime_env);
+    const state_env = try std.fmt.allocPrint(a, "XDG_STATE_HOME={s}", .{dir});
+    defer a.free(state_env);
+    const options: transport.Options = .{
+        .connector = .{ .argv = &.{ "/usr/bin/env", runtime_env, state_env, "OSC7577_TOKEN=inherited-from-login" } },
+        .agent = .{ .path = path },
+        .ghostty_identity = "test",
+        .upgrade = "handoff",
+    };
+    var old_options = options;
+    old_options.agent.path = older;
+    defer {
+        if (transport.Connection.create(a, io.get(), options)) |cleanup| {
+            defer cleanup.destroy();
+            if (sessionReply(cleanup, .{ .id = 0, .op = .kill_server })) |reply| reply.deinit() else |_| {}
+            waitEnded(cleanup) catch {};
+        } else |_| {}
+    }
+    const first = try transport.Connection.create(a, io.get(), old_options);
+    defer first.destroy();
+    const welcome_before = try waitMessage(first, .welcome);
+    defer welcome_before.deinit();
+    var spawn: p.Spawn = .{
+        .argv = &.{ "/bin/sh", "probe.sh" },
+        .cwd = dir,
+        .shell_integration = false,
+        .resume_allow_root = true,
+        .env = &.{ .{ .key = "PROBE", .value = "one" }, .{ .key = "OSC7577_TOKEN", .value = "injected-by-client" } },
+    };
+    const created = try sessionReply(first, .{ .id = 0, .op = .create, .spawn = spawn });
+    defer created.deinit();
+    try std.testing.expect(created.value.ok);
+    const session = created.value.session.?;
+    const pane = session.panes[0].id;
+    try waitShellOutput(first, "RESUME_READY");
+    const token_one = try tmp.dir.readFileAlloc(io.get(), "token-one", a, .limited(100));
+    defer a.free(token_one);
+    try std.testing.expect(@import("agent/program_resume.zig").validToken(token_one));
+
+    spawn.env = &.{.{ .key = "PROBE", .value = "two" }};
+    const added = try sessionReply(first, .{ .id = 0, .op = .spawn, .spawn = spawn });
+    defer added.deinit();
+    try std.testing.expect(added.value.ok);
+    try waitShellOutput(first, "RESUME_READY");
+    const token_two = try tmp.dir.readFileAlloc(io.get(), "token-two", a, .limited(100));
+    defer a.free(token_two);
+    try std.testing.expect(@import("agent/program_resume.zig").validToken(token_two));
+    try std.testing.expect(!std.mem.eql(u8, token_one, token_two));
+    spawn.env = &.{ .{ .key = "PROBE", .value = "disabled" }, .{ .key = "OSC7577_TOKEN", .value = "injected-by-client" } };
+    spawn.resume_enabled = false;
+    const disabled = try sessionReply(first, .{ .id = 0, .op = .spawn, .spawn = spawn });
+    defer disabled.deinit();
+    try std.testing.expect(disabled.value.ok);
+    try waitShellOutput(first, "RESUME_READY");
+    const no_token = try tmp.dir.readFileAlloc(io.get(), "token-disabled", a, .limited(100));
+    defer a.free(no_token);
+    try std.testing.expectEqual(@as(usize, 0), no_token.len);
+
+    const state_path = try std.fmt.allocPrint(a, "hollow/sessions/{s}.json", .{session.id});
+    defer a.free(state_path);
+    const now = c.time(null);
+    var foreign_pid: [16]u8 = undefined;
+    try sendReport(first, pane, "valid", try std.fmt.bufPrint(&foreign_pid, "{d}", .{c.getpid()}), now);
+    try expectRecordCount(tmp.dir, state_path, pane, 0);
+    try sendReport(first, pane, "valid", "self", now);
+    {
+        const file = try tmp.dir.readFileAlloc(io.get(), state_path, a, .limited(1024 * 1024));
+        defer a.free(file);
+        for ([_][]const u8{ token_one, token_two, "OSC7577_TOKEN", "injected-by-client", "inherited-from-login" }) |needle| {
+            try std.testing.expect(std.mem.indexOf(u8, file, needle) == null);
+        }
+        const parsed = try parseResumeState(file);
+        defer parsed.deinit();
+        const records = stateRecords(parsed.value, pane);
+        try std.testing.expectEqual(@as(usize, 1), records.len);
+        const record = records[0];
+        try std.testing.expectEqualStrings("sh", record.argv[0]);
+        try std.testing.expectEqualStrings("--resume", record.argv[1]);
+        try std.testing.expectEqualStrings(dir, record.cwd);
+        try std.testing.expect(!record.reported_cwd and record.start_time != 0 and record.foreground);
+    }
+    try sendReport(first, pane, "wrongmac", "self", now);
+    try expectRecordCount(tmp.dir, state_path, pane, 1);
+
+    const second = try transport.Connection.create(a, io.get(), options);
+    defer second.destroy();
+    const welcome_after = try waitMessage(second, .welcome);
+    defer welcome_after.deinit();
+    const welcomed = try p.parse(p.Welcome, a, welcome_after.payload);
+    defer welcomed.deinit();
+    try std.testing.expect(welcomed.value.handoff.?.ok);
+    const attached = try sessionReply(second, .{ .id = 0, .op = .attach, .session = session.id });
+    defer attached.deinit();
+    try std.testing.expect(attached.value.ok);
+    try expectRecordCount(tmp.dir, state_path, pane, 1);
+    try sendReport(second, pane, "invalid", "self", now - 1);
+    try expectRecordCount(tmp.dir, state_path, pane, 1);
+    try sendReport(second, pane, "invalid", "self", now);
+    try expectRecordCount(tmp.dir, state_path, pane, 0);
+    try sendReport(second, pane, "valid", "self", now);
+    try expectRecordCount(tmp.dir, state_path, pane, 1);
+    try sendReport(second, pane, "clear", "self", now);
+    try expectRecordCount(tmp.dir, state_path, pane, 0);
+    try sendReport(second, pane, "valid", "self", now);
+    try second.send(.input, pane, "quit\n");
+    const exited = try waitMessage(second, .exit);
+    defer exited.deinit();
+    try expectRecordCount(tmp.dir, state_path, pane, 1); // still within the exit grace window
+    const respawned = try sessionReply(second, .{ .id = 0, .op = .respawn, .pane = pane });
+    defer respawned.deinit();
+    try std.testing.expect(respawned.value.ok);
+    try waitShellOutput(second, "RESUME_READY");
+    const new_token = try tmp.dir.readFileAlloc(io.get(), "token-one", a, .limited(100));
+    defer a.free(new_token);
+    try std.testing.expect(@import("agent/program_resume.zig").validToken(new_token));
+    try std.testing.expect(!std.mem.eql(u8, token_one, new_token));
+    try expectRecordCount(tmp.dir, state_path, pane, 0);
+
+    try sendReport(second, pane, "valid", "self", now);
+    try std.testing.expectEqual(@as(c_int, 0), c.kill(@intCast(welcomed.value.owner_pid), c.SIGKILL));
+    try waitEnded(second);
+    const third = try transport.Connection.create(a, io.get(), options);
+    defer third.destroy();
+    const welcome_recovery = try waitMessage(third, .welcome);
+    defer welcome_recovery.deinit();
+    const recovered = try sessionReply(third, .{ .id = 0, .op = .recover, .session = session.id });
+    defer recovered.deinit();
+    try std.testing.expect(recovered.value.ok);
+    try std.testing.expectEqual(@as(?i32, p.restarted_exit), recovered.value.session.?.panes[0].exit);
+    try expectRecordCount(tmp.dir, state_path, pane, 1);
+}
+
+const ResumeData = @import("agent/resume_records.zig").Data;
+const ResumeStateInspect = struct {
+    panes: []const struct { id: u32, resume_records: ?[]const ResumeData = null },
+};
+
+fn parseResumeState(bytes: []const u8) !std.json.Parsed(ResumeStateInspect) {
+    return std.json.parseFromSlice(ResumeStateInspect, a, bytes, .{ .ignore_unknown_fields = true });
+}
+
+fn stateRecords(state: ResumeStateInspect, id: u32) []const ResumeData {
+    for (state.panes) |pane| if (pane.id == id) return pane.resume_records orelse &.{};
+    unreachable;
+}
+
+fn expectRecordCount(dir: std.Io.Dir, path: []const u8, pane: u32, count: usize) !void {
+    const bytes = try dir.readFileAlloc(io.get(), path, a, .limited(1024 * 1024));
+    defer a.free(bytes);
+    const parsed = try parseResumeState(bytes);
+    defer parsed.deinit();
+    try std.testing.expectEqual(count, stateRecords(parsed.value, pane).len);
+}
+
+fn sendReport(connection: *transport.Connection, pane: u32, mode: []const u8, pid: []const u8, time: i64) !void {
+    var buf: [128]u8 = undefined;
+    try connection.send(.input, pane, try std.fmt.bufPrint(&buf, "{s} {s} {d}\n", .{ mode, pid, time }));
+    try waitShellOutput(connection, "RESUME_DONE");
+}
+
 fn recoverOwner(signal: c_int) !void {
     const c = @import("posix_c");
     const path = std.testing.environ.getAlloc(a, "HOLLOW_TEST_AGENT") catch return error.SkipZigTest;

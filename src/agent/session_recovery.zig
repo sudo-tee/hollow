@@ -2,6 +2,7 @@
 const std = @import("std");
 const c = @import("posix_c");
 const p = @import("session_protocol.zig");
+const resume_records = @import("resume_records.zig");
 
 pub const max_files = 64;
 pub const max_bytes = 1024 * 1024;
@@ -17,6 +18,7 @@ pub const Pane = struct {
     // Older writers only stored the original size inside spawn.
     cols: ?u16 = null,
     rows: ?u16 = null,
+    resume_records: ?[]const resume_records.Data = null,
 };
 
 pub const State = struct {
@@ -44,6 +46,7 @@ fn parse(a: std.mem.Allocator, bytes: []const u8, id: [32]u8) !State {
         (saved.next_pane != null and (saved.next_pane.? == 0 or saved.next_pane.? > @as(u64, std.math.maxInt(u32)) + 1)) or
         saved.layout.len > p.control_limit) return error.InvalidState;
     var cells: usize = 0;
+    var resume_budget: usize = 0;
     for (saved.panes, 0..) |pane, i| {
         if (pane.id == 0 or std.mem.indexOfScalar(u8, pane.cwd, 0) != null) return error.InvalidState;
         for (saved.panes[0..i]) |previous| if (previous.id == pane.id) return error.InvalidState;
@@ -53,6 +56,14 @@ fn parse(a: std.mem.Allocator, bytes: []const u8, id: [32]u8) !State {
         cells += @as(usize, cols) * rows;
         if (rows == 0 or cols == 0 or cells > 1024 * 1024) return error.InvalidState;
         try @import("pty.zig").validateSpawn(spawn);
+        if (pane.resume_records) |records| {
+            if (records.len > resume_records.max_per_pane) return error.InvalidState;
+            for (records, 0..) |data, j| {
+                for (records[0..j]) |prior| if (prior.pid == data.pid) return error.InvalidState;
+                resume_budget += try resume_records.budgetFor(data);
+                if (resume_budget > resume_records.max_session_bytes) return error.InvalidState;
+            }
+        }
     }
     return saved;
 }

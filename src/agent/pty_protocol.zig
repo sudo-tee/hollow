@@ -73,6 +73,9 @@ pub const Spawn = struct {
     shell_integration: bool = true,
     one_shot: bool = false,
     user_shell: bool = false,
+    /// Persistent POSIX owner policy. Ordinary PTYs ignore these fields.
+    resume_enabled: bool = true,
+    resume_allow_root: bool = false,
 };
 
 /// Session exit policy follows the launched process, never an input key.

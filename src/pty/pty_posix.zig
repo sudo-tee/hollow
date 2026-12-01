@@ -60,6 +60,7 @@ pub const PosixPty = struct {
         var master: c_int = -1;
         const pid = c.forkpty(&master, null, null, &winsize);
         if (pid == 0) {
+            if (c.unsetenv("OSC7577_TOKEN") != 0) c._exit(1);
             if (cwd) |dir| {
                 const dir_z = std.heap.page_allocator.dupeSentinel(u8, dir, 0) catch c._exit(1);
                 defer std.heap.page_allocator.free(dir_z);
@@ -138,6 +139,7 @@ pub const PosixPty = struct {
             if (i < env_block.len and env_block[i] == 0) break;
         }
 
+        _ = env_map.swapRemove("OSC7577_TOKEN");
         return (try env_map.createPosixBlock(allocator, .{})).slice;
     }
 

@@ -10,6 +10,9 @@ const core = @import("session_core.zig");
 const delivery = @import("session_stream.zig");
 const attachment = @import("session_attachment.zig");
 const recovery = @import("session_recovery.zig");
+const resume_protocol = @import("program_resume.zig");
+const resume_records = @import("resume_records.zig");
+const resume_process = @import("resume_process_linux.zig");
 const pty = @import("pty.zig");
 const kitty_file = @import("kitty_file.zig");
 const Vt = @import("session_vt.zig").Vt;
@@ -33,6 +36,7 @@ const touch_interval_ms = 60 * 60 * 1000;
 /// After a pane's process is reaped, how long to wait for PTY EOF (a
 /// background job may hold the slave) before sending its exit status.
 const exit_linger_ms = 200;
+const resume_poll_ms = 1000;
 /// Pending snapshots are encoded only while the client's queue is below
 /// this, so attaching many large panes never queues them all at once.
 const snapshot_queue_low = 1024 * 1024;
@@ -130,6 +134,10 @@ const Pane = struct {
     /// Spawn request as JSON, kept for state files and later respawn.
     spawn: []u8,
     recovered: ?struct { title: []u8, cwd: []u8 } = null,
+    resume_token: ?resume_protocol.Token = null,
+    resume_times: resume_protocol.Times = .{},
+    resume_records: resume_records.Set = .{},
+    resume_last_poll: i64 = 0,
     close_on_exit: bool = false,
     /// Encoded exit status once reaped (see `p.encodeExit`).
     status: ?i32 = null,
@@ -532,6 +540,11 @@ pub const Owner = struct {
         for (self.sessions.items) |s| if (s.save_at) |at| {
             timeout = clampTimeout(timeout, at - now);
         };
+        for (self.sessions.items) |s| for (s.panes.items) |pane| {
+            if (pane.recovered == null and pane.resume_records.values.items.len != 0) {
+                timeout = clampTimeout(timeout, pane.resume_last_poll + resume_poll_ms - now);
+            }
+        };
 
         // Nothing wakes the poll for a transfer that still has room.
         if (pumping) timeout = 0;
@@ -561,6 +574,7 @@ pub const Owner = struct {
         }
         self.escalate();
         const after_poll = nowMs();
+        if (self.stop != .kill) self.pollResumeRecords(after_poll);
         for (self.sessions.items) |s| if (s.save_at) |at| {
             if (after_poll >= at) self.saveState(s);
         };
@@ -812,6 +826,12 @@ pub const Owner = struct {
                     .vt = if (target.binary) .binary else .vt,
                     .foreground = pane.vt.shell_command.value(),
                     .recovered = if (pane.recovered) |saved| .{ .title = saved.title, .cwd = saved.cwd } else null,
+                    .program_resume = if (pane.resume_token != null or pane.resume_records.budget != 0) .{
+                        .token = if (pane.resume_token) |*token| token else null,
+                        .times = if (pane.resume_times.len > 0) pane.resume_times.entries[0..pane.resume_times.len] else null,
+                        .records = try pane.resume_records.snapshot(arena),
+                        .last_poll = pane.resume_last_poll,
+                    } else null,
                 });
                 if (pane.master >= 0) try keep.append(arena, pane.master);
             }
@@ -871,6 +891,7 @@ pub const Owner = struct {
             s.meta.layout = try self.a.dupe(u8, saved.layout);
             s.meta.creator = saved.creator;
             for (saved.panes) |pane| try self.adoptPane(s, pane, try blobs.next());
+            if (resumeBudget(s) > resume_records.max_session_bytes) return error.InvalidHandoff;
         }
         try blobs.finish();
         for (state.doomed) |d| try self.doomed.append(self.a, .{ .pid = d.pid, .deadline = d.deadline, .killed = d.killed });
@@ -908,7 +929,10 @@ pub const Owner = struct {
             saved.cols == 0 or saved.rows == 0) return error.InvalidHandoff;
         if (saved.master >= 0) try checkFd(saved.master);
         if (s.find(saved.id) != null) return error.InvalidHandoff;
-        const spawn = try self.a.dupe(u8, saved.spawn);
+        var arena_state = std.heap.ArenaAllocator.init(self.a);
+        defer arena_state.deinit();
+        const parsed_spawn = try std.json.parseFromSliceLeaky(p.Spawn, arena_state.allocator(), saved.spawn, .{ .ignore_unknown_fields = true });
+        const spawn = try self.serializeSpawn(parsed_spawn);
         errdefer self.a.free(spawn);
         // A screen that cannot be restored starts blank; the process lives on.
         const vt = Vt.adopt(self.a, blob, saved.vt == .binary, saved.cols, saved.rows, self.scrollback_bytes) catch
@@ -918,6 +942,29 @@ pub const Owner = struct {
         const pane = try self.a.create(Pane);
         errdefer self.a.destroy(pane);
         try s.panes.ensureUnusedCapacity(self.a, 1);
+        var records: resume_records.Set = .{};
+        errdefer records.deinit(self.a);
+        var token: ?resume_protocol.Token = null;
+        var times: resume_protocol.Times = .{};
+        if (saved.program_resume) |incoming| {
+            if (incoming.token) |bytes| {
+                if (!resumeAllowed(parsed_spawn) or !resume_protocol.validToken(bytes)) return error.InvalidHandoff;
+                var copy: resume_protocol.Token = undefined;
+                @memcpy(copy[0..resume_protocol.token_len], bytes);
+                copy[resume_protocol.token_len] = 0;
+                token = copy;
+                _ = try vt.enableResumeReports();
+            }
+            if (incoming.times) |entries| {
+                if (token == null or entries.len > times.entries.len) return error.InvalidHandoff;
+                for (entries) |entry| {
+                    if (entry.pid <= 0 or entry.time <= 0 or times.last(entry.pid) != null) return error.InvalidHandoff;
+                    times.entries[times.len] = entry;
+                    times.len += 1;
+                }
+            }
+            try records.load(self.a, incoming.records orelse &.{}, nowMs(), realMs());
+        }
         const recovered: @FieldType(Pane, "recovered") = if (saved.recovered) |metadata| blk: {
             const title = try self.a.dupe(u8, metadata.title);
             errdefer self.a.free(title);
@@ -933,6 +980,10 @@ pub const Owner = struct {
             .rows = saved.rows,
             .spawn = spawn,
             .recovered = recovered,
+            .resume_token = token,
+            .resume_times = times,
+            .resume_records = records,
+            .resume_last_poll = if (saved.program_resume) |incoming| @min(incoming.last_poll, nowMs()) else 0,
             .close_on_exit = saved.close_on_exit,
             .status = saved.status,
             .exit_deadline = saved.exit_deadline,
@@ -1171,6 +1222,9 @@ pub const Owner = struct {
         if (livePanes(destination) + plan.count > 1024) return error.ResourceExhausted;
         var panes: [64]*Pane = undefined;
         for (plan.mappings[0..plan.count], 0..) |mapping, i| panes[i] = source.find(mapping.from) orelse return error.PaneNotFound;
+        var record_budget = resumeBudget(destination);
+        for (panes[0..plan.count]) |pane| record_budget += pane.resume_records.budget;
+        if (record_budget > resume_records.max_session_bytes) return error.ResourceExhausted;
         try destination.panes.ensureUnusedCapacity(self.a, plan.count);
         // Encode before committing. A failed send after commit is uncertain,
         // not a rejected operation that the client may safely retry.
@@ -1338,7 +1392,7 @@ pub const Owner = struct {
             const rows = metadata.rows orelse spawn.rows;
             const vt = try Vt.create(self.a, cols, rows, self.scrollback_bytes);
             errdefer vt.destroy();
-            const spawn_json = try self.a.dupe(u8, metadata.spawn);
+            const spawn_json = try self.serializeSpawn(spawn);
             errdefer self.a.free(spawn_json);
             const cwd = try self.a.dupe(u8, metadata.cwd);
             errdefer self.a.free(cwd);
@@ -1347,6 +1401,9 @@ pub const Owner = struct {
             const pane = try self.a.create(Pane);
             errdefer self.a.destroy(pane);
             try s.panes.ensureUnusedCapacity(self.a, 1);
+            var records: resume_records.Set = .{};
+            errdefer records.deinit(self.a);
+            try records.load(self.a, metadata.resume_records orelse &.{}, nowMs(), realMs());
             pane.* = .{
                 .id = metadata.id,
                 .pid = -1,
@@ -1357,6 +1414,7 @@ pub const Owner = struct {
                 .rows = rows,
                 .spawn = spawn_json,
                 .recovered = .{ .title = title, .cwd = cwd },
+                .resume_records = records,
                 .status = metadata.exit orelse p.restarted_exit,
                 .close_on_exit = @import("pty_protocol.zig").sessionCloseOnExit(spawn),
             };
@@ -1398,7 +1456,7 @@ pub const Owner = struct {
         const prepared = try s.meta.preparePane(membership_change);
         if (spawn.cols == 0 or spawn.rows == 0) return error.InvalidSize;
         try pty.validateSpawn(spawn);
-        const spawn_json = try p.stringify(self.a, spawn);
+        const spawn_json = try self.serializeSpawn(spawn);
         errdefer self.a.free(spawn_json);
         const vt = try Vt.create(self.a, spawn.cols, spawn.rows, self.scrollback_bytes);
         errdefer vt.destroy();
@@ -1406,8 +1464,9 @@ pub const Owner = struct {
         const pane = try self.a.create(Pane);
         errdefer self.a.destroy(pane);
         try s.panes.ensureUnusedCapacity(self.a, 1);
-        const child = try self.forkChild(spawn, spawn.cols, spawn.rows, spawn.cell_size);
-        pane.* = .{ .id = prepared.id, .pid = child.pid, .master = child.master, .launch = child.launch, .vt = vt, .cols = spawn.cols, .rows = spawn.rows, .cell_size = spawn.cell_size, .spawn = spawn_json, .close_on_exit = @import("pty_protocol.zig").sessionCloseOnExit(spawn) };
+        const token = try newResumeToken(vt, spawn);
+        const child = try self.forkChild(spawn, spawn.cols, spawn.rows, spawn.cell_size, token);
+        pane.* = .{ .id = prepared.id, .pid = child.pid, .master = child.master, .launch = child.launch, .vt = vt, .cols = spawn.cols, .rows = spawn.rows, .cell_size = spawn.cell_size, .spawn = spawn_json, .close_on_exit = @import("pty_protocol.zig").sessionCloseOnExit(spawn), .resume_token = token };
         s.panes.appendAssumeCapacity(pane);
         prepared.commit(&s.meta);
         self.saveState(s);
@@ -1426,10 +1485,11 @@ pub const Owner = struct {
             if (saved.cwd.len == 0) break :blk null;
             spawn.cwd = saved.cwd;
             if (saved.cwd[0] == '/') spawn.path_style = .posix;
-            break :blk try p.stringify(self.a, spawn);
+            break :blk try self.serializeSpawn(spawn);
         } else null;
         errdefer if (new_spawn) |json| self.a.free(json);
-        const child = try self.forkChild(spawn, pane.cols, pane.rows, pane.cell_size);
+        const token = try newResumeToken(pane.vt, spawn);
+        const child = try self.forkChild(spawn, pane.cols, pane.rows, pane.cell_size, token);
         if (new_spawn) |json| {
             self.a.free(pane.spawn);
             pane.spawn = json;
@@ -1445,14 +1505,47 @@ pub const Owner = struct {
         pane.master = child.master;
         pane.launch = child.launch;
         pane.status = null;
+        pane.resume_token = token;
+        pane.resume_times = .{};
+        pane.resume_records.deinit(self.a);
+        if (pane.vt.resume_inbox) |inbox| inbox.* = .{};
         pane.vt.shell_command = .{};
         pane.exit_deadline = 0;
         self.saveState(s);
     }
 
+    fn serializeSpawn(self: *Owner, spawn: p.Spawn) ![]u8 {
+        // Do not preserve a stale or client-supplied token in spawn JSON.
+        for (spawn.env) |entry| {
+            if (!std.mem.eql(u8, entry.key, pty.resume_token_env)) continue;
+            var env_vars: std.ArrayList(@import("pty_protocol.zig").EnvVar) = .empty;
+            defer env_vars.deinit(self.a);
+            for (spawn.env) |var_entry| {
+                if (!std.mem.eql(u8, var_entry.key, pty.resume_token_env)) try env_vars.append(self.a, var_entry);
+            }
+            var clean = spawn;
+            clean.env = env_vars.items;
+            return p.stringify(self.a, clean);
+        }
+        return p.stringify(self.a, spawn);
+    }
+
+    fn resumeAllowed(spawn: p.Spawn) bool {
+        const uid = c.geteuid();
+        return spawn.resume_enabled and uid == c.getuid() and (uid != 0 or spawn.resume_allow_root);
+    }
+
+    fn newResumeToken(vt: *Vt, spawn: p.Spawn) !?resume_protocol.Token {
+        if (!resumeAllowed(spawn)) return null;
+        var random: [32]u8 = undefined;
+        try fillRandom(&random);
+        _ = try vt.enableResumeReports();
+        return resume_protocol.encodeToken(random);
+    }
+
     const Child = struct { pid: c.pid_t, master: c_int, launch: c_int };
 
-    fn forkChild(self: *Owner, spawn: p.Spawn, cols: u16, rows: u16, cell_size: ?p.CellSize) !Child {
+    fn forkChild(self: *Owner, spawn: p.Spawn, cols: u16, rows: u16, cell_size: ?p.CellSize, token: ?resume_protocol.Token) !Child {
         var launch: [2]c_int = undefined;
         if (c.pipe2(&launch, c.O_CLOEXEC | c.O_NONBLOCK) != 0) return error.PipeFailed;
         errdefer _ = c.close(launch[0]);
@@ -1475,7 +1568,7 @@ pub const Owner = struct {
             // integration in persistent panes must use its pane-bound OSC path.
             inline for (.{ "HOLLOW_PANE_ID", "HOLLOW_WORKSPACE_ID", "HOLLOW_COMMAND_ADDR" }) |key| _ = c.unsetenv(key);
             if (c.setenv("HOLLOW_TRANSPORT", "osc", 1) != 0) c._exit(126);
-            pty.execSpawn(self.a, self.io, spawn) catch |err| {
+            pty.execSessionSpawn(self.a, self.io, spawn, if (token) |*value| value else null) catch |err| {
                 const name = @errorName(err);
                 _ = c.write(3, name.ptr, name.len);
             };
@@ -1570,6 +1663,7 @@ pub const Owner = struct {
     /// All PTY bytes go through the owner VT, even with no client attached.
     fn feed(self: *Owner, s: *Session, pane: *Pane, bytes: []const u8) void {
         pane.vt.write(bytes);
+        self.drainResumeReports(s, pane);
         if (pane.vt.metadata_changed) {
             pane.vt.metadata_changed = false;
             self.markStateDirty(s);
@@ -1595,6 +1689,108 @@ pub const Owner = struct {
             self.flushPane(s, pane);
         } else if (pane.status != null and !pane.stream.exit_sent) {
             self.flushPane(s, pane);
+        }
+    }
+
+    fn drainResumeReports(self: *Owner, s: *Session, pane: *Pane) void {
+        const inbox = pane.vt.resume_inbox orelse return;
+        const token = if (pane.resume_token) |*secret| secret else return;
+        if (inbox.overflow != 0 or inbox.truncated != 0) {
+            std.log.debug("session resume dropped reports: truncated={d} overflow={d}", .{ inbox.truncated, inbox.overflow });
+            inbox.overflow = 0;
+            inbox.truncated = 0;
+        }
+        var scratch: resume_protocol.Scratch = .{};
+        while (inbox.pop()) |body| {
+            const now = realMs();
+            switch (resume_protocol.validate(body, false, token, @divFloor(now, 1000), &pane.resume_times, &scratch)) {
+                .ignored => |why| std.log.debug("session resume ignored: {s}", .{@tagName(why)}),
+                .rejected => |rejected| self.rejectResume(s, pane, rejected.pid, @tagName(rejected.reason)),
+                .report => |report| {
+                    self.recordResume(s, pane, report, now) catch |err| {
+                        self.rejectResume(s, pane, report.pid, @errorName(err));
+                    };
+                },
+            }
+        }
+    }
+
+    fn rejectResume(self: *Owner, s: *Session, pane: *Pane, pid: ?i32, reason: []const u8) void {
+        std.log.debug("session resume rejected: {s}", .{reason});
+        const index = pane.resume_records.indexOf(pid orelse return) orelse return;
+        pane.resume_records.remove(index);
+        self.saveState(s);
+    }
+
+    fn recordResume(self: *Owner, s: *Session, pane: *Pane, report: resume_protocol.Report, now: i64) !void {
+        if (pane.status != null or pane.master < 0) return error.PaneExited;
+        const uid = c.geteuid();
+        var process: resume_process.Process = undefined;
+        const clear = report.argv.len == 0;
+        try resume_process.inspect(report.pid, pane.pid, pane.master, uid, !clear and report.cwd == null, &process);
+        var times = pane.resume_times;
+        if (!times.remember(report.pid, report.time, @divFloor(now, 1000))) return error.ResourceExhausted;
+        if (clear) {
+            pane.resume_times = times;
+            if (pane.resume_records.indexOf(report.pid)) |index| {
+                pane.resume_records.remove(index);
+                self.saveState(s);
+            }
+            return;
+        }
+        const mono = nowMs();
+        var record = try resume_records.Record.init(self.a, .{
+            .pid = report.pid,
+            .start_time = process.start,
+            .uid = uid,
+            .program = process.program_buf[0..process.program_len],
+            .argv = report.argv,
+            .cwd = report.cwd orelse process.cwd_buf[0..process.cwd_len],
+            .reported_cwd = report.cwd != null,
+            .time = report.time,
+            .ancestors = process.ancestors[0..process.ancestors_len],
+            .foreground = process.foreground,
+        }, mono, now);
+        errdefer record.deinit();
+        const replacement = pane.resume_records.replacement(report.pid);
+        const freed = if (replacement) |index| pane.resume_records.values.items[index].budget else 0;
+        if (resumeBudget(s) - freed + record.budget > resume_records.max_session_bytes) return error.ResourceExhausted;
+        if (pane.resume_records.values.items.len == 0) pane.resume_last_poll = mono;
+        try pane.resume_records.put(self.a, record, replacement);
+        pane.resume_times = times;
+        self.saveState(s);
+    }
+
+    fn pollResumeRecords(self: *Owner, now: i64) void {
+        for (self.sessions.items) |s| {
+            var changed = false;
+            for (s.panes.items) |pane| {
+                const records = &pane.resume_records;
+                if (pane.removed or pane.recovered != null or records.values.items.len == 0 or now < pane.resume_last_poll + resume_poll_ms) continue;
+                pane.resume_last_poll = now;
+                var i: usize = 0;
+                while (i < records.values.items.len) {
+                    const record = &records.values.items[i];
+                    if (record.exit_mono) |exited| {
+                        if (now >= exited + resume_records.exit_grace_ms) {
+                            records.remove(i);
+                            changed = true;
+                            continue;
+                        }
+                    } else if (resume_process.foreground(record.data.pid, record.data.start_time)) |foreground| {
+                        if (record.data.foreground != foreground) {
+                            record.data.foreground = foreground;
+                            changed = true;
+                        }
+                    } else {
+                        record.exit_mono = now;
+                        record.data.exited_at = realMs();
+                        changed = true;
+                    }
+                    i += 1;
+                }
+            }
+            if (changed) self.saveState(s);
         }
     }
 
@@ -1739,6 +1935,7 @@ pub const Owner = struct {
         pane.kitty.deinit(self.a);
         pane.input.deinit(self.a);
         pane.stream.deinit(self.a);
+        pane.resume_records.deinit(self.a);
         self.clearRecovered(pane);
         self.a.free(pane.spawn);
         self.a.destroy(pane);
@@ -1862,12 +2059,60 @@ pub const Owner = struct {
                 .exit = pane.status,
                 .cols = pane.cols,
                 .rows = pane.rows,
+                .resume_records = try pane.resume_records.snapshot(arena),
             });
         };
         const body = try p.stringify(arena, recovery.State{ .id = &s.meta.id, .revision = s.meta.revision, .next_pane = s.meta.next_pane, .layout = s.meta.layout, .panes = panes.items });
         try recovery.write(self.state_fd, s.meta.id, body);
     }
 };
+
+fn resumeBudget(s: *const Session) usize {
+    var total: usize = 0;
+    for (s.panes.items) |pane| {
+        if (!pane.removed) total += pane.resume_records.budget;
+    }
+    return total;
+}
+
+test "a vanished resume process is retained for the exit grace window" {
+    const a = std.testing.allocator;
+    var owner = Owner.init(a, std.testing.io);
+    defer owner.deinit();
+    const s = try owner.allocSession(@splat('1'));
+    const pane = try a.create(Pane);
+    const vt = Vt.create(a, 80, 24, 0) catch |err| {
+        a.destroy(pane);
+        return err;
+    };
+    pane.* = .{ .id = 1, .pid = -1, .master = -1, .launch = -1, .vt = vt, .cols = 80, .rows = 24, .spawn = &.{}, .status = 0 };
+    s.panes.append(a, pane) catch |err| {
+        owner.freePane(pane);
+        return err;
+    };
+    var record = try resume_records.Record.init(a, .{
+        .pid = std.math.maxInt(i32), // outside Linux's pid range
+        .start_time = 1,
+        .uid = 1000,
+        .program = "sh",
+        .argv = &.{"sh"},
+        .cwd = "/tmp",
+        .reported_cwd = true,
+        .time = 1,
+        .ancestors = &.{},
+        .foreground = true,
+    }, 0, 0);
+    pane.resume_records.put(a, record, null) catch |err| {
+        record.deinit();
+        return err;
+    };
+    owner.pollResumeRecords(1000);
+    try std.testing.expect(pane.resume_records.values.items[0].data.exited_at != null);
+    owner.pollResumeRecords(2000);
+    try std.testing.expectEqual(@as(usize, 1), pane.resume_records.values.items.len);
+    owner.pollResumeRecords(3000);
+    try std.testing.expectEqual(@as(usize, 0), pane.resume_records.values.items.len);
+}
 
 fn livePanes(s: *Session) usize {
     var n: usize = 0;
@@ -2062,7 +2307,15 @@ fn errno() c_int {
 }
 
 pub fn nowMs() i64 {
+    return clockMs(.MONOTONIC);
+}
+
+fn realMs() i64 {
+    return clockMs(.REALTIME);
+}
+
+fn clockMs(clock: std.c.clockid_t) i64 {
     var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.MONOTONIC, &ts);
+    _ = std.c.clock_gettime(clock, &ts);
     return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
 }

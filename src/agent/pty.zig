@@ -60,12 +60,18 @@ fn readSpawn(allocator: std.mem.Allocator, reader: *wire.Reader) ![]u8 {
 }
 
 const Prepared = struct { cwd: ?[:0]const u8, argv: [:null]const ?[*:0]const u8 };
+pub const resume_token_env = "OSC7577_TOKEN";
 
-fn prepareSpawn(arena: std.mem.Allocator, io: std.Io, spawn: wire.Spawn) !Prepared {
+fn prepareSpawn(arena: std.mem.Allocator, io: std.Io, spawn: wire.Spawn, resume_token: ?[:0]const u8) !Prepared {
+    if (c.unsetenv(resume_token_env) != 0) return error.SetEnvFailed;
     for (spawn.env) |entry| {
+        if (std.mem.eql(u8, entry.key, resume_token_env)) continue;
         if (entry.key.len == 0 or std.mem.indexOfScalar(u8, entry.key, '=') != null) return error.InvalidEnv;
         const value = if (spawn.path_style == .wsl and isPathEnvironmentVariable(entry.key)) try windowsPathToWsl(arena, entry.value) else entry.value;
         if (c.setenv((try arena.dupeSentinel(u8, entry.key, 0)).ptr, (try arena.dupeSentinel(u8, value, 0)).ptr, 1) != 0) return error.SetEnvFailed;
+    }
+    if (resume_token) |token| {
+        if (c.setenv(resume_token_env, token.ptr, 1) != 0) return error.SetEnvFailed;
     }
     const cwd: ?[:0]const u8 = if (spawn.cwd) |dir| try arena.dupeSentinel(u8, if (spawn.path_style == .wsl) try windowsPathToWsl(arena, dir) else dir, 0) else null;
 
@@ -102,16 +108,20 @@ pub fn validateSpawn(spawn: wire.Spawn) !void {
 /// Mux calls this only after fork, so environment and filesystem preparation
 /// cannot mutate or block the long-lived transport owner.
 pub fn execSpawn(allocator: std.mem.Allocator, io: std.Io, spawn: wire.Spawn) !void {
+    return execSessionSpawn(allocator, io, spawn, null);
+}
+
+pub fn execSessionSpawn(allocator: std.mem.Allocator, io: std.Io, spawn: wire.Spawn, resume_token: ?[:0]const u8) !void {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const prepared = try prepareSpawn(arena.allocator(), io, spawn);
+    const prepared = try prepareSpawn(arena.allocator(), io, spawn, resume_token);
     return execPrepared(prepared.cwd, prepared.argv);
 }
 
 fn serve(allocator: std.mem.Allocator, io: std.Io, spawn: wire.Spawn, reader: *wire.Reader) !void {
     var arena_state = std.heap.ArenaAllocator.init(allocator);
     defer arena_state.deinit();
-    const prepared = try prepareSpawn(arena_state.allocator(), io, spawn);
+    const prepared = try prepareSpawn(arena_state.allocator(), io, spawn, null);
 
     // Block SIGCHLD before fork so its signalfd cannot miss an early exit.
     var signals: c.sigset_t = undefined;
