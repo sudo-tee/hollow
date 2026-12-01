@@ -244,7 +244,7 @@ pub const Op = enum {
     /// Attach to `session` (take over from any attached client). `panes`
     /// carries the client's pane sizes.
     attach,
-    /// Rebuild an on-disk session and attach without starting any processes.
+    /// Rebuild an on-disk session, restarting eligible shells and approved programs.
     recover,
     /// Explicitly query resume candidates for one recoverable session.
     /// Ordinary list replies never contain command-line arguments.
@@ -314,7 +314,7 @@ pub const ResumeCandidate = struct {
 
 pub const PaneTransfer = struct { from: u32, to: u32 };
 
-pub const ResumeOutcome = enum { placeholder, launch_queued, launch_failed };
+pub const ResumeOutcome = enum { placeholder, launch_queued, launch_failed, shell_queued };
 
 pub const PaneInfo = struct {
     id: u32,

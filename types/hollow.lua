@@ -2088,7 +2088,7 @@ function term.attach_session(session_id, opts) end
 
 ---@class HollowResumePaneOutcome
 ---@field owner_pane_id integer Owner pane ID, not the GUI pane ID
----@field outcome "placeholder"|"launch_queued"|"launch_failed"|"unknown"
+---@field outcome "placeholder"|"launch_queued"|"launch_failed"|"shell_queued"|"unknown"
 
 ---@class HollowSessionPaneInfo
 ---@field id integer Owner pane id

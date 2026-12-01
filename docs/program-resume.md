@@ -6,6 +6,9 @@ This is a fresh process, not a snapshot of the old one.
 Reattaching to a live workspace does not restart anything.
 Native Windows owners and non-persistent workspaces do not use program resume.
 
+Hollow's recovery checks cover owner crashes, `SIGTERM`, and `wsl --terminate` on a disposable WSL 2 distro.
+Global `wsl --shutdown` and Windows reboot are separate scenarios that have not been verified.
+
 ## Set up program resume
 
 1. Use a [persistent workspace](persistent-sessions-guide.md) owned by a Linux or WSL agent.
@@ -13,8 +16,9 @@ Native Windows owners and non-persistent workspaces do not use program resume.
 3. Enable an OSC 7577 integration in the program you want to resume.
 
 When Hollow restores the workspace at startup or you select it in the workspace picker, each approved program starts as a foreground job after the shell's startup files.
-Unapproved commands are not run, and those panes remain placeholders.
-Pressing Enter in a placeholder starts the pane's original shell or command, not the unapproved report.
+If there is no approved report, an interactive shell pane opens a fresh shell in its saved working directory.
+Panes launched directly with a command and panes that had already exited remain placeholders.
+Pressing Enter in a placeholder starts the pane's original shell or command without running an unapproved report.
 A resume attempt is not retried, even if it fails.
 
 ## Choose what to trust
