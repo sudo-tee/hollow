@@ -797,7 +797,7 @@ The production launcher test now verifies independence from a known kill-on-clos
 Shared metadata validation includes portable Linux/Windows tests, 53 owner-loop tests across Debug/ReleaseSafe/ReleaseSmall, and real Linux plus Windows-to-WSL detach/restore coverage.
 Windows CI also runs the standalone portable metadata tests.
 
-Crash/reboot layout placeholders from the original lifecycle section also need an implementation audit; live-process recovery after owner loss remains out of scope.
+The [program resume plan](program-resume-plan.md) records the design for recovering layouts and relaunching trusted programs after owner loss.
 
 The workspace picker now groups non-open sessions and projects by domain beneath **OPEN**.
 It reuses command-palette section rows and provides domain-scoped creation from the heading's **+** or `<C-n>`.
