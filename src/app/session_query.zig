@@ -66,24 +66,53 @@ pub const Pending = struct {
 /// Admission only. On error the caller still owns `callback_ref`; on success
 /// it is invoked once on completion (or abandoned with an old Lua runtime).
 pub fn begin(app: *App, op: Op, session: ?[]const u8, domain_name: ?[]const u8, callback_ref: c_int) !u64 {
-    if (op == .resume_candidates and callback_ref == no_ref) return error.InvalidRequest;
-    if (session) |id| if (!domains.validSessionId(id)) return error.InvalidSessionId;
-    if (app.session_query_next_id == std.math.maxInt(u64)) return error.ResourceExhausted;
-    reap(app);
-    const slot = for (app.session_queries, 0..) |entry, i| {
-        if (entry == null) break i;
-    } else return error.ResourceExhausted;
+    if (op == .resume_inspect or (op == .resume_candidates and callback_ref == no_ref)) return error.InvalidRequest;
+    const slot = try availableSlot(app, session);
     var arena = std.heap.ArenaAllocator.init(app.allocator);
     defer arena.deinit();
     const resolved = try domains.resolve(app, arena.allocator(), domains.inheritedDomain(app, domain_name));
     if (op == .resume_candidates and
         (!app.config.resumeForDomain(resolved.domain).enabled.? or
             (@import("builtin").os.tag == .windows and resolved.host.connector.argv.len == 0))) return error.Unsupported;
+    return beginQuery(app, slot, op, session, resolved.domain, callback_ref, resolved.options, null);
+}
+
+const InspectionTarget = struct { pane: u32, host: []const u8 };
+
+pub fn beginResumeInspection(app: *App, pane_id: usize) !u64 {
+    const pane = (if (pane_id == 0) app.activePane() else app.findPaneById(pane_id)) orelse return error.PaneNotFound;
+    const mux = if (app.mux) |*value| value else return error.PaneNotFound;
+    const controller = mux.controllerForPane(pane.id) orelse return error.NotSessionPane;
+    if (controller.detached) return error.Detached;
+    const backend = pane.content.terminal.pty.?.session;
+    if (controller.host.len == 0) return error.Unsupported;
+    const slot = try availableSlot(app, controller.session_id);
+    return beginQuery(app, slot, .resume_inspect, controller.session_id, pane.domainName(), no_ref, controller.connection.options, .{
+        .pane = backend.pane,
+        .host = controller.host,
+    });
+}
+
+fn availableSlot(app: *App, session: ?[]const u8) !usize {
+    if (session) |id| if (!domains.validSessionId(id)) return error.InvalidSessionId;
+    if (app.session_query_next_id == std.math.maxInt(u64)) return error.ResourceExhausted;
+    reap(app);
+    for (app.session_queries, 0..) |entry, i| {
+        if (entry == null) return i;
+    }
+    return error.ResourceExhausted;
+}
+
+fn beginQuery(app: *App, slot: usize, op: Op, session: ?[]const u8, domain: []const u8, callback_ref: c_int, options: transport.Options, target: ?InspectionTarget) !u64 {
     const id = app.session_query_next_id;
-    const pending = try Pending.prepare(app.allocator, id, op, session, resolved.domain, callback_ref, if (app.lua) |*lua| lua.generation else null);
+    const pending = try Pending.prepare(app.allocator, id, op, session, domain, callback_ref, if (app.lua) |*lua| lua.generation else null);
     errdefer pending.destroy();
+    if (target) |value| {
+        pending.query.inspect_pane = value.pane;
+        pending.query.expected_host = try app.allocator.dupe(u8, value.host);
+    }
     // All fallible setup precedes spawning transport work.
-    const connection = try mux_ops.createSessionConnection(app, resolved.options);
+    const connection = try mux_ops.createSessionConnection(app, options);
     pending.connection = connection;
     pending.query.bind(connection);
     app.session_queries[slot] = pending;
@@ -157,8 +186,17 @@ fn reap(app: *App) void {
 
 /// `session_result`: running, or the terminal result exactly once.
 pub fn fetch(app: *App, id: u64) !command.Response {
+    return fetchResult(app, id, true);
+}
+
+pub fn fetchNonSocket(app: *App, id: u64) !command.Response {
+    return fetchResult(app, id, false);
+}
+
+fn fetchResult(app: *App, id: u64, allow_inspection: bool) !command.Response {
     for (app.session_queries) |entry| if (entry) |pending| {
         if (pending.id != id or pending.claimed or pending.query.op == .resume_candidates) continue;
+        if (pending.query.op == .resume_inspect and !allow_inspection) continue;
         var response = try responseFor(app.allocator, pending, true);
         errdefer response.deinit(app.allocator);
         const object = &response.payload.?.object;
@@ -234,6 +272,7 @@ fn successText(app: *App, pending: *const Pending, reply: p.Reply) ![]u8 {
     const host: ?[]const u8 = if (host_value.len > 0) host_value else null;
     switch (pending.query.op) {
         .kill => return std.json.Stringify.valueAlloc(app.allocator, .{ .domain = pending.domain, .host = host, .session = pending.query.session.? }, options),
+        .resume_inspect => return std.json.Stringify.valueAlloc(app.allocator, reply.resume_inspection, .{}),
         .resume_candidates => return std.json.Stringify.valueAlloc(app.allocator, .{
             .domain = pending.domain,
             .host = host,
@@ -451,6 +490,31 @@ test "session borrowers query kill reports lost replies as uncertain and expires
     unclaimed.finished_ns -= result_ttl_ns;
     pump(app);
     try std.testing.expectEqual(@as(usize, 0), app.session_query_count);
+}
+
+test "session borrowers explicit resume inspection results are unavailable through OSC or files" {
+    const a = std.testing.allocator;
+    const app = try a.create(App);
+    defer a.destroy(app);
+    app.* = App.init(a);
+    defer app.deinit();
+    const dispatcher = @import("command_dispatcher.zig");
+    var forbidden = try dispatcher.executeTransportCommand(app, .{ .data = .{ .get_pane_resume = .{} } });
+    defer forbidden.deinit(a);
+    try std.testing.expectEqualStrings("unsupported_transport", forbidden.status);
+
+    const pending, _ = try admit(app, .resume_inspect, "saved");
+    pending.state = .done;
+    pending.finished_ns = io.nanoTimestamp();
+    pending.result = try a.dupe(u8, "{\"program\":\"tool\",\"argv\":[\"tool\",\"saved arg\"],\"cwd\":\"/work\",\"time\":42}");
+    const request: command.Request = .{ .data = .{ .session_result = .{ .query = pending.id } } };
+    var hidden = try dispatcher.executeTransportCommand(app, request);
+    defer hidden.deinit(a);
+    try std.testing.expectEqualStrings("query_not_found", hidden.status);
+    var result = try dispatcher.executeCommand(app, request);
+    defer result.deinit(a);
+    const argv = result.payload.?.object.get("result").?.object.get("argv").?.array.items;
+    try std.testing.expectEqualStrings("saved arg", argv[1].string);
 }
 
 test "session borrowers query reports the owner handoff its welcome carried" {

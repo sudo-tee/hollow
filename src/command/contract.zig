@@ -136,6 +136,7 @@ fn validateField(kind: Kind, comptime name: []const u8, value: anytype) !void {
 pub fn description(kind: Kind) []const u8 {
     return switch (kind) {
         .get_pane => "Read a pane snapshot; defaults to caller pane, then active pane.",
+        .get_pane_resume => "Start an explicit saved resume record query for a persistent pane, including argv. Socket only; read the result with session_result.",
         .get_pane_text => "Read pane scrollback text; defaults to caller pane, then active pane.",
         .get_screen => "Read the visible terminal viewport, cursor, and revision.",
         .pane_screenshot => "Save a visible pane as PNG on the GUI host.",
@@ -211,7 +212,7 @@ pub fn description(kind: Kind) []const u8 {
 pub fn isDeferred(kind: Kind) bool {
     return switch (kind) {
         .events_subscribe, .events_read, .job_spawn, .job_get, .job_output, .job_cleanup, .get_activities => false,
-        .session_list, .session_kill, .session_result => false,
+        .session_list, .session_kill, .session_result, .get_pane_resume => false,
         .get_pane, .get_pane_text, .get_screen, .pane_screenshot, .tab_screenshot, .get_ui_nodes, .get_revision, .get_current_pane, .get_tab, .get_current_tab, .get_tabs, .get_panes, .get_workspace, .get_current_workspace, .get_workspaces, .get_mux_tree, .get_domain, .get_htp, .ui_click, .wait_revision, .api_list, .api_describe, .capabilities => false,
         else => true,
     };
@@ -352,7 +353,7 @@ pub fn Result(comptime kind: Kind) type {
         .job_spawn => struct { pane_id: usize, tab_id: usize, workspace_id: usize, token: []const u8, cursor: u64 },
         .job_get => struct { pane_id: usize, state: []const u8, status: ?u32, cursor: u64, output_bytes: usize, output_truncated: bool, output_incomplete: bool },
         .job_output => struct { encoding: []const u8, data: []const u8, truncated: bool, incomplete: bool, capacity_bytes: usize },
-        .session_list, .session_kill => results.SessionQuery,
+        .session_list, .session_kill, .get_pane_resume => results.SessionQuery,
         .session_result => results.SessionResult,
         .pane_screenshot, .tab_screenshot => results.Screenshot,
         .get_ui_nodes => results.UiNodes,

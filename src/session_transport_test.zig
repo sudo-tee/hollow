@@ -700,6 +700,16 @@ test "POSIX owner validates and persists OSC 7577 across handoff without saving 
     defer attached.deinit();
     try std.testing.expect(attached.value.ok);
     try expectRecordCount(tmp.dir, state_path, pane, 1);
+    const inspector = try transport.Connection.create(a, io.get(), options);
+    defer inspector.destroy();
+    const inspector_welcome = try waitMessage(inspector, .welcome);
+    inspector_welcome.deinit();
+    const inspected = try sessionReply(inspector, .{ .id = 0, .op = .resume_inspect, .session = session.id, .pane = pane });
+    defer inspected.deinit();
+    const inspection = inspected.value.resume_inspection orelse return error.MissingResumeRecord;
+    try std.testing.expectEqualStrings("--resume", inspection.argv[1]);
+    try std.testing.expectEqualStrings(dir, inspection.cwd);
+    try std.testing.expectEqual(now, inspection.time);
     try sendReport(second, pane, "invalid", "self", now - 1, null);
     try expectRecordCount(tmp.dir, state_path, pane, 1);
     try sendReport(second, pane, "invalid", "self", now, .reject);
@@ -708,6 +718,9 @@ test "POSIX owner validates and persists OSC 7577 across handoff without saving 
     try expectRecordCount(tmp.dir, state_path, pane, 1);
     try sendReport(second, pane, "clear", "self", now, .clear);
     try expectRecordCount(tmp.dir, state_path, pane, 0);
+    const cleared = try sessionReply(inspector, .{ .id = 0, .op = .resume_inspect, .session = session.id, .pane = pane });
+    defer cleared.deinit();
+    try std.testing.expect(cleared.value.ok and cleared.value.resume_inspection == null);
     try sendReport(second, pane, "valid", "self", now, .accept);
     try second.send(.input, pane, "quit\n");
     const exited = try waitMessage(second, .exit);
