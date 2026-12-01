@@ -10,6 +10,26 @@ end
 
 set -g _HOLLOW_FISH_INTEGRATION_LOADED 1
 
+if set -q HOLLOW_RESUME_FILE
+    set -gu _hollow_resume_file "$HOLLOW_RESUME_FILE"
+    set -e HOLLOW_RESUME_FILE
+end
+
+function __hollow_resume_once --on-event fish_prompt
+    functions -e __hollow_resume_once
+    set -l file "$_hollow_resume_file"
+    set -e _hollow_resume_file
+    if test "$HOLLOW_TRANSPORT" != osc; or not test -f "$file"
+        return
+    end
+    set -l args (string split0 < "$file")
+    if not set -q args[1]; or test -z "$args[1]"
+        return
+    end
+    command rm -- "$file"; or return
+    command env -- $args; or true
+end
+
 function hollow_htp_json_escape
     set -l value $argv[1]
     set value (string replace -a '\\' '\\\\' $value)
