@@ -295,6 +295,7 @@ hollow.keymap.default("<leader>c", "command_line", { desc = "command line" })
 hollow.keymap.default("<leader>l", "lua_repl", { desc = "Lua REPL" })
 hollow.keymap.default("<leader>n", "mux_navigator", { desc = "mux navigator" })
 hollow.keymap.default("<leader>a", "activity_center", { desc = "activity center" })
+hollow.keymap.default("<C-S-.>", "activity_center", { desc = "activity center" })
 hollow.keymap.default("<leader>h", "notification_history", { desc = "notification history" })
 
 -- Load local plugin for demo purposes
