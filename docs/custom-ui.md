@@ -7,6 +7,24 @@ overlays (modals, prompts, pickers, notifications), and Lua pane content.
 For the API see [`hollow.ui`](reference/lua/ui.md).
 For recipes see [UI recipes](examples/ui-recipes.md).
 
+## Translucent overlay panels
+
+Give the command palette, pickers, and dialogs an acrylic-style backdrop.
+Set `widget_backdrop` in your `init.lua`:
+
+```lua
+hollow.config.set({
+  widget_backdrop = { opacity = 0.78, blur = true },
+})
+```
+
+`opacity` scales the tint from `0` (no tint) to `1` (the default tint).
+`blur = true` softens the scene inside the rounded panel if `opacity < 1`.
+Set `blur = false` (the default) for transparency alone.
+Panel text, borders, and controls keep their own styling.
+Bars, sidebars, and toasts are unaffected.
+An opaque window works without a [Windows system backdrop](background.md).
+
 ## Mental model
 
 A widget is a table:

@@ -59,6 +59,9 @@ var g_requested_backdrop: ?Config.Background.Backdrop = null;
 var g_backdrop_active = false;
 var g_background_image: BackgroundImage = .{};
 var g_post_chain: post_shader.Chain = .{};
+var g_widget_blur: post_shader.WidgetBlur = .{};
+var g_widget_blur_frame = false;
+var g_widget_scene_pip: c.sgl_pipeline = .{ .id = 0 };
 
 fn rgbUniform(color: ghostty.ColorRgb) [3]f32 {
     return .{
@@ -470,7 +473,7 @@ fn drawGridDebug(app: *App, renderer: *FtRenderer, width: f32, height: f32) void
     if (!g_grid_debug.enabled) return;
     g_grid_debug.collect(app, width, height, renderer.cell_w);
     const commands = g_grid_debug.layout(width, height, renderer.cell_w, renderer.cell_h, @floatCast(c.sapp_frame_duration()));
-    paintClayCommands(renderer, commands, 0, 0, .{ .x = 0, .y = 0, .width = width, .height = height }, null);
+    paintClayCommands(renderer, commands, 0, 0, .{ .x = 0, .y = 0, .width = width, .height = height }, null, 1);
 }
 
 fn gridDebugEvent(app: *App, event: c.sapp_event) bool {
@@ -553,7 +556,7 @@ fn clayChannel(value: f32) u8 {
 /// outline) applies while painting its Clay commands.
 /// Paints one Clay command array translated by the offset and clipped to
 /// `initial_clip`.
-fn paintClayCommands(renderer: *FtRenderer, commands: clay.Clay_RenderCommandArray, offset_x: f32, offset_y: f32, initial_clip: clay.Clay_BoundingBox, panel_node: ?*const clay.HollowClayNode) void {
+fn paintClayCommands(renderer: *FtRenderer, commands: clay.Clay_RenderCommandArray, offset_x: f32, offset_y: f32, initial_clip: clay.Clay_BoundingBox, panel_node: ?*const clay.HollowClayNode, panel_opacity: f32) void {
     // Failed layouts return a zeroed array with a null buffer.
     if (commands.length <= 0 or commands.internalArray == null) return;
     var clips: [34]clay.Clay_BoundingBox = undefined;
@@ -565,12 +568,18 @@ fn paintClayCommands(renderer: *FtRenderer, commands: clay.Clay_RenderCommandArr
         var b = command.boundingBox;
         b.x += offset_x;
         b.y += offset_y;
+        const is_panel = if (panel_node) |p| command.userData == @as(?*anyopaque, @ptrCast(@constCast(p))) else false;
         switch (command.commandType) {
             clay.CLAY_RENDER_COMMAND_TYPE_RECTANGLE => {
                 const rect = command.renderData.rectangle;
                 const color = rect.backgroundColor;
                 b = clay_paint.snap(b);
-                drawRoundedRect(b.x, b.y, b.width, b.height, rect.cornerRadius.topLeft, clayChannel(color.r), clayChannel(color.g), clayChannel(color.b), clayChannel(color.a));
+                const radius = rect.cornerRadius.topLeft;
+                if (is_panel and panel_opacity < 1 and g_widget_blur_frame) {
+                    queueWidgetBlur(b, radius, clips[depth]);
+                }
+                const alpha = if (is_panel) @round(color.a * panel_opacity) else color.a;
+                drawRoundedRect(b.x, b.y, b.width, b.height, radius, clayChannel(color.r), clayChannel(color.g), clayChannel(color.b), clayChannel(alpha));
             },
             clay.CLAY_RENDER_COMMAND_TYPE_BORDER => {
                 const border = command.renderData.border;
@@ -578,7 +587,6 @@ fn paintClayCommands(renderer: *FtRenderer, commands: clay.Clay_RenderCommandArr
                 // Rounded legacy overlay chrome deliberately uses a subdued
                 // outline. Preserve that paint policy for the Clay panel only,
                 // not nested component borders or standalone surfaces.
-                const is_panel = if (panel_node) |p| command.userData == @as(?*anyopaque, @ptrCast(@constCast(p))) else false;
                 const alpha: u8 = if (is_panel and border.cornerRadius.topLeft > 0) 72 else clayChannel(color.a);
                 b = clay_paint.snap(b);
                 drawClayBorder(b, border, alpha);
@@ -681,7 +689,11 @@ fn drawClaySurface(surface: *ClaySurface, renderer: *FtRenderer, width: f32, hei
             .height = @max(0, @min(offset_y + height, panel.y + panel.height) - y),
         });
     }
-    paintClayCommands(renderer, commands, offset_x, offset_y, clip, if (interactive and framed) panel_node else null);
+    const panel_opacity = if (surface.owner_index > 0 and !sidebar and g_widget_render_ctx != null)
+        g_widget_render_ctx.?.app.config.widget_backdrop.opacity
+    else
+        1;
+    paintClayCommands(renderer, commands, offset_x, offset_y, clip, if (interactive and framed) panel_node else null, panel_opacity);
     if (interactive) {
         for (0..surface.len) |index| {
             if (overlayScrollbar(surface, index)) |scrollbar| drawOverlayScrollbar(scrollbar);
@@ -3272,6 +3284,50 @@ fn roundedRectRowInset(h: f32, radius: f32, sample_y: f32) f32 {
     return inset;
 }
 
+/// Map the same framebuffer coordinates into either the sharp or blurred scene.
+fn widgetSceneQuad(x: f32, y: f32, w: f32, h: f32) void {
+    const width, const height = .{ c.sapp_widthf(), c.sapp_heightf() };
+    const left = x / width;
+    const right = (x + w) / width;
+    const v0 = if (post_shader.y_is_down) y / height else 1 - y / height;
+    const v1 = if (post_shader.y_is_down) (y + h) / height else 1 - (y + h) / height;
+    c.sgl_v2f_t2f(x, y, left, v0);
+    c.sgl_v2f_t2f(x + w, y, right, v0);
+    c.sgl_v2f_t2f(x + w, y + h, right, v1);
+    c.sgl_v2f_t2f(x, y + h, left, v1);
+}
+
+fn queueWidgetBlur(b: clay.Clay_BoundingBox, radius: f32, clip: clay.Clay_BoundingBox) void {
+    if (b.width <= 0 or b.height <= 0 or clip.width <= 0 or clip.height <= 0) return;
+    const r = @min(radius, @min(b.width, b.height) * 0.5);
+    c.sgl_layer(2);
+    c.sgl_scissor_rect(@intFromFloat(clip.x), @intFromFloat(clip.y), @intFromFloat(clip.width), @intFromFloat(clip.height), true);
+    c.sgl_load_pipeline(g_widget_scene_pip);
+    c.sgl_enable_texture();
+    c.sgl_texture(g_widget_blur.blurredTexture(), g_widget_blur.sampler);
+    c.sgl_c4b(255, 255, 255, 255);
+    c.sgl_begin_quads();
+    // Use the same pixel rows as the rounded tint fill, excluding its fringe.
+    const rows: u32 = @intFromFloat(b.height);
+    const corners: u32 = if (r > 0.5) @min(rows / 2, @as(u32, @intFromFloat(@ceil(r)))) else 0;
+    for (0..corners) |row| {
+        const dy: f32 = @floatFromInt(row);
+        const inset = @ceil(roundedRectRowInset(b.height, r, dy + 0.5));
+        if (b.width > 2 * inset) {
+            widgetSceneQuad(b.x + inset, b.y + dy, b.width - 2 * inset, 1);
+            widgetSceneQuad(b.x + inset, b.y + b.height - dy - 1, b.width - 2 * inset, 1);
+        }
+    }
+    if (rows > 2 * corners) {
+        const dy: f32 = @floatFromInt(corners);
+        widgetSceneQuad(b.x, b.y + dy, b.width, b.height - 2 * dy);
+    }
+    c.sgl_end();
+    c.sgl_disable_texture();
+    c.sgl_load_default_pipeline();
+    c.sgl_layer(1);
+}
+
 fn drawRoundedRect(x: f32, y: f32, w: f32, h: f32, radius: f32, r: u8, g: u8, b: u8, a: u8) void {
     drawRoundedRectWithAlphaMode(x, y, w, h, radius, r, g, b, a, false);
 }
@@ -3898,6 +3954,7 @@ const WidgetRenderCtx = struct {
     renderer: *FtRenderer,
     width: f32,
     height: f32,
+    base_layer: c_int,
 };
 
 var g_widget_render_ctx: ?WidgetRenderCtx = null;
@@ -4116,6 +4173,14 @@ fn renderLuaWidgets(runtime: *lua_mod.Runtime) void {
 
     api.get_field(state, -1, "_overlay_state");
     if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, -1)))) == .function and api.pcall(state, 0, 1, 0) == 0 and @as(LuaType, @fromBackingInt(@intCast(api.value_type(state, -1)))) == .table) {
+        if (ctx.app.config.widget_backdrop.opacity < 1) {
+            // Keep the overlay stack, including full-window dimmers, above
+            // both the captured scene and the direct terminal glyphs.
+            c.sgl_layer(1);
+            c.sgl_viewport(0, 0, @intFromFloat(ctx.width), @intFromFloat(ctx.height), true);
+            c.sgl_scissor_rect(0, 0, @intFromFloat(ctx.width), @intFromFloat(ctx.height), true);
+        }
+        defer c.sgl_layer(ctx.base_layer);
         const stacks_idx = absoluteIndex(api, state, -1);
         var stack_i: c_int = 1;
         while (true) : (stack_i += 1) {
@@ -4739,6 +4804,8 @@ fn initCb(user_data: ?*anyopaque) callconv(.c) void {
     g_rect_pip = c.sgl_make_pipeline(&rect_pip_desc);
     rect_pip_desc.colors[0].blend = backgroundTintBlend();
     g_background_overlay_pip = c.sgl_make_pipeline(&rect_pip_desc);
+    rect_pip_desc.colors[0].blend = .{};
+    g_widget_scene_pip = c.sgl_make_pipeline(&rect_pip_desc);
 
     if (!g_window_chrome_applied) g_window_chrome_applied = applyWindowChrome(app);
     if (builtin.os.tag == .windows and app.config.restore_window_placement) {
@@ -5703,13 +5770,43 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     g_post_chain.prepareBackground(shader_bg, @intFromFloat(width), @intFromFloat(height), shader_now_ns, clear_alpha);
     g_swapchain_pass = std.mem.zeroes(c.sg_pass);
     const shader_scene = g_post_chain.sceneAttachments(@intFromFloat(width), @intFromFloat(height));
-    if (shader_scene) |attachments| {
+    const widget_backdrop = app.config.widget_backdrop;
+    const can_blur = widget_backdrop.blur and widget_backdrop.opacity < 1;
+    if (!can_blur and g_widget_blur.size[0] != 0) g_widget_blur.deinit();
+    const has_widget_panel = can_blur and app.lua != null and g_clay_surface.active and g_clay_surface.owner_index > 0 and
+        (g_clay_surface.frame.enabled and g_clay_surface.nodes[0].bg.a > 0 or for (g_clay_overlays.items) |surface| {
+            if (surface.active and surface.frame.enabled and surface.nodes[0].bg.a > 0) break true;
+        } else false);
+    const widget_scene = if (has_widget_panel and g_widget_scene_pip.id != 0)
+        g_widget_blur.prepare(app.allocator, @intFromFloat(width), @intFromFloat(height))
+    else
+        null;
+    g_widget_blur_frame = widget_scene != null;
+    if (widget_scene orelse shader_scene) |attachments| {
         g_swapchain_pass.attachments = attachments;
     } else {
         g_swapchain_pass.swapchain = c.sglue_swapchain();
     }
     g_swapchain_pass.action.colors[0].load_action = c.SG_LOADACTION_CLEAR;
     g_swapchain_pass.action.colors[0].clear_value = .{ .r = clear_r * clear_alpha, .g = clear_g * clear_alpha, .b = clear_b * clear_alpha, .a = clear_alpha };
+    if (g_widget_blur_frame) {
+        // Queue the sharp copy before batching vertices. Layer 2 is drawn
+        // into the destination after the scene and both blur passes finish.
+        c.sgl_layer(2);
+        c.sgl_defaults();
+        c.sgl_viewport(0, 0, @intFromFloat(width), @intFromFloat(height), true);
+        c.sgl_scissor_rect(0, 0, @intFromFloat(width), @intFromFloat(height), true);
+        c.sgl_matrix_mode_projection();
+        c.sgl_ortho(0, width, height, 0, -1, 1);
+        c.sgl_load_pipeline(g_widget_scene_pip);
+        c.sgl_enable_texture();
+        c.sgl_texture(g_widget_blur.sceneTexture(), g_widget_blur.sampler);
+        c.sgl_begin_quads();
+        widgetSceneQuad(0, 0, width, height);
+        c.sgl_end();
+        c.sgl_defaults();
+        c.sgl_layer(0);
+    }
     c.sg_begin_pass(&g_swapchain_pass);
     g_post_chain.drawBackground(shader_bg.shader_opacity, shader_bg.shader_brightness, clear_alpha);
     // Background layers must precede even terminal geometry queued before this pass.
@@ -6052,7 +6149,8 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         const any_header = for (leaves) |leaf| {
             if (leaf.header > 0) break true;
         } else false;
-        if (notice_value != null or any_dead or any_header) c.sgl_layer(1);
+        const widget_base_layer: c_int = if (notice_value != null or any_dead or any_header) 1 else 0;
+        c.sgl_layer(widget_base_layer);
         defer c.sgl_layer(0);
         if (any_header) {
             for (leaves) |leaf| {
@@ -6067,7 +6165,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         if (notice_value) |value| drawSessionNotice(app, renderer, value, &notice_text);
 
         if (app.lua) |*lua| {
-            g_widget_render_ctx = .{ .app = app, .renderer = renderer, .width = width, .height = height };
+            g_widget_render_ctx = .{ .app = app, .renderer = renderer, .width = width, .height = height, .base_layer = widget_base_layer };
             defer g_widget_render_ctx = null;
             lua.withLockedState(void, renderLuaWidgets);
         } else {
@@ -6123,9 +6221,21 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         }
     }
     swapchain_glyph_ns += io.nanoTimestamp() - swapchain_glyph_start_ns;
-    c.sgl_draw_layer(1);
-
     const swapchain_submit_start_ns = io.nanoTimestamp();
+    if (g_widget_blur_frame) {
+        c.sg_end_pass();
+        g_widget_blur.filter();
+        var destination = std.mem.zeroes(c.sg_pass);
+        if (shader_scene) |attachments| {
+            destination.attachments = attachments;
+        } else {
+            destination.swapchain = c.sglue_swapchain();
+        }
+        destination.action.colors[0].load_action = c.SG_LOADACTION_DONTCARE;
+        c.sg_begin_pass(&destination);
+        c.sgl_draw_layer(2);
+    }
+    c.sgl_draw_layer(1);
     c.sg_end_pass();
     if (shader_scene != null) g_post_chain.run();
     if (cmd_ipc.hasPendingScreenshot(app)) {
@@ -6502,6 +6612,7 @@ fn cleanupCb(user_data: ?*anyopaque) callconv(.c) void {
     g_native_debug.deinit();
     if (appFromUserData(user_data)) |app| g_background_image.deinit(app.allocator);
     g_post_chain.deinit();
+    g_widget_blur.deinit();
     std.log.info("sokol cleanup callback frame_count={d}", .{g_frame_index});
     if (builtin.os.tag == .windows) {
         // Sokol stops pumping messages before cleanup but destroys the window
@@ -6541,6 +6652,10 @@ fn cleanupCb(user_data: ?*anyopaque) callconv(.c) void {
     if (g_background_overlay_pip.id != 0) {
         c.sgl_destroy_pipeline(g_background_overlay_pip);
         g_background_overlay_pip = .{ .id = 0 };
+    }
+    if (g_widget_scene_pip.id != 0) {
+        c.sgl_destroy_pipeline(g_widget_scene_pip);
+        g_widget_scene_pip = .{ .id = 0 };
     }
     c.sgl_shutdown();
     c.sg_shutdown();

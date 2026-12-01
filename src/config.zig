@@ -421,6 +421,11 @@ pub const Config = struct {
         }
     };
 
+    pub const WidgetBackdrop = struct {
+        opacity: f32 = 1,
+        blur: bool = false,
+    };
+
     pub const CustomShader = struct {
         pub const Animation = enum { cursor, always, off };
         pub const max_paths = 8;
@@ -503,6 +508,7 @@ pub const Config = struct {
     dock_header: DockHeader = .{},
     bell: Bell = .{},
     background: Background = .{},
+    widget_backdrop: WidgetBackdrop = .{},
     custom_shader: CustomShader = .{},
     lib_dir: ?[]u8 = null,
     top_bar_mode: TopBarMode = .tabs,

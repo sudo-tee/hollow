@@ -30,6 +30,32 @@ const background_upscale =
     \\    color = textureLod(iChannel0, pixel / iResolution.xy, 0.0);
     \\}
 ;
+const widget_blur =
+    // Gaussian blur with adjacent taps paired through the linear sampler.
+    \\void mainImage(out vec4 color, in vec2 pixel) {
+    \\    vec2 uv = pixel / iResolution.xy;
+    \\    // Prefilter both axes before decimating. At 2:1, the four
+    \\    // bilinear samples form a separable 1-3-3-1 tent.
+    \\    if (iCurrentCursor.z > 0.0) {
+    \\        vec2 d = 0.75 * iCurrentCursor.zw;
+    \\        color = 0.25 * (texture(iChannel0, uv + vec2( d.x,  d.y))
+    \\                      + texture(iChannel0, uv + vec2(-d.x,  d.y))
+    \\                      + texture(iChannel0, uv + vec2( d.x, -d.y))
+    \\                      + texture(iChannel0, uv + vec2(-d.x, -d.y)));
+    \\        return;
+    \\    }
+    \\    vec2 step_uv = iCurrentCursor.xy / iResolution.xy;
+    \\    color = texture(iChannel0, uv) * 0.12563068;
+    \\    color += (texture(iChannel0, uv + 1.463444 * step_uv)
+    \\            + texture(iChannel0, uv - 1.463444 * step_uv)) * 0.22298471;
+    \\    color += (texture(iChannel0, uv + 3.415373 * step_uv)
+    \\            + texture(iChannel0, uv - 3.415373 * step_uv)) * 0.13847292;
+    \\    color += (texture(iChannel0, uv + 5.368860 * step_uv)
+    \\            + texture(iChannel0, uv - 5.368860 * step_uv)) * 0.05872534;
+    \\    color += (texture(iChannel0, uv + 7.324663 * step_uv)
+    \\            + texture(iChannel0, uv - 7.324663 * step_uv)) * 0.01700169;
+    \\}
+;
 
 fn backgroundExtent(pixels: u32, scale: f32) u32 {
     return @max(1, @as(u32, @intFromFloat(@as(f64, @floatFromInt(pixels)) * scale)));
@@ -155,6 +181,120 @@ const Pass = struct {
     fn deinit(self: Pass) void {
         c.sg_destroy_pipeline(self.pipeline);
         c.sg_destroy_shader(self.shader);
+    }
+};
+
+/// Capture the scene before overlay chrome. All filter passes use
+/// premultiplied RGBA, including coverage on transparent windows.
+pub const WidgetBlur = struct {
+    size: [2]u32 = .{ 0, 0 },
+    scene: ?Target = null,
+    filtered: [2]?Target = .{ null, null },
+    pass: ?Pass = null,
+    sampler: c.sg_sampler = .{ .id = 0 },
+
+    pub fn deinit(self: *WidgetBlur) void {
+        self.releaseTargets();
+        if (self.pass) |pass| pass.deinit();
+        if (self.sampler.id != 0) c.sg_destroy_sampler(self.sampler);
+        self.* = .{};
+    }
+
+    fn releaseTargets(self: *WidgetBlur) void {
+        if (self.scene) |scene| scene.deinit();
+        self.scene = null;
+        for (&self.filtered) |*slot| {
+            if (slot.*) |filtered| filtered.deinit();
+            slot.* = null;
+        }
+    }
+
+    pub fn prepare(self: *WidgetBlur, alloc: std.mem.Allocator, w: u32, h: u32) ?c.sg_attachments {
+        if (self.size[0] != w or self.size[1] != h) {
+            self.releaseTargets();
+            self.size = .{ w, h };
+            if (!self.initTargets(alloc, w, h)) {
+                self.releaseTargets();
+                std.log.warn("Widget blur unavailable at {d}x{d}; using tint only", .{ w, h });
+            }
+        }
+        return if (self.scene) |scene| scene.attachments() else null;
+    }
+
+    fn initTargets(self: *WidgetBlur, alloc: std.mem.Allocator, w: u32, h: u32) bool {
+        const swapchain = c.sglue_swapchain();
+        if (swapchain.sample_count != 1) return false;
+        if (self.pass == null) {
+            self.pass = buildSourcePass(alloc, widget_blur, "widget blur", swapchain.color_format, c.SG_PIXELFORMAT_NONE, false) catch return false;
+        }
+        if (self.sampler.id == 0) {
+            var desc = std.mem.zeroes(c.sg_sampler_desc);
+            desc.min_filter = c.SG_FILTER_LINEAR;
+            desc.mag_filter = c.SG_FILTER_LINEAR;
+            desc.wrap_u = c.SG_WRAP_CLAMP_TO_EDGE;
+            desc.wrap_v = c.SG_WRAP_CLAMP_TO_EDGE;
+            self.sampler = c.sg_make_sampler(&desc);
+            if (c.sg_query_sampler_state(self.sampler) != c.SG_RESOURCESTATE_VALID) {
+                c.sg_destroy_sampler(self.sampler);
+                self.sampler.id = 0;
+                return false;
+            }
+        }
+        self.scene = Target.init(w, h, swapchain.color_format, swapchain.depth_format);
+        if (!self.scene.?.valid(swapchain.depth_format)) return false;
+        for (&self.filtered) |*slot| {
+            slot.* = Target.init(half(w), half(h), swapchain.color_format, c.SG_PIXELFORMAT_NONE);
+            if (!slot.*.?.valid(c.SG_PIXELFORMAT_NONE)) return false;
+        }
+        return true;
+    }
+
+    fn half(pixels: u32) u32 {
+        return pixels / 2 + pixels % 2;
+    }
+
+    pub fn sceneTexture(self: *const WidgetBlur) c.sg_view {
+        return self.scene.?.texture;
+    }
+
+    pub fn blurredTexture(self: *const WidgetBlur) c.sg_view {
+        return self.filtered[0].?.texture;
+    }
+
+    pub fn filter(self: *const WidgetBlur) void {
+        var src = self.sceneTexture();
+        // Downsample into the first target, then ping-pong the horizontal
+        // and vertical passes so paired taps always sample adjacent texels.
+        for (0..3) |stage| {
+            const dst = self.filtered[stage % self.filtered.len].?;
+            var uniforms: Uniforms = .{ .resolution = .{
+                @floatFromInt(half(self.size[0])), @floatFromInt(half(self.size[1])),
+            } };
+            // xy selects the blur axis; zw carries source texel size for downsampling.
+            if (stage == 0) {
+                uniforms.current_cursor[2] = 1 / @as(f32, @floatFromInt(self.size[0]));
+                uniforms.current_cursor[3] = 1 / @as(f32, @floatFromInt(self.size[1]));
+            } else {
+                uniforms.current_cursor[stage - 1] = 1;
+            }
+            var packed_uniforms: Packed = undefined;
+            if (target == .hlsl) uniforms.packStd140(&packed_uniforms) else uniforms.packNative(&packed_uniforms);
+
+            var sg_pass = std.mem.zeroes(c.sg_pass);
+            sg_pass.attachments = dst.attachments();
+            sg_pass.action.colors[0].load_action = c.SG_LOADACTION_DONTCARE;
+            sg_pass.label = "widget-blur-pass";
+            c.sg_begin_pass(&sg_pass);
+            c.sg_apply_pipeline(self.pass.?.pipeline);
+            var bindings = std.mem.zeroes(c.sg_bindings);
+            bindings.views[0] = src;
+            bindings.samplers[0] = self.sampler;
+            c.sg_apply_bindings(&bindings);
+            c.sg_apply_uniforms(0, &.{ .ptr = &packed_uniforms, .size = @sizeOf(Packed) });
+            c.sg_draw(0, 3, 1);
+            c.sg_end_pass();
+            src = dst.texture;
+        }
     }
 };
 

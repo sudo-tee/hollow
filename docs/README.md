@@ -2,12 +2,12 @@
 
 The is the main entry point for Hollow's documentation.
 
-| Section                        | What lives there                 | Start with                                     |
-| ------------------------------ | -------------------------------- | ---------------------------------------------- |
-| [Overview](getting-started.md) | Install, first run, mental model | [Getting started](getting-started.md)          |
-| [Guides](#guides)              | Concept-focused how-tos          | [Configuration](configuration.md)              |
-| [Platforms](#platforms)        | Per-OS notes and troubleshooting | [Windows + WSL](platforms/windows.md)          |
-| [Reference](#reference)        | API and command surface          | [Lua API](reference/lua/README.md)             |
+| Section                          | What lives there                 | Start with                                     |
+| -------------------------------- | -------------------------------- | ---------------------------------------------- |
+| [Overview](getting-started.md)   | Install, first run, mental model | [Getting started](getting-started.md)          |
+| [Guides](#guides)                | Concept-focused how-tos          | [Configuration](configuration.md)              |
+| [Platforms](#platforms)          | Per-OS notes and troubleshooting | [Windows + WSL](platforms/windows.md)          |
+| [Reference](#reference)          | API and command surface          | [Lua API](reference/lua/README.md)             |
 | [Examples](./examples/README.md) | Runnable recipes and snippets    | [Config snippets](examples/config-snippets.md) |
 
 ## Guides
@@ -25,7 +25,8 @@ The is the main entry point for Hollow's documentation.
 - [Themes](themes.md) — built-in themes, custom themes, palette overrides
 - [Background](background.md) — transparency, shaders and Powerline separators
 - [Custom shaders](custom-shaders.md) — shader validation, cursor trails and effects
-- [Custom UI](custom-ui.md) — top bar, sidebars, overlays, Lua panes, and the widget runtime
+- [Custom UI](custom-ui.md) — bars, sidebars, overlays, and Lua panes
+- [Translucent overlay panels](custom-ui.md#translucent-overlay-panels)
 - [Lua REPL](lua-repl.md) — run Lua interactively in the live Hollow environment
 - [Command line](command-line.md) — run one Hollow action or Lua chunk and return to work
 - [Copy mode](copy-mode.md) — vim-like scrollback navigation and search

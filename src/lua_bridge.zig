@@ -4705,6 +4705,23 @@ fn l_set_config(state: *State) callconv(.c) c_int {
             continue;
         }
 
+        if (std.mem.eql(u8, key, "widget_backdrop") and value_type == .table) {
+            const index = absoluteIndex(api, state, -1);
+            api.get_field(state, index, "opacity");
+            if (api.value_type(state, -1) == @backingInt(LuaType.number)) {
+                const opacity = api.to_number(state, -1);
+                if (std.math.isFinite(opacity)) ctx.cfg.widget_backdrop.opacity = @floatCast(std.math.clamp(opacity, 0, 1));
+            }
+            pop(api, state, 1);
+            api.get_field(state, index, "blur");
+            if (api.value_type(state, -1) == @backingInt(LuaType.boolean)) {
+                ctx.cfg.widget_backdrop.blur = api.to_boolean(state, -1) != 0;
+            }
+            pop(api, state, 1);
+            refresh_live_config = true;
+            continue;
+        }
+
         if (std.mem.eql(u8, key, "bell") and value_type == .table) {
             const bell_idx = absoluteIndex(api, state, -1);
             applyBellTable(ctx.cfg, api, state, bell_idx) catch |err| std.log.err("config bell field failed: {s}", .{@errorName(err)});
@@ -9316,6 +9333,23 @@ test "public shader validation reports diagnostics without changing active shade
     try std.testing.expectEqual(generation, cfg.custom_shader.generation);
     try std.testing.expectEqualStrings("active.glsl", cfg.custom_shader.paths.items[0]);
     try std.testing.expectEqualStrings("background.glsl", cfg.background.shader.?);
+}
+
+test "set_config updates widget tint and blur independently" {
+    var cfg = config.Config.init(std.testing.allocator);
+    defer cfg.deinit();
+    var runtime = try Runtime.init(std.testing.allocator, &cfg);
+    defer runtime.deinit();
+    try std.testing.expectEqual(config.Config.WidgetBackdrop{}, cfg.widget_backdrop);
+
+    try runtime.runString("host_api.set_config({ widget_backdrop = { opacity = 0.78, blur = true } })");
+    try std.testing.expectEqual(config.Config.WidgetBackdrop{ .opacity = 0.78, .blur = true }, cfg.widget_backdrop);
+
+    try runtime.runString("host_api.set_config({ widget_backdrop = { opacity = 0/0, blur = false } })");
+    try std.testing.expectEqual(config.Config.WidgetBackdrop{ .opacity = 0.78 }, cfg.widget_backdrop);
+
+    try runtime.runString("host_api.set_config({ widget_backdrop = { opacity = -1 } })");
+    try std.testing.expectEqual(config.Config.WidgetBackdrop{ .opacity = 0 }, cfg.widget_backdrop);
 }
 
 test "set_config parses background opacity and image" {

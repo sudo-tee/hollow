@@ -531,6 +531,10 @@
 ---@field actions? { url?: HollowQuickSelectAction, ip?: HollowQuickSelectAction, quote?: HollowQuickSelectAction, filename?: HollowQuickSelectAction }
 ---@field patterns? (string|HollowQuickSelectPattern)[] Additional Lua patterns; strings default to copy
 
+---@class HollowWidgetBackdropConfig
+---@field opacity? number Tint opacity multiplier (0–1, defaults to 1).
+---@field blur? boolean Blur the scene behind translucent overlay panels (defaults to false).
+
 ---@class HollowConfig
 ---@field debug_overlay? boolean
 ---@field debug_terminal_trace? boolean
@@ -577,6 +581,7 @@
 ---@field unfocused_pane? HollowUnfocusedPaneConfig
 ---@field dock_header? HollowDockHeaderConfig|boolean Dock title strip; false hides it
 ---@field background? HollowBackgroundConfig
+---@field widget_backdrop? HollowWidgetBackdropConfig
 ---@field custom_shader? string|string[]|false Ghostty-compatible post-process GLSL shaders, applied in order (max 8)
 ---@field shader_animation? HollowShaderAnimation|boolean "cursor" (default) animates briefly after cursor or focus changes; "always" every frame; false/"off" never
 ---@field shell? string|string[]
