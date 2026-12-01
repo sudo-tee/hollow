@@ -2,6 +2,7 @@
 -- Local and WSL hosts are listed at startup; SSH hosts are never contacted
 -- until the user asks. A session whose open outcome is uncertain is never
 -- replaced by a fresh one, so a reachable owner is not duplicated.
+local resume = require("hollow.resume")
 local util = require("hollow.util")
 
 local M = {}
@@ -244,7 +245,7 @@ local function restore_domain(domain, entries, fallback)
     end
   end
 
-  local function attach(entry, recover)
+  local function attach(entry, recover, host)
     local entry_key = key(domain, entry.id)
     if inflight[entry_key] then
       state.uncertain = true
@@ -253,7 +254,7 @@ local function restore_domain(domain, entries, fallback)
     inflight[entry_key] = true
     state.pending = state.pending + 1
     busy(1)
-    local ok = pcall(hollow.term.attach_session, entry.id, {
+    local opts = {
       domain = domain,
       trace_intent = recover and "recover" or "restore",
       on_complete = function(result)
@@ -269,7 +270,13 @@ local function restore_domain(domain, entries, fallback)
         settle()
         busy(-1)
       end,
-    })
+    }
+    local ok
+    if recover then
+      ok = pcall(resume.recover, hollow, entry.id, opts, host)
+    else
+      ok = pcall(hollow.term.attach_session, entry.id, opts)
+    end
     if not ok then
       inflight[entry_key] = nil
       state.pending = state.pending - 1
@@ -310,7 +317,7 @@ local function restore_domain(domain, entries, fallback)
         elseif session.open then
           state.restored = state.restored + 1
         elseif session.state == "recoverable" then
-          attach(entry, true)
+          attach(entry, true, result.host)
         elseif session.attached then
           elsewhere[#elsewhere + 1] = entry
         else

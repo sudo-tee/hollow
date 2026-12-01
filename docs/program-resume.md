@@ -1,0 +1,55 @@
+# Program resume
+
+When a Linux or WSL owner loses its processes, Hollow can recover the layout of a persistent workspace from disk.
+For each recovered pane, Hollow can restart one program if it left an authenticated OSC 7577 resume report and its command matches a trust rule.
+This is a fresh process, not a snapshot of the old one.
+Reattaching to a live workspace does not restart anything.
+Native Windows owners and non-persistent workspaces do not use program resume.
+
+## Set up program resume
+
+1. Use a [persistent workspace](persistent-sessions-guide.md) owned by a Linux or WSL agent.
+2. Install [shell integration](shell-integration.md) in the owner-side Bash, Zsh, or Fish startup files.
+3. Enable an OSC 7577 integration in the program you want to resume.
+
+When Hollow restores the workspace at startup or you select it in the workspace picker, each approved program starts as a foreground job after the shell's startup files.
+Unapproved commands are not run, and those panes remain placeholders.
+Pressing Enter in a placeholder starts the pane's original shell or command, not the unapproved report.
+A resume attempt is not retried, even if it fails.
+
+## Choose what to trust
+
+The default rules accept these exact command forms:
+
+| Program | Accepted command |
+| --- | --- |
+| Neovim | `nvim -S <absolute-path>` under `~/.local/state/nvim/sessions` on the owner |
+| OpenCode | `opencode --session <id>` |
+| Claude Code | `claude --resume <uuid>` |
+| Codex | `codex resume <uuid>` |
+
+Additional arguments are refused unless a custom rule explicitly handles them.
+Only trust paths where you control the contents; a Neovim session file, for example, can execute code.
+Use [`hollow.resume`](reference/lua/resume.md) to restrict working directories, replace rules, or disable built-ins.
+
+```lua
+hollow.config.set({
+  resume = {
+    trust = { codex = false },
+  },
+  domains = {
+    disposable = { resume = { enabled = false } },
+  },
+})
+```
+
+Root owners do not issue report tokens by default.
+Changing collection settings affects newly spawned persistent panes; the current trust settings apply when Hollow recovers a workspace.
+
+## If a program did not restart
+
+- If the pane is still a placeholder, check whether the program reported, whether the saved command matches a rule, and whether the shell is supported.
+- If the pane opened a shell and Hollow says shell integration is required, check that the integration loads in that shell's startup files.
+- If you use a directory rule, the owner must be able to resolve the reported path as written; relative paths, symlinks, and missing paths do not qualify.
+- For recovery failures, see [session diagnostics](session-diagnostics.md).
+  Ordinary session listings omit resume argv because it can contain secrets.

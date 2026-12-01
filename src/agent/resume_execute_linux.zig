@@ -28,7 +28,7 @@ pub fn choose(values: []const records.Data, uid: u32, saved_at: ?i64) ?usize {
         if (saved_at) |saved| if (record.exited_at) |exited| {
             if (saved -| exited >= records.exit_grace_ms) continue;
         };
-        if (record.reported_cwd and !directoryExists(record.cwd)) continue;
+        if (!directoryExists(record.cwd)) continue;
         eligible[i] = true;
     }
     var best: ?usize = null;
@@ -60,6 +60,26 @@ pub fn directoryExists(path: []const u8) bool {
     if (fd < 0) return false;
     _ = c.close(fd);
     return true;
+}
+
+/// Lua may trust a directory only when the session host verified the path.
+/// Omit symlinked paths rather than attempting to normalize rules on the GUI.
+pub fn isCanonicalAbsolute(path: []const u8) bool {
+    if (path.len == 0 or path[0] != '/' or path.len >= std.fs.max_path_bytes or
+        std.mem.indexOfScalar(u8, path, 0) != null) return false;
+    var input: [std.fs.max_path_bytes]u8 = undefined;
+    @memcpy(input[0..path.len], path);
+    input[path.len] = 0;
+    var output: [std.fs.max_path_bytes]u8 = undefined;
+    const canonical = c.realpath(&input, &output);
+    return canonical != null and std.mem.eql(u8, path, std.mem.sliceTo(canonical, 0));
+}
+
+test "resume path verification rejects symlinks and noncanonical spellings" {
+    try std.testing.expect(isCanonicalAbsolute("/"));
+    try std.testing.expect(!isCanonicalAbsolute("/proc/self"));
+    try std.testing.expect(!isCanonicalAbsolute("/./"));
+    try std.testing.expect(!isCanonicalAbsolute("relative/path"));
 }
 
 pub fn fingerprint(a: std.mem.Allocator, record: records.Data) ![64]u8 {
@@ -146,7 +166,7 @@ test "resume selection prefers ancestors then foreground and freshness" {
         .uid = 1000,
         .program = "nvim",
         .argv = &.{ "nvim", "-S", "/session" },
-        .cwd = "/repo",
+        .cwd = "/",
         .reported_cwd = false,
         .time = 1,
         .ancestors = &.{},
@@ -167,4 +187,6 @@ test "resume selection prefers ancestors then foreground and freshness" {
     unrelated.attempted = true;
     try std.testing.expectEqual(@as(?usize, null), choose(&.{unrelated}, 1000, null));
     try std.testing.expectEqual(@as(?usize, null), choose(&.{ ancestor, child }, 1001, null));
+    child.cwd = "/dev/null/a-directory";
+    try std.testing.expectEqual(@as(?usize, null), choose(&.{child}, 1000, null));
 }

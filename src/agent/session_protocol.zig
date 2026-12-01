@@ -302,6 +302,8 @@ pub const ResumeCandidate = struct {
     argv: []const []const u8,
     cwd: []const u8,
     time: i64,
+    canonical_cwd: ?[]const u8 = null,
+    canonical_args: ?[]const u16 = null,
 };
 
 pub const PaneTransfer = struct { from: u32, to: u32 };
@@ -343,6 +345,8 @@ pub const Reply = struct {
     session: ?SessionInfo = null,
     sessions: ?[]const SessionInfo = null,
     resume_candidates: ?[]const ResumeCandidate = null,
+    resume_home: ?[]const u8 = null,
+    resume_root: bool = false,
     pane: ?u32 = null,
     revision: ?u64 = null,
     /// Owner-resolved exit policy for a spawned pane; absent on older owners.

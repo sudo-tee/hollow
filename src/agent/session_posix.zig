@@ -1170,7 +1170,12 @@ pub const Owner = struct {
             },
             .resume_candidates => {
                 const candidates = try self.resumeCandidates(arena, req.session orelse return error.MissingSession);
-                self.reply(client, .{ .id = req.id, .resume_candidates = candidates });
+                self.reply(client, .{
+                    .id = req.id,
+                    .resume_candidates = candidates,
+                    .resume_home = if (c.getenv("HOME")) |home| std.mem.sliceTo(home, 0) else null,
+                    .resume_root = c.geteuid() == 0,
+                });
             },
             .detach => {
                 if (client.session) |s| self.detach(client, s);
@@ -1428,6 +1433,10 @@ pub const Owner = struct {
             const selected = candidateIndex(spawn, metadata, saved.saved_at) orelse continue;
             const record = metadata.resume_records.?[selected];
             const key = try resume_exec.fingerprint(arena, record);
+            var canonical_args: std.ArrayList(u16) = .empty;
+            for (record.argv[1..], 2..) |arg, index| {
+                if (resume_exec.isCanonicalAbsolute(arg)) try canonical_args.append(arena, @intCast(index));
+            }
             try out.append(arena, .{
                 .pane = metadata.id,
                 .record = try arena.dupe(u8, &key),
@@ -1435,6 +1444,8 @@ pub const Owner = struct {
                 .program = record.program,
                 .cwd = record.cwd,
                 .time = record.time,
+                .canonical_cwd = if (resume_exec.isCanonicalAbsolute(record.cwd)) record.cwd else null,
+                .canonical_args = canonical_args.items,
             });
         }
         return out.items;

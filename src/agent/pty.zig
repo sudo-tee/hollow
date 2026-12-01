@@ -126,7 +126,7 @@ pub fn execSessionSpawn(allocator: std.mem.Allocator, io: std.Io, spawn: wire.Sp
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const prepared = try prepareSpawn(arena.allocator(), io, spawn, program_resume);
-    return execPrepared(prepared.cwd, prepared.argv);
+    return execPrepared(prepared.cwd, prepared.argv, program_resume.file != null);
 }
 
 fn serve(allocator: std.mem.Allocator, io: std.Io, spawn: wire.Spawn, reader: *wire.Reader) !void {
@@ -305,7 +305,7 @@ pub fn applyResize(master: c_int, size: wire.Resize) void {
 }
 
 fn childExec(cwd: ?[:0]const u8, argv: [:null]const ?[*:0]const u8) noreturn {
-    execPrepared(cwd, argv) catch {};
+    execPrepared(cwd, argv, false) catch {};
     // stdout is the PTY slave here, so the message lands in the pane.
     var msg: [512]u8 = undefined;
     const text = std.fmt.bufPrint(&msg, "hollow-agent: cannot execute {s}: errno {d}\r\n", .{ std.mem.span(argv[0].?), errno() }) catch "hollow-agent: exec failed\r\n";
@@ -313,18 +313,26 @@ fn childExec(cwd: ?[:0]const u8, argv: [:null]const ?[*:0]const u8) noreturn {
     c._exit(127);
 }
 
-fn execPrepared(cwd: ?[:0]const u8, argv: [:null]const ?[*:0]const u8) !void {
+fn execPrepared(cwd: ?[:0]const u8, argv: [:null]const ?[*:0]const u8, require_cwd: bool) !void {
     var empty: c.sigset_t = undefined;
     _ = c.sigemptyset(&empty);
     _ = c.sigprocmask(c.SIG_SETMASK, &empty, null);
-    // Like a login shell, start (or fall back to) HOME rather than whatever
-    // directory the connector happened to leave the agent in.
-    const home = c.getenv("HOME");
-    if (cwd == null or c.chdir(cwd.?.ptr) != 0) {
-        if (home) |dir| _ = c.chdir(dir);
-    }
+    try enterCwd(cwd, require_cwd);
     _ = c.execvp(argv[0].?, @ptrCast(argv.ptr));
     return error.ExecFailed;
+}
+
+fn enterCwd(cwd: ?[:0]const u8, require_cwd: bool) !void {
+    if (cwd) |path| if (c.chdir(path.ptr) == 0) return;
+    // Trust may be scoped to the saved directory. Never silently resume in HOME.
+    if (require_cwd) return error.ResumeCwdUnavailable;
+    // Ordinary shell spawns keep the existing HOME fallback.
+    if (c.getenv("HOME")) |home| _ = c.chdir(home);
+}
+
+test "program resume cannot fall back to HOME when the saved directory is unavailable" {
+    try std.testing.expectError(error.ResumeCwdUnavailable, enterCwd("/dev/null/a-directory", true));
+    try std.testing.expectError(error.ResumeCwdUnavailable, enterCwd(null, true));
 }
 
 fn buildShellArgv(arena: std.mem.Allocator, input: []const []const u8, shell: []const u8, command: ?[]const u8, close_on_exit: bool, bundle: ?shell_integration.Bundle) ![:null]const ?[*:0]const u8 {
