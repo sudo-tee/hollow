@@ -29,6 +29,7 @@ pub const PaneState = struct {
     foreground: []const u8 = "",
     recovered: ?struct { title: []const u8, cwd: []const u8 } = null,
     program_resume: ?@import("resume_records.zig").Handoff = null,
+    pending_resume: ?struct { path: []const u8, deadline: i64, prompts: u32 } = null,
 };
 
 pub const SessionState = struct {

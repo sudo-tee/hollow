@@ -9,6 +9,7 @@ pub const Command = struct {
     osc_len: usize = 0,
     command: [limit]u8 = undefined,
     command_len: usize = 0,
+    prompts: u32 = 0,
 
     pub fn value(self: *const Command) []const u8 {
         return self.command[0..self.command_len];
@@ -78,6 +79,7 @@ pub const Command = struct {
         defer parsed.deinit();
         const event = parsed.value;
         if (!std.mem.eql(u8, event.kind, "event")) return;
+        if (std.mem.eql(u8, event.name, "prompt_ready")) self.prompts +|= 1;
         if (std.mem.eql(u8, event.name, "command_started")) {
             const command = event.payload.command orelse return;
             @memcpy(self.command[0..command.len], command);

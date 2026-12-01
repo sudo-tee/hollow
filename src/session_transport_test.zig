@@ -765,6 +765,106 @@ fn sendReport(connection: *transport.Connection, pane: u32, mode: []const u8, pi
     try waitShellOutput(connection, "RESUME_DONE");
 }
 
+test "approved recovery runs literal argv once after Bash startup" {
+    const c = @import("posix_c");
+    std.Io.Dir.accessAbsolute(io.get(), "/bin/bash", .{}) catch return error.SkipZigTest;
+    const path = std.testing.environ.getAlloc(a, "HOLLOW_TEST_AGENT") catch return error.SkipZigTest;
+    defer a.free(path);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(io.get(), ".", a);
+    defer a.free(dir);
+    try tmp.dir.writeFile(io.get(), .{ .sub_path = ".bashrc", .data =
+        \\[[ ! ${HOLLOW_RESUME_FILE+x} ]] && export STARTUP_RAN=yes
+        \\PS1='HOLLOW_RECOVERED> '
+        \\
+    });
+    try tmp.dir.writeFile(io.get(), .{ .sub_path = "resume-test.sh", .data =
+        \\printf 'literal=<%s> startup=<%s> env=<%s>\n' "$1" "$STARTUP_RAN" "${HOLLOW_RESUME_FILE-unset}" >> ran
+        \\printf 'RESUME_COMMAND_RAN\n'
+        \\
+    });
+    const runtime_env = try std.fmt.allocPrint(a, "HOLLOW_SESSION_DIR={s}/socket", .{dir});
+    defer a.free(runtime_env);
+    const state_env = try std.fmt.allocPrint(a, "XDG_STATE_HOME={s}", .{dir});
+    defer a.free(state_env);
+    const options: transport.Options = .{
+        .connector = .{ .argv = &.{ "/usr/bin/env", runtime_env, state_env } },
+        .agent = .{ .path = path },
+        .ghostty_identity = "test",
+    };
+    defer {
+        if (transport.Connection.create(a, io.get(), options)) |cleanup| {
+            defer cleanup.destroy();
+            if (sessionReply(cleanup, .{ .id = 0, .op = .kill_server })) |reply| reply.deinit() else |_| {}
+            waitEnded(cleanup) catch {};
+        } else |_| {}
+    }
+    const first = try transport.Connection.create(a, io.get(), options);
+    defer first.destroy();
+    const welcome_first = try waitMessage(first, .welcome);
+    defer welcome_first.deinit();
+    const owner_first = try p.parse(p.Welcome, a, welcome_first.payload);
+    defer owner_first.deinit();
+    const created = try sessionReply(first, .{ .id = 0, .op = .create, .spawn = .{
+        .argv = &.{"/bin/bash"},
+        .cwd = dir,
+        .env = &.{.{ .key = "HOME", .value = dir }},
+        .resume_allow_root = true,
+    } });
+    defer created.deinit();
+    try std.testing.expect(created.value.ok);
+    const session = created.value.session.?;
+    const pane = session.panes[0].id;
+    try waitShellOutput(first, "HOLLOW_RECOVERED>");
+    try first.send(.input, pane, "fields=\"pid=$$:time=$(date +%s):argv=L2Jpbi9iYXNo,cmVzdW1lLXRlc3Quc2g=,JChlY2hvIGV4cGFuZGVkKTsgdHdvIHdvcmRz\"; " ++
+        "mac=$(printf '%s:%s' \"$fields\" \"$OSC7577_TOKEN\" | sha256sum); " ++
+        "printf '\\033]7577;%s:mac=%s\\007REPORT_%s\\n' \"$fields\" \"${mac%% *}\" SAVED\n");
+    try waitShellOutput(first, "REPORT_SAVED");
+    try std.testing.expectEqual(@as(c_int, 0), c.kill(@intCast(owner_first.value.owner_pid), c.SIGKILL));
+    try waitEnded(first);
+
+    const second = try transport.Connection.create(a, io.get(), options);
+    defer second.destroy();
+    const welcome_second = try waitMessage(second, .welcome);
+    defer welcome_second.deinit();
+    const owner_second = try p.parse(p.Welcome, a, welcome_second.payload);
+    defer owner_second.deinit();
+    const listed = try sessionReply(second, .{ .id = 0, .op = .list });
+    defer listed.deinit();
+    try std.testing.expect(listed.value.resume_candidates == null);
+    const proposed = try sessionReply(second, .{ .id = 0, .op = .resume_candidates, .session = session.id });
+    defer proposed.deinit();
+    const candidates = proposed.value.resume_candidates orelse return error.NoResumeCandidates;
+    try std.testing.expectEqual(@as(usize, 1), candidates.len);
+    const candidate = candidates[0];
+    try std.testing.expectEqual(pane, candidate.pane);
+    const refused = try sessionReply(second, .{ .id = 0, .op = .recover, .session = session.id, .resume_approvals = &.{
+        .{ .pane = pane, .record = candidate.record, .argv = &.{ "/bin/bash", "different-file" } },
+    } });
+    defer refused.deinit();
+    try std.testing.expectEqualStrings("InvalidResumeApproval", refused.value.@"error".?);
+    const recovered = try sessionReply(second, .{ .id = 0, .op = .recover, .session = session.id, .resume_approvals = &.{
+        .{ .pane = pane, .record = candidate.record, .argv = candidate.argv },
+    } });
+    defer recovered.deinit();
+    try std.testing.expect(recovered.value.ok);
+    try waitShellOutput(second, "RESUME_COMMAND_RAN");
+    const ran = try tmp.dir.readFileAlloc(io.get(), "ran", a, .limited(1024));
+    defer a.free(ran);
+    try std.testing.expectEqualStrings("literal=<$(echo expanded); two words> startup=<yes> env=<unset>\n", ran);
+
+    try std.testing.expectEqual(@as(c_int, 0), c.kill(@intCast(owner_second.value.owner_pid), c.SIGKILL));
+    try waitEnded(second);
+    const third = try transport.Connection.create(a, io.get(), options);
+    defer third.destroy();
+    const welcome_third = try waitMessage(third, .welcome);
+    defer welcome_third.deinit();
+    const after = try sessionReply(third, .{ .id = 0, .op = .resume_candidates, .session = session.id });
+    defer after.deinit();
+    try std.testing.expectEqual(@as(usize, 0), after.value.resume_candidates.?.len);
+}
+
 fn recoverOwner(signal: c_int) !void {
     const c = @import("posix_c");
     const path = std.testing.environ.getAlloc(a, "HOLLOW_TEST_AGENT") catch return error.SkipZigTest;

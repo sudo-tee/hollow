@@ -25,6 +25,7 @@ pub const State = struct {
     id: []const u8,
     revision: u64,
     next_pane: ?u64 = null,
+    saved_at: ?i64 = null,
     layout: []const u8,
     panes: []const Pane,
 };
@@ -150,5 +151,5 @@ pub fn write(dir: c_int, id: [32]u8, bytes: []const u8) !void {
     }
     if (c.fsync(fd) != 0) return error.StateWriteFailed;
     if (std.c.renameat(dir, &tmp, dir, &filename(id)) != 0) return error.StateWriteFailed;
-    _ = c.fsync(dir);
+    if (c.fsync(dir) != 0) return error.StateSyncFailed;
 }

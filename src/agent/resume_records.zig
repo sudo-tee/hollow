@@ -22,6 +22,7 @@ pub const Data = struct {
     foreground: bool,
     /// Unix milliseconds. Never set for a live process.
     exited_at: ?i64 = null,
+    attempted: bool = false,
 };
 
 pub const Handoff = struct {
@@ -79,6 +80,7 @@ pub fn budgetFor(data: Data) !usize {
     var max_record = data;
     max_record.exited_at = std.math.minInt(i64);
     max_record.foreground = false; // longer JSON literal
+    max_record.attempted = false;
     var writer: std.Io.Writer.Discarding = .init(&.{});
     try std.json.Stringify.value(max_record, .{}, &writer.writer);
     // Pessimistically include per-pane member names, punctuation and commas.

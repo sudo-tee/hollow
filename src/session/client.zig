@@ -104,6 +104,7 @@ pub const Client = struct {
     /// The owner advertised the optional respawn op.
     respawn_supported: bool = false,
     recover_supported: bool = false,
+    resume_supported: bool = false,
     tab_transfer_supported: bool = false,
     create_id_supported: bool = false,
     wsl_keepalive_supported: bool = false,
@@ -167,6 +168,7 @@ pub const Client = struct {
         // Unknown ops make an owner drop the connection.
         if (value.op == .respawn and !self.respawn_supported) return error.Unsupported;
         if (value.op == .recover and !self.recover_supported) return error.Unsupported;
+        if ((value.op == .resume_candidates or value.resume_approvals != null) and !self.resume_supported) return error.Unsupported;
         if (value.create_id != null and !self.create_id_supported) return error.Unsupported;
         if (value.op == .hold_wsl and !self.wsl_keepalive_supported) return error.Unsupported;
         if ((value.op == .transfer or value.op == .transfer_offer or value.op == .transfer_cancel) and !self.tab_transfer_supported) return error.Unsupported;
@@ -446,6 +448,7 @@ pub const Client = struct {
                 }
                 self.respawn_supported = p.hasFeature(w.features, "respawn");
                 self.recover_supported = p.hasFeature(w.features, "recover");
+                self.resume_supported = p.hasFeature(w.features, "program-resume");
                 self.tab_transfer_supported = p.hasFeature(w.features, "tab-transfer");
                 self.create_id_supported = p.hasFeature(w.features, "create-id");
                 self.wsl_keepalive_supported = p.hasFeature(w.features, "wsl-keepalive");

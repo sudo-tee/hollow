@@ -11,6 +11,25 @@ fi
 
 typeset -g _HOLLOW_ZSH_INTEGRATION_LOADED=1
 
+if [[ ${+HOLLOW_RESUME_FILE} == 1 ]]; then
+  typeset -g +x _hollow_resume_file="$HOLLOW_RESUME_FILE"
+  unset HOLLOW_RESUME_FILE
+fi
+
+_hollow_resume_once() {
+  emulate -L zsh
+  local file=${_hollow_resume_file-} word
+  local -a args=()
+  unset _hollow_resume_file
+  [[ -n $file && $HOLLOW_TRANSPORT == osc && -f $file ]] || return 0
+  while IFS= read -r -d '' word; do
+    args+=("$word")
+  done < "$file" || return 0
+  [[ -z ${word-} && -n ${args[1]-} ]] || return 0
+  command \rm -- "$file" || return 0
+  command \env -- "${args[@]}" || :
+}
+
 autoload -Uz add-zsh-hook
 
 hollow_htp_json_escape() {
@@ -121,6 +140,7 @@ _hollow_precmd() {
     hollow_htp_emit "command_ended" "{\"exit_code\":$exit_code}"
   fi
 
+  _hollow_resume_once
   __hollow_mark_prompt
   __hollow_osc7
   hollow_htp_emit "prompt_ready" '{}'
