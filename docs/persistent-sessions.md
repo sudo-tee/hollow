@@ -177,7 +177,8 @@ Automated fixtures qualify admission, detach/reattach continuity, and empty-sess
 Linux owners save each session's layout and per-pane metadata under the host's state directory.
 After an owner crash or host reboot, Hollow can recover the last saved layout with dead-pane placeholders.
 Press Enter to restart a pane's original shell or command in its saved working directory.
-Recovery does not automatically restart programs or restore scrollback.
+Recovery does not restore scrollback.
+With shell integration, Hollow can restart a program that reported an authenticated command matching a [program resume trust rule](program-resume.md).
 An explicit session kill or closing its last pane discards the saved session.
 Unrecovered sessions expire after 30 days.
 

@@ -50,6 +50,7 @@ hollow.host = require("hollow.host")
 require("hollow.host.pty").setup(hollow)
 hollow.theme = theme
 hollow.json = json
+hollow.resume = { match = require("hollow.resume").match }
 hollow.shader = {
   validate = function(path)
     return host_api.shader_validate(path)

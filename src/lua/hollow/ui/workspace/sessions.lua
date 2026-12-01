@@ -9,6 +9,7 @@ local hollow = _G.hollow
 
 local domains = {}
 local revision = 0
+local resume = require("hollow.resume")
 local util = require("hollow.util")
 
 local function now()
@@ -336,7 +337,7 @@ local function attach(item)
   local entry = domain_state(item.domain)
   entry.pending[item.session_id] = true
   changed()
-  local ok = pcall(hollow.term.attach_session, item.session_id, {
+  local opts = {
     domain = item.domain,
     trace_intent = item.session_recoverable and "recover" or nil,
     on_complete = function(result)
@@ -349,7 +350,13 @@ local function attach(item)
         changed()
       end
     end,
-  })
+  }
+  local ok
+  if item.session_recoverable then
+    ok = pcall(resume.recover, hollow, item.session_id, opts, entry.host)
+  else
+    ok = pcall(hollow.term.attach_session, item.session_id, opts)
+  end
   if not ok then
     entry.pending[item.session_id] = nil
     changed()

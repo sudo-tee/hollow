@@ -21,6 +21,7 @@ The is the main entry point for Hollow's documentation.
 - [Context menus](context-menus.md) — pane actions and top-bar domain selection
 - [Workspace picker](workspace-picker.md) — domain categories, SSH project/session loading, and creation actions
 - [Persistent sessions](persistent-sessions-guide.md) — experimental host-owned terminals and explicit reattachment
+- [Program resume](program-resume.md) — restart trusted programs after a persistent session loses its owner
 - [Session diagnostics](session-diagnostics.md) — ownership tracing
 - [Themes](themes.md) — built-in themes, custom themes, palette overrides
 - [Background](background.md) — transparency, shaders and Powerline separators
@@ -57,6 +58,7 @@ Per-OS notes for the targets Hollow actually supports or works on today.
   - [Overview and conventions](reference/lua/overview.md)
   - [`hollow.config`](reference/lua/config.md)
   - [`hollow.term`](reference/lua/term.md)
+  - [`hollow.resume`](reference/lua/resume.md)
   - [`hollow.events`](reference/lua/events.md)
   - [`hollow.keymap`](reference/lua/keymap.md)
   - [`hollow.ui`](reference/lua/ui.md)

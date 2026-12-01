@@ -70,6 +70,7 @@ pub const Config = struct {
     pub const Domain = struct {
         name: []u8,
         persist: bool = false,
+        program_resume: ResumeConfig = .{},
         /// How an outdated Linux/WSL session owner is replaced.
         upgrade: SessionUpgrade = .handoff,
         shell: ?[]u8 = null,
@@ -85,6 +86,11 @@ pub const Config = struct {
             for (self.env.items) |*pair| pair.deinit(allocator);
             self.env.deinit(allocator);
         }
+    };
+
+    pub const ResumeConfig = struct {
+        enabled: ?bool = null,
+        allow_root: ?bool = null,
     };
 
     pub const TerminalTheme = struct {
@@ -476,6 +482,7 @@ pub const Config = struct {
     };
 
     allocator: std.mem.Allocator,
+    program_resume: ResumeConfig = .{},
     backend: RendererBackend = .sokol,
     shell: ?[]u8 = null,
     default_domain: ?[]u8 = null,
@@ -669,6 +676,19 @@ pub const Config = struct {
     pub fn setDomainPersist(self: *Config, name: []const u8, persist: bool) !void {
         const domain = try self.ensureDomain(name);
         domain.persist = persist;
+    }
+
+    pub fn domainResumeConfig(self: *Config, name: []const u8) !*ResumeConfig {
+        return &(try self.ensureDomain(name)).program_resume;
+    }
+
+    pub fn resumeForDomain(self: Config, name: ?[]const u8) ResumeConfig {
+        const domain = if (name) |value| self.domainByName(value) else null;
+        const settings: ResumeConfig = if (domain) |value| value.program_resume else .{};
+        return .{
+            .enabled = settings.enabled orelse self.program_resume.enabled orelse true,
+            .allow_root = settings.allow_root orelse self.program_resume.allow_root orelse false,
+        };
     }
 
     pub fn setDomainUpgrade(self: *Config, name: []const u8, upgrade: SessionUpgrade) !void {

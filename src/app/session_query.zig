@@ -66,6 +66,7 @@ pub const Pending = struct {
 /// Admission only. On error the caller still owns `callback_ref`; on success
 /// it is invoked once on completion (or abandoned with an old Lua runtime).
 pub fn begin(app: *App, op: Op, session: ?[]const u8, domain_name: ?[]const u8, callback_ref: c_int) !u64 {
+    if (op == .resume_candidates and callback_ref == no_ref) return error.InvalidRequest;
     if (session) |id| if (!domains.validSessionId(id)) return error.InvalidSessionId;
     if (app.session_query_next_id == std.math.maxInt(u64)) return error.ResourceExhausted;
     reap(app);
@@ -75,6 +76,9 @@ pub fn begin(app: *App, op: Op, session: ?[]const u8, domain_name: ?[]const u8, 
     var arena = std.heap.ArenaAllocator.init(app.allocator);
     defer arena.deinit();
     const resolved = try domains.resolve(app, arena.allocator(), domains.inheritedDomain(app, domain_name));
+    if (op == .resume_candidates and
+        (!app.config.resumeForDomain(resolved.domain).enabled.? or
+            (@import("builtin").os.tag == .windows and resolved.host.connector.argv.len == 0))) return error.Unsupported;
     const id = app.session_query_next_id;
     const pending = try Pending.prepare(app.allocator, id, op, session, resolved.domain, callback_ref, if (app.lua) |*lua| lua.generation else null);
     errdefer pending.destroy();
@@ -154,7 +158,7 @@ fn reap(app: *App) void {
 /// `session_result`: running, or the terminal result exactly once.
 pub fn fetch(app: *App, id: u64) !command.Response {
     for (app.session_queries) |entry| if (entry) |pending| {
-        if (pending.id != id or pending.claimed) continue;
+        if (pending.id != id or pending.claimed or pending.query.op == .resume_candidates) continue;
         var response = try responseFor(app.allocator, pending, true);
         errdefer response.deinit(app.allocator);
         const object = &response.payload.?.object;
@@ -230,6 +234,13 @@ fn successText(app: *App, pending: *const Pending, reply: p.Reply) ![]u8 {
     const host: ?[]const u8 = if (host_value.len > 0) host_value else null;
     switch (pending.query.op) {
         .kill => return std.json.Stringify.valueAlloc(app.allocator, .{ .domain = pending.domain, .host = host, .session = pending.query.session.? }, options),
+        .resume_candidates => return std.json.Stringify.valueAlloc(app.allocator, .{
+            .domain = pending.domain,
+            .host = host,
+            .candidates = reply.resume_candidates orelse return error.InvalidReply,
+            .home = reply.resume_home,
+            .root = reply.resume_root,
+        }, options),
         .list => {
             const sessions = reply.sessions orelse return error.InvalidReply;
             const out = try a.alloc(SessionResult, sessions.len);

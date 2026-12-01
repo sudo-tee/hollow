@@ -1,0 +1,50 @@
+# `hollow.resume`
+
+Use `hollow.config.set({ resume = ... })` to configure [program resume](../../program-resume.md).
+Set the same options under `domains.<name>.resume` to override global values and individual trust rules.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | Collect and resume reports in persistent POSIX sessions. |
+| `defaults` | `true` | Use built-in rules for programs that do not have a configured rule. |
+| `allow_root` | `false` | Allow reports and resume for an owner running as root. |
+| `trust` | `{}` | Rules keyed by the observed program's basename; `false` refuses a program. |
+
+```lua
+local match = hollow.resume.match
+hollow.config.set({
+  resume = {
+    defaults = false,
+    trust = {
+      claude = {
+        command = { "claude", "--resume", match.uuid },
+        dir = "~/code",
+        flags = { ["--model"] = { "keep", values = 1 }, ["--continue"] = "drop" },
+      },
+    },
+  },
+})
+```
+
+`command` matches the start of the reported argv word for word, including the executable as written.
+Each word can be a literal, a list of alternatives, or a matcher; the first word must be a literal or list of literals.
+`dir` restricts the working directory to a directory or list of directories on the session owner, with `~` expanded on that host.
+
+Without `flags`, extra arguments refuse the report.
+Each flag can be `"keep"`, `"drop"`, `"refuse"`, or `false` (equivalent to `"refuse"`).
+`{ "keep", values = 1 }` or `{ "drop", values = 1 }` consumes a fixed number of values with the flag.
+For `--flag=value`, the inline value counts as the first value.
+Unknown flags, positional arguments after the command prefix, and the `--` separator refuse the report.
+
+## Matchers
+
+| Matcher | Accepts |
+| --- | --- |
+| `match.uuid` | A hyphenated hexadecimal UUID. |
+| `match.id` | Letters, ASCII digits, and underscores, up to 128 bytes. |
+| `match.name` | Letters, ASCII digits, underscores, dots, slashes, and hyphens, up to 128 bytes; no leading hyphen. |
+| `match.any` | A nonempty word that does not start with a hyphen. |
+| `match.under(dir)` | An existing canonical absolute path strictly below `dir` on the owner. |
+
+Rules may remove words but cannot add or reorder them.
+An unmatched or refused record is not executed.

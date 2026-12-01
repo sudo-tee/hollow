@@ -6,7 +6,7 @@ const open = @import("open.zig");
 const p = transport.p;
 const Allocator = std.mem.Allocator;
 
-pub const Op = enum { list, kill };
+pub const Op = enum { list, kill, resume_candidates };
 pub const Failure = open.Failure;
 pub const Reply = open.Attachment;
 pub const Step = union(enum) { pending, done: Reply, failed: Failure };
@@ -22,7 +22,7 @@ pub const Query = struct {
     remote: ?[]u8 = null,
 
     pub fn init(a: Allocator, op: Op, session: ?[]const u8) !Query {
-        if ((op == .kill) != (session != null)) return error.InvalidRequest;
+        if ((op != .list) != (session != null)) return error.InvalidRequest;
         if (session) |id| if (id.len == 0 or id.len > 128 or std.mem.indexOfScalar(u8, id, 0) != null) return error.InvalidSessionId;
         return .{ .allocator = a, .op = op, .session = if (session) |id| try a.dupe(u8, id) else null };
     }
@@ -47,6 +47,7 @@ pub const Query = struct {
         if (self.request_id == null) self.request_id = try connection.request(switch (self.op) {
             .list => .{ .id = 0, .op = .list },
             .kill => .{ .id = 0, .op = .kill, .session = self.session.? },
+            .resume_candidates => .{ .id = 0, .op = .resume_candidates, .session = self.session.? },
         });
         for (0..2) |_| {
             const message = connection.poll() orelse return .pending;
@@ -63,6 +64,7 @@ pub const Query = struct {
                 return .{ .failed = self.fail(error.Rejected, .rejected) };
             }
             if (self.op == .list and parsed.value.sessions == null) return error.InvalidReply;
+            if (self.op == .resume_candidates and parsed.value.resume_candidates == null) return error.InvalidReply;
             self.finished = true;
             transferred = true;
             return .{ .done = .{ .message = message, .reply = parsed } };
@@ -117,7 +119,7 @@ fn mockDeinit(connection: *transport.Connection) void {
 }
 
 fn welcome(connection: *transport.Connection) !void {
-    const body = try p.stringify(std.testing.allocator, p.Welcome{ .ghostty = "query-test", .snapshot = .binary, .owner_pid = 1 });
+    const body = try p.stringify(std.testing.allocator, p.Welcome{ .ghostty = "query-test", .snapshot = .binary, .owner_pid = 1, .features = &.{"program-resume"} });
     defer std.testing.allocator.free(body);
     try connection.client.receive(p.header(.welcome, 0, body.len), body);
 }
@@ -190,4 +192,32 @@ test "session pane query cancel before submission is not sent and rejects bad in
     query.bind(&connection);
     try std.testing.expectEqual(open.Outcome.not_sent, query.cancel().outcome);
     try std.testing.expect(query.step() == .pending);
+}
+
+test "session pane query fetches resume records without attaching" {
+    var connection = mockConnection();
+    defer mockDeinit(&connection);
+    var query = try Query.init(std.testing.allocator, .resume_candidates, "interrupted");
+    defer query.deinit();
+    query.bind(&connection);
+    try welcome(&connection);
+    try std.testing.expect(query.step() == .pending);
+    const request = try submitted(&connection);
+    defer request.deinit();
+    try std.testing.expectEqual(p.Op.resume_candidates, request.value.op);
+    try std.testing.expectEqualStrings("interrupted", request.value.session.?);
+    try reply(&connection, .{ .id = query.request_id.?, .resume_candidates = &.{.{
+        .pane = 7,
+        .record = "fingerprint",
+        .program = "nvim",
+        .argv = &.{ "nvim", "-S", "/home/me/session.vim" },
+        .cwd = "/home/me",
+        .time = 42,
+        .canonical_args = &.{3},
+    }} });
+    const done = query.step().done;
+    defer done.deinit();
+    try std.testing.expectEqualSlices(u16, &.{3}, done.reply.value.resume_candidates.?[0].canonical_args.?);
+    try std.testing.expect(query.step() == .pending);
+    try std.testing.expect(connection.client.nextWrite() == null);
 }
