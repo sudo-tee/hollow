@@ -29,6 +29,8 @@ The default rules accept these exact command forms:
 | Codex | `codex resume <uuid>` |
 
 Additional arguments are refused unless a custom rule explicitly handles them.
+Direct Node launchers qualify when Hollow can match the reported command to the running process's absolute script argument.
+Node options before the script and relative script paths do not qualify as launcher identities.
 Only trust paths where you control the contents; a Neovim session file, for example, can execute code.
 Use [`hollow.resume`](reference/lua/resume.md) to restrict working directories, replace rules, or disable built-ins.
 

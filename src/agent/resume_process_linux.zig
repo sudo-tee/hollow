@@ -25,7 +25,7 @@ pub const Process = struct {
     cwd_len: usize = 0,
 };
 
-pub fn inspect(pid: i32, first: i32, master: c_int, uid: u32, read_cwd: bool, out: *Process) !void {
+pub fn inspect(pid: i32, first: i32, master: c_int, uid: u32, reported_program: ?[]const u8, read_cwd: bool, out: *Process) !void {
     const root = try openProc(pid);
     defer _ = c.close(root);
     const stat = try readStat(root);
@@ -48,9 +48,15 @@ pub fn inspect(pid: i32, first: i32, master: c_int, uid: u32, read_cwd: bool, ou
 
     var exe_buf: [std.fs.max_path_bytes]u8 = undefined;
     const exe = std.fs.path.basename(try readLink(root, "exe", &exe_buf));
-    if (exe.len == 0 or exe.len > out.program_buf.len or !protocol.validText(exe)) return error.InvalidProgram;
-    @memcpy(out.program_buf[0..exe.len], exe);
-    out.program_len = exe.len;
+    var cmdline: [2 * std.fs.max_path_bytes + 2]u8 = undefined;
+    const program = if (reported_program) |word| blk: {
+        if (!isNode(exe) or std.mem.eql(u8, exe, std.fs.path.basename(word))) break :blk exe;
+        const args = readFieldPrefix(root, "cmdline", &cmdline) catch break :blk exe;
+        break :blk nodeScriptName(exe, args, word) orelse exe;
+    } else exe;
+    if (program.len == 0 or program.len > out.program_buf.len or !protocol.validText(program)) return error.InvalidProgram;
+    @memcpy(out.program_buf[0..program.len], program);
+    out.program_len = program.len;
     if (read_cwd) {
         const cwd = try readLink(root, "cwd", &out.cwd_buf);
         if (cwd.len == 0 or cwd[0] != '/' or !protocol.validText(cwd)) return error.InvalidCwd;
@@ -58,6 +64,25 @@ pub fn inspect(pid: i32, first: i32, master: c_int, uid: u32, read_cwd: bool, ou
     }
     const after = try readStat(root);
     if (after.start != stat.start or after.tty != stat.tty or after.session != stat.session or after.parent != stat.parent) return error.ProcessChanged;
+}
+
+fn isNode(exe: []const u8) bool {
+    return std.mem.eql(u8, exe, "node") or std.mem.eql(u8, exe, "nodejs");
+}
+
+/// Only recognize `node /absolute/script`. Interpreter options and eval
+/// strings are not script identities. Never persist the process's argv.
+fn nodeScriptName(exe: []const u8, cmdline: []const u8, requested: []const u8) ?[]const u8 {
+    if (!isNode(exe)) return null;
+    const first_end = std.mem.indexOfScalar(u8, cmdline, 0) orelse return null;
+    if (!isNode(std.fs.path.basename(cmdline[0..first_end]))) return null;
+    const rest = cmdline[first_end + 1 ..];
+    const second_end = std.mem.indexOfScalar(u8, rest, 0) orelse return null;
+    const script = rest[0..second_end];
+    if (script.len == 0 or script[0] != '/' or script[script.len - 1] == '/' or !protocol.validText(script)) return null;
+    const name = std.fs.path.basename(script);
+    if (name.len == 0 or name[0] == '-' or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return null;
+    return if (std.mem.eql(u8, requested, name) or std.mem.eql(u8, requested, script)) name else null;
 }
 
 pub fn foreground(pid: i32, start: u64) ?bool {
@@ -107,6 +132,12 @@ fn readStat(proc: c_int) !Stat {
 }
 
 fn readField(proc: c_int, name: [*:0]const u8, buf: []u8) ![]u8 {
+    const bytes = try readFieldPrefix(proc, name, buf);
+    if (bytes.len == buf.len) return error.ProcessFieldTooLong;
+    return bytes;
+}
+
+fn readFieldPrefix(proc: c_int, name: [*:0]const u8, buf: []u8) ![]u8 {
     const fd = c.openat(proc, name, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW);
     if (fd < 0) return error.ProcessUnavailable;
     defer _ = c.close(fd);
@@ -118,7 +149,7 @@ fn readField(proc: c_int, name: [*:0]const u8, buf: []u8) ![]u8 {
         if (n == 0) return buf[0..len];
         len += @intCast(n);
     }
-    return error.ProcessFieldTooLong;
+    return buf;
 }
 
 fn readLink(proc: c_int, name: [*:0]const u8, buf: []u8) ![]const u8 {
@@ -165,4 +196,17 @@ test "proc stat uses the final comm delimiter and extracts tty and start time" {
     try std.testing.expectError(error.ProcessExited, parseStat("42 (program) Z"));
     try std.testing.expect(hasUid("Name:\ttest\nUid:\t1000\t1000\t1000\t1000\n", 1000));
     try std.testing.expect(!hasUid("Uid:\t1000\t0\t1000\t0\n", 1000));
+}
+
+test "resume resolves a Node launcher from its absolute script argument only" {
+    const args = "/usr/bin/node\x00/opt/bin/claude\x00--launch-secret\x00";
+    try std.testing.expectEqualStrings("claude", nodeScriptName("node", args, "claude").?);
+    try std.testing.expectEqualStrings("claude", nodeScriptName("node", args, "/opt/bin/claude").?);
+    try std.testing.expect(nodeScriptName("node", args, "/elsewhere/claude") == null);
+    try std.testing.expect(nodeScriptName("node", args, "opencode") == null);
+    try std.testing.expect(nodeScriptName("sh", args, "claude") == null);
+    try std.testing.expect(nodeScriptName("node", "node\x00--eval\x00/opt/bin/claude\x00", "claude") == null);
+    try std.testing.expect(nodeScriptName("node", "node\x00./claude\x00", "claude") == null);
+    try std.testing.expect(nodeScriptName("node", "node\x00/opt/bin/claude", "claude") == null);
+    try std.testing.expect(nodeScriptName("node", "claude\x00/opt/bin/claude\x00", "claude") == null);
 }
