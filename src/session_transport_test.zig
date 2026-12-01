@@ -952,7 +952,11 @@ fn recoverOwner(signal: c_int) !void {
     defer created.deinit();
     const session = created.value.session.?;
     try waitShellOutput(first, "recovery-shell");
-    const added = try sessionReply(first, .{ .id = 0, .op = .spawn, .spawn = spawn });
+    const added = try sessionReply(first, .{ .id = 0, .op = .spawn, .spawn = .{
+        .argv = &.{ "/bin/sh", "-i" },
+        .cwd = dir,
+        .shell_integration = false,
+    } });
     defer added.deinit();
     const saved = try sessionReply(first, .{ .id = 0, .op = .layout, .revision = added.value.revision.?, .layout = "saved-layout" });
     defer saved.deinit();
@@ -984,12 +988,21 @@ fn recoverOwner(signal: c_int) !void {
     try std.testing.expectEqualStrings(session.id, restored.id);
     try std.testing.expectEqualStrings("saved-layout", restored.layout);
     try std.testing.expectEqual(@as(usize, 2), restored.panes.len);
-    for (restored.panes, [_]u32{ session.panes[0].id, added.value.pane.? }) |pane, id| {
-        try std.testing.expectEqual(id, pane.id);
-        try std.testing.expectEqual(@as(?i32, p.restarted_exit), pane.exit);
+    for (restored.panes) |pane| {
         try std.testing.expectEqualStrings(dir, pane.cwd);
-        try std.testing.expect(!pane.close_on_exit);
     }
+    const command_pane, const shell_pane = .{ restored.panes[0], restored.panes[1] };
+    try std.testing.expectEqual(session.panes[0].id, command_pane.id);
+    try std.testing.expectEqual(@as(?i32, p.restarted_exit), command_pane.exit);
+    try std.testing.expectEqual(p.ResumeOutcome.placeholder, command_pane.resume_outcome.?);
+    try std.testing.expect(!command_pane.close_on_exit);
+    try std.testing.expectEqual(added.value.pane.?, shell_pane.id);
+    try std.testing.expectEqual(@as(?i32, null), shell_pane.exit);
+    try std.testing.expectEqual(p.ResumeOutcome.shell_queued, shell_pane.resume_outcome.?);
+    try std.testing.expect(shell_pane.close_on_exit);
+    // Terminal echo cannot satisfy the check: the shell must join the words.
+    try second.send(.input, shell_pane.id, "printf '%s%s\\n' SHELL_ RECOVERED\n");
+    try waitShellOutput(second, "SHELL_RECOVERED");
     const duplicate = try sessionReply(second, .{ .id = 0, .op = .recover, .session = session.id });
     defer duplicate.deinit();
     try std.testing.expectEqualStrings("SessionNotFound", duplicate.value.@"error".?);

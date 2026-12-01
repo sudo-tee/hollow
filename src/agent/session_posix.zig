@@ -1067,6 +1067,7 @@ pub const Owner = struct {
     fn recoveryOutcome(pane: *const Pane, approvals: []const p.ResumeApproval) p.ResumeOutcome {
         if (pane.pending_resume != null) return .launch_queued;
         for (approvals) |approval| if (approval.pane == pane.id) return .launch_failed;
+        if (pane.recovered == null) return .shell_queued;
         return .placeholder;
     }
 
@@ -1284,6 +1285,7 @@ pub const Owner = struct {
         s.meta.next_pane = saved.next_pane orelse 1;
         const Launch = struct { pane: *Pane, argv: []const []const u8, cwd: []const u8 };
         var launches: std.ArrayList(Launch) = .empty;
+        var shells: std.ArrayList(*Pane) = .empty;
         for (saved.panes) |metadata| {
             const spawn = try std.json.parseFromSliceLeaky(p.Spawn, arena, metadata.spawn, .{});
             const cols = metadata.cols orelse spawn.cols;
@@ -1302,6 +1304,7 @@ pub const Owner = struct {
             var records: resume_records.Set = .{};
             errdefer records.deinit(self.a);
             try records.load(self.a, metadata.resume_records orelse &.{}, nowMs(), realMs());
+            const previous_launch_count = launches.items.len;
             for (approvals) |approval| {
                 if (approval.pane != metadata.id) continue;
                 const selected = candidateIndex(spawn, metadata, saved.saved_at) orelse return error.InvalidResumeApproval;
@@ -1312,6 +1315,12 @@ pub const Owner = struct {
                     return error.InvalidResumeApproval;
                 record.attempted = true;
                 try launches.append(arena, .{ .pane = pane, .argv = approval.argv, .cwd = metadata.resume_records.?[selected].cwd });
+            }
+            if (launches.items.len == previous_launch_count and
+                (metadata.exit == null or metadata.exit == p.restarted_exit) and
+                @import("pty_protocol.zig").isInteractiveShellSpawn(spawn))
+            {
+                try shells.append(arena, pane);
             }
             pane.* = .{
                 .id = metadata.id,
@@ -1345,6 +1354,12 @@ pub const Owner = struct {
             self.launchResume(s, launch.pane, launch.argv, launch.cwd) catch |err| {
                 std.log.debug("session resume launch failed: {s}", .{@errorName(err)});
                 launch.pane.vt.write("\r\n[hollow] Could not start program resume.\r\n");
+            };
+        }
+        for (shells.items) |pane| {
+            self.respawnPane(s, pane, null) catch |err| {
+                std.log.debug("session recovery shell launch failed: {s}", .{@errorName(err)});
+                pane.vt.write("\r\n[hollow] Could not restart the saved shell.\r\n");
             };
         }
         return s;

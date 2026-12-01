@@ -175,7 +175,7 @@ Automated fixtures qualify admission, detach/reattach continuity, and empty-sess
 ### Crash and reboot
 
 Linux owners save each session's layout and per-pane metadata under the host's state directory.
-After an owner crash or host reboot, Hollow can recover the last saved layout with dead-pane placeholders.
+After owner loss, Hollow can recover the last saved layout and automatically restart interactive shell panes.
 Press Enter to restart a pane's original shell or command in its saved working directory.
 Recovery does not restore scrollback.
 With shell integration, Hollow can restart a program that reported an authenticated command matching a [program resume trust rule](program-resume.md).

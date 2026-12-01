@@ -386,8 +386,8 @@ This is a real-window lifecycle smoke check, not pixel-level visual inspection o
 - Panes opened or closed after the last save are reconciled on reattach: closed panes are removed from their splits and new panes appear as extra tabs.
 - Lost-create recovery is explicit list/attach, not automatic; old owners cannot provide the exact ID.
 - Owner crashes, host reboots, and WSL shutdown do not preserve live processes.
-  Linux owners can recover the saved layout with dead-pane placeholders instead.
-  Press Enter in a placeholder to restart the original shell or command in its saved directory.
+  Linux owners can recover the saved layout and open fresh shells in the saved directories.
+  Panes launched directly with a command remain placeholders; press Enter to restart them.
 - Linux owners can restart programs that reported an authenticated OSC 7577 resume command and match a [program resume trust rule](program-resume.md).
   Reports can contain command-line arguments and are stored in the owner's private session files.
 - Windows-owned WSL keepalives are implemented; otherwise-idle spare-distro survival remains unqualified.
