@@ -48,6 +48,27 @@ hollow.config.set({
 Root owners do not issue report tokens by default.
 Changing collection settings affects newly spawned persistent panes; the current trust settings apply when Hollow recovers a workspace.
 
+### Neovim plugin
+
+[`nvim-osc7577`](https://github.com/jeffrom/nvim-osc7577) saves files in its own `nvim/osc7577` state directory.
+Point the Neovim rule at that directory on the session owner:
+
+```lua
+local match = hollow.resume.match
+hollow.config.set({
+  resume = {
+    trust = {
+      nvim = {
+        command = { "nvim", "-S", match.under("~/.local/state/nvim/osc7577") },
+        flags = { ["-S"] = { "drop", values = 1 } },
+      },
+    },
+  },
+})
+```
+
+Use the owner's actual state path if you set `XDG_STATE_HOME`, `NVIM_APPNAME`, or the plugin's `dir` option.
+
 ## If a program did not restart
 
 - If the pane is still a placeholder, check whether the program reported, whether the saved command matches a rule, and whether the shell is supported.

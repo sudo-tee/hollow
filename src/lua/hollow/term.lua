@@ -184,6 +184,7 @@ function M.setup(hollow, host_api)
       active_screen = host_api.get_pane_active_screen and host_api.get_pane_active_screen(pane_id)
         or "primary",
       cwd = host_api.get_pane_cwd(pane_id),
+      resume = content.resume,
       title = host_api.get_pane_title(pane_id),
       program_status = host_api.get_pane_program_status and host_api.get_pane_program_status(
         pane_id

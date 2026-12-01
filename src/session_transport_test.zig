@@ -854,12 +854,19 @@ fn sendReport(connection: *transport.Connection, pane: u32, mode: []const u8, pi
                 const parsed = try p.parse(p.Event, a, message.payload);
                 defer parsed.deinit();
                 if (parsed.value.event == .resume_record) {
+                    const record = parsed.value.resume_record orelse return error.MissingResumeEvent;
+                    if (record.action == .sync) continue;
                     try std.testing.expectEqual(@as(?u32, pane), parsed.value.pane);
                     try std.testing.expect(action == null);
-                    const record = parsed.value.resume_record orelse return error.MissingResumeEvent;
                     action = record.action;
                     try std.testing.expectEqual(action == .reject, record.reason != null);
                     try std.testing.expect(std.mem.indexOf(u8, message.payload, "\"argv\"") == null);
+                    if (action == .accept) {
+                        const meta = record.metadata orelse return error.MissingResumeMetadata;
+                        try std.testing.expect(meta.program.len != 0);
+                        try std.testing.expectEqual(time, meta.time);
+                    }
+                    if (action == .clear) try std.testing.expect(record.metadata == null);
                 }
             },
             else => {},

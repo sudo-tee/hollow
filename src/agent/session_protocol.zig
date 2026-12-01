@@ -89,6 +89,7 @@ pub const Hello = struct {
     window: u32 = 0,
     /// Client accepts authenticated resume record notifications.
     resume_record_events: bool = false,
+    resume_record_metadata: ?bool = null,
     /// Connector-only preflight, before any application request. New owners
     /// allow a normal GUI hello on this same connection after the probe.
     owner_probe: bool = false,
@@ -375,10 +376,12 @@ pub const EventKind = enum {
     resume_record,
 };
 
-pub const ResumeRecordAction = enum { accept, clear, reject };
+pub const ResumeRecordAction = enum { accept, clear, reject, sync };
+pub const ResumeMetadata = struct { program: []const u8, cwd: []const u8, time: i64 };
 pub const ResumeRecordEvent = struct {
     action: ResumeRecordAction,
     reason: ?[]const u8 = null,
+    metadata: ?ResumeMetadata = null,
 };
 
 pub const Event = struct {

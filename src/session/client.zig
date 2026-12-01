@@ -162,6 +162,7 @@ pub const Client = struct {
             .foreground_events = true,
             .window = p.max_window,
             .resume_record_events = true,
+            .resume_record_metadata = true,
         });
     }
 
@@ -543,6 +544,9 @@ pub const Client = struct {
                         if ((event.value.pane orelse 0) == 0) return error.InvalidPane;
                         const record = event.value.resume_record orelse return error.InvalidEvent;
                         if (record.reason) |reason| if (reason.len > 64) return error.InvalidEvent;
+                        if (record.metadata) |meta| {
+                            if (meta.program.len > 256 or meta.cwd.len >= std.fs.max_path_bytes) return error.InvalidEvent;
+                        }
                     },
                 }
             },

@@ -199,6 +199,7 @@ const Client = struct {
     foreground_events: bool = false,
     window: u32 = p.window,
     resume_record_events: bool = false,
+    resume_record_metadata: bool = false,
     session: ?*Session = null,
     /// Adaptive output coalescing state.
     burst_bytes: usize = 0,
@@ -1058,6 +1059,7 @@ pub const Owner = struct {
                 client.foreground_events = hello.value.foreground_events;
                 client.window = p.negotiatedWindow(hello.value.window);
                 client.resume_record_events = hello.value.resume_record_events;
+                client.resume_record_metadata = hello.value.resume_record_metadata orelse false;
                 client.trace_identity = trace.Identity.capture(hello.value.trace);
                 const identity = client.trace_identity.wire();
                 std.log.info("session.client.hello instance={s} build={s} connection={s} role={s} pid={d} probe={any}", .{ identity.instance, identity.build, identity.connection, identity.role, identity.pid, hello.value.owner_probe });
@@ -1345,6 +1347,8 @@ pub const Owner = struct {
             if (client.dead or client.out.len() >= snapshot_queue_low) return;
             if (pane.removed or !pane.stream.startSnapshot()) continue;
             self.sendSnapshot(client, pane);
+            if (client.dead) return;
+            self.emitResumeRecord(s, pane, .{ .action = .sync });
             if (client.dead) return;
             self.flushPane(s, pane);
         }
@@ -1635,6 +1639,7 @@ pub const Owner = struct {
         pane.vt.shell_command = .{};
         pane.exit_deadline = 0;
         self.saveState(s);
+        self.emitResumeRecord(s, pane, .{ .action = .sync });
     }
 
     fn serializeSpawn(self: *Owner, spawn: p.Spawn) ![]u8 {
@@ -1847,10 +1852,24 @@ pub const Owner = struct {
         self.emitResumeRecord(s, pane, .{ .action = .reject, .reason = reason });
     }
 
-    fn emitResumeRecord(self: *Owner, s: *Session, pane: *Pane, record: p.ResumeRecordEvent) void {
+    fn emitResumeRecord(self: *Owner, s: *Session, pane: *Pane, notification: p.ResumeRecordEvent) void {
         const client = s.client orelse return;
         if (!client.resume_record_events) return;
+        if (notification.action == .sync and !client.resume_record_metadata) return;
+        var record = notification;
+        if (client.resume_record_metadata) record.metadata = resumeMetadata(pane);
         self.sendJson(client, .event, p.Event{ .event = .resume_record, .session = &s.meta.id, .pane = pane.id, .resume_record = record });
+    }
+
+    fn resumeMetadata(pane: *const Pane) ?p.ResumeMetadata {
+        var selected: ?resume_records.Data = null;
+        for (pane.resume_records.values.items) |entry| {
+            const record = entry.data;
+            if (record.attempted) continue;
+            if (selected == null or record.time >= selected.?.time) selected = record;
+        }
+        const record = selected orelse return null;
+        return .{ .program = record.program, .cwd = record.cwd, .time = record.time };
     }
 
     fn recordResume(self: *Owner, s: *Session, pane: *Pane, report: resume_protocol.Report, now: i64) !void {
@@ -1902,12 +1921,14 @@ pub const Owner = struct {
                 if (pane.removed or pane.recovered != null or records.values.items.len == 0 or now < pane.resume_last_poll + resume_poll_ms) continue;
                 pane.resume_last_poll = now;
                 var i: usize = 0;
+                var removed = false;
                 while (i < records.values.items.len) {
                     const record = &records.values.items[i];
                     if (record.exit_mono) |exited| {
                         if (now >= exited + resume_records.exit_grace_ms) {
                             records.remove(i);
                             changed = true;
+                            removed = true;
                             continue;
                         }
                     } else if (resume_process.foreground(record.data.pid, record.data.start_time)) |foreground| {
@@ -1922,6 +1943,7 @@ pub const Owner = struct {
                     }
                     i += 1;
                 }
+                if (removed) self.emitResumeRecord(s, pane, .{ .action = .sync });
             }
             if (changed) self.saveState(s);
         }

@@ -62,3 +62,7 @@ The event does not include command arguments.
 Acceptance means the owner stored the report, not that the command passed Lua trust checks.
 Ignored reports, including unauthenticated ones, do not emit this event.
 The event never includes arguments, tokens, or the raw report.
+
+`HollowPane.resume` is a read-only snapshot of the latest unattempted report still saved for that pane.
+It contains `program`, `cwd`, and `time` (Unix seconds), and is `nil` when no record is available.
+It describes the saved report, which may still be refused by recovery trust rules.

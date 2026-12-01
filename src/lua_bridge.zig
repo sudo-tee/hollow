@@ -148,6 +148,7 @@ fn luaModuleName(comptime path: []const u8) []const u8 {
 pub const PaneContentInfo = struct {
     kind: enum { terminal, lua },
     descriptor_json: ?[]const u8 = null,
+    resume_metadata: ?@import("agent/session_protocol.zig").ResumeMetadata = null,
     floating: bool = false,
     floating_tree: ?*const @import("mux.zig").SplitNode = null,
     hidden: bool = false,
@@ -6990,6 +6991,16 @@ fn pushPaneContent(allocator: std.mem.Allocator, api: Api, state: *State, info: 
     const kind = @tagName(info.kind);
     api.push_lstring(state, kind.ptr, kind.len);
     api.set_field(state, -2, "kind");
+    if (info.resume_metadata) |value| {
+        api.create_table(state, 0, 3);
+        api.push_lstring(state, value.program.ptr, value.program.len);
+        api.set_field(state, -2, "program");
+        api.push_lstring(state, value.cwd.ptr, value.cwd.len);
+        api.set_field(state, -2, "cwd");
+        api.push_number(state, @floatFromInt(value.time));
+        api.set_field(state, -2, "time");
+        api.set_field(state, -2, "resume");
+    }
     if (info.descriptor_json) |text| {
         // Pane snapshots query this often; typical descriptors fit on the stack.
         var buffer: [8192]u8 = undefined;
