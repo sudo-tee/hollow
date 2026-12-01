@@ -241,7 +241,7 @@ pub const Controller = struct {
                 .event => {
                     const parsed = try p.parse(p.Event, self.allocator, message.payload);
                     defer parsed.deinit();
-                    if (parsed.value.event != .resync) {
+                    if (parsed.value.event == .taken or parsed.value.event == .session_end) {
                         self.detachViews();
                         return error.Detached;
                     }
@@ -388,7 +388,7 @@ pub const Controller = struct {
                         if (dropped > 0) try self.connection.consumedBytes(pty.generation, pty.pane, dropped);
                         try self.beginSnapshot(entry);
                     }
-                } else {
+                } else if (parsed.value.event == .taken or parsed.value.event == .session_end) {
                     self.taken = parsed.value.event == .taken;
                     if (parsed.value.event == .taken) for (self.bindings) |slot| if (slot) |entry| {
                         if (entry.node) |node| node.content.terminal.pty.?.session.taken = true;
@@ -491,5 +491,11 @@ pub const Controller = struct {
     fn byPane(self: *Controller, id: u32) ?*Binding {
         for (&self.bindings) |*slot| if (slot.*) |*entry| if (entry.pane == id) return entry;
         return null;
+    }
+
+    pub fn localPaneId(self: *Controller, id: u32, generation: u64) ?usize {
+        const entry = self.byPane(id) orelse return null;
+        if (entry.generation != generation or entry.node == null) return null;
+        return entry.local_id;
     }
 };

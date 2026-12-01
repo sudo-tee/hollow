@@ -186,6 +186,7 @@ const Client = struct {
     drain_holder: bool = false,
     binary: bool = false,
     foreground_events: bool = false,
+    resume_record_events: bool = false,
     session: ?*Session = null,
     /// Close once `out` is flushed.
     closing: bool = false,
@@ -856,6 +857,7 @@ pub const Owner = struct {
                 client.hello = !hello.value.owner_probe;
                 client.binary = std.mem.eql(u8, hello.value.ghostty, self.identity);
                 client.foreground_events = hello.value.foreground_events;
+                client.resume_record_events = hello.value.resume_record_events;
                 client.trace_identity = trace.Identity.capture(hello.value.trace);
                 const identity = client.trace_identity.wire();
                 std.log.info("session.client.hello instance={s} build={s} connection={s} role={s} pid={d} probe={any}", .{ identity.instance, identity.build, identity.connection, identity.role, identity.pid, hello.value.owner_probe });
@@ -1569,9 +1571,17 @@ pub const Owner = struct {
 
     fn rejectResume(self: *Owner, s: *Session, pane: *Pane, pid: ?i32, reason: []const u8) void {
         std.log.debug("session resume rejected: {s}", .{reason});
-        const index = pane.resume_records.indexOf(pid orelse return) orelse return;
-        pane.resume_records.remove(index);
-        self.saveState(s);
+        if (pid) |value| if (pane.resume_records.indexOf(value)) |index| {
+            pane.resume_records.remove(index);
+            self.saveState(s);
+        };
+        self.emitResumeRecord(s, pane, .{ .action = .reject, .reason = reason });
+    }
+
+    fn emitResumeRecord(self: *Owner, s: *Session, pane: *Pane, record: p.ResumeRecordEvent) void {
+        const client = s.client orelse return;
+        if (!client.resume_record_events) return;
+        self.sendJson(client, .event, p.Event{ .event = .resume_record, .session = &s.meta.id, .pane = pane.id, .resume_record = record });
     }
 
     fn recordResume(self: *Owner, s: *Session, pane: *Pane, report: resume_protocol.Report, now: i64) !void {
@@ -1588,6 +1598,7 @@ pub const Owner = struct {
                 pane.resume_records.remove(index);
                 self.saveState(s);
             }
+            self.emitResumeRecord(s, pane, .{ .action = .clear });
             return;
         }
         const mono = nowMs();
@@ -1611,6 +1622,7 @@ pub const Owner = struct {
         try pane.resume_records.put(self.a, record, replacement);
         pane.resume_times = times;
         self.saveState(s);
+        self.emitResumeRecord(s, pane, .{ .action = .accept });
     }
 
     fn pollResumeRecords(self: *Owner, now: i64) void {

@@ -189,6 +189,7 @@
 ---| "session:notice"
 ---| "session:takeover"
 ---| "term:title_changed"
+---| "term:resume_record"
 ---| "term:tab_activated"
 ---| "term:tab_reordered"
 ---| "term:tab_closed"
@@ -248,6 +249,7 @@
 ---@field ["session:notice"] { id: integer, close?: boolean, connecting?: boolean, level?: HollowNotifyLevel, title?: string, message?: string } A persistent-session connect or failure notice changed; `close` events carry only `id`. Call `host_api.activate_session_notice(id)` to cancel a connect or dismiss a failure
 ---@field ["session:takeover"] { workspace_id: integer, phase: "none"|"idle"|"confirming"|"connecting"|"failed", reason?: string } The active workspace's session moved to another window (`phase` other than `"none"`) and its reclaim progressed; `reason` names a failure
 ---@field ["term:title_changed"] { pane: HollowPane, old_title: string, new_title: string }
+---@field ["term:resume_record"] { pane_id: integer, action: "accept"|"clear"|"reject", reason?: string }
 ---@field ["term:tab_activated"] { tab: HollowTab }
 ---@field ["term:tab_reordered"] { tab: HollowTab }
 ---@field ["term:tab_closed"] { tab_id: integer }

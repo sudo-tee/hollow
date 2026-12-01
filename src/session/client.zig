@@ -157,6 +157,7 @@ pub const Client = struct {
             .client = "hollow",
             .trace = self.trace,
             .foreground_events = true,
+            .resume_record_events = true,
         });
     }
 
@@ -500,6 +501,11 @@ pub const Client = struct {
                         self.generation += 1;
                     },
                     .resync => if (self.pane(event.value.pane orelse return error.InvalidPane) == null) return error.InvalidPane,
+                    .resume_record => {
+                        if ((event.value.pane orelse 0) == 0) return error.InvalidPane;
+                        const record = event.value.resume_record orelse return error.InvalidEvent;
+                        if (record.reason) |reason| if (reason.len > 64) return error.InvalidEvent;
+                    },
                 }
             },
             .output, .snapshot, .snapshot_end, .exit => {

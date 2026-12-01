@@ -393,6 +393,7 @@ fn debugAttach(a: std.mem.Allocator, session_id: ?[]const u8) !void {
                             break :loop;
                         },
                         .resync => try writeAll(1, "\x1b[H\x1b[2J\x1b[3J"),
+                        .resume_record => {},
                     }
                 },
                 else => {},
