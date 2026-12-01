@@ -69,6 +69,26 @@ hollow.config.set({
 
 Use the owner's actual state path if you set `XDG_STATE_HOME`, `NVIM_APPNAME`, or the plugin's `dir` option.
 
+### OpenCode plugin
+
+[`opencode-osc7577`](https://github.com/oriori1703/opencode-osc7577) reports `opencode --session <id>` for a standard OpenCode v2 session.
+That command form matches Hollow's built-in rule.
+If you run OpenCode with `--standalone`, explicitly keep that flag so recovery uses another private server:
+
+```lua
+local match = hollow.resume.match
+hollow.config.set({
+  resume = {
+    trust = {
+      opencode = {
+        command = { "opencode", "--session", match.id },
+        flags = { ["--standalone"] = "keep" },
+      },
+    },
+  },
+})
+```
+
 ## If a program did not restart
 
 - If the pane is still a placeholder, check whether the program reported, whether the saved command matches a rule, and whether the shell is supported.
