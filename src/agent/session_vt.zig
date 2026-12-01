@@ -4,6 +4,7 @@
 const std = @import("std");
 const g = @import("ghostty_c");
 const p = @import("session_protocol.zig");
+const program_resume = @import("program_resume.zig");
 
 pub const reply_limit = 4 * 1024 * 1024;
 pub const snapshot_limit = 64 * 1024 * 1024;
@@ -16,6 +17,7 @@ pub const Vt = struct {
     reply_failed: bool = false,
     shell_command: @import("session_command.zig").Command = .{},
     metadata_changed: bool = false,
+    resume_inbox: ?*program_resume.Inbox = null,
 
     /// Largest unfinished escape sequence a snapshot can carry.
     pub const continuation_max = 64 * 1024;
@@ -67,8 +69,30 @@ pub const Vt = struct {
 
     pub fn destroy(self: *Vt) void {
         g.ghostty_terminal_free(self.terminal);
+        if (self.resume_inbox) |inbox| self.allocator.destroy(inbox);
         self.replies.deinit(self.allocator);
         self.allocator.destroy(self);
+    }
+
+    /// Only POSIX owner panes with a resume token should enable capture.
+    pub fn enableResumeReports(self: *Vt) !*program_resume.Inbox {
+        if (self.resume_inbox) |inbox| return inbox;
+        const inbox = try self.allocator.create(program_resume.Inbox);
+        errdefer self.allocator.destroy(inbox);
+        inbox.* = .{};
+        try self.setValue(g.GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES, usize, program_resume.max_body);
+        try check(g.ghostty_terminal_set(self.terminal, opt(g.GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE), @ptrCast(&unknownSequence)));
+        self.resume_inbox = inbox;
+        return inbox;
+    }
+
+    fn unknownSequence(_: g.GhosttyTerminal, userdata: ?*anyopaque, sequence: [*c]const g.GhosttyTerminalUnknownSequence) callconv(.c) void {
+        const self: *Vt = @ptrCast(@alignCast(userdata orelse return));
+        const inbox = self.resume_inbox orelse return;
+        if (sequence == null or sequence.*.tag != g.GHOSTTY_TERMINAL_UNKNOWN_SEQUENCE_OSC) return;
+        const osc = sequence.*.value.osc;
+        if (osc.content.ptr == null) return;
+        inbox.stageOsc(osc.content.ptr[0..osc.content.len], osc.truncated);
     }
 
     fn setValue(self: *Vt, option: c_int, comptime T: type, value: T) !void {
@@ -106,7 +130,45 @@ pub const Vt = struct {
 
     pub fn write(self: *Vt, bytes: []const u8) void {
         self.shell_command.feed(self.allocator, bytes);
+        if (self.resume_inbox) |inbox| {
+            self.writeResumeAware(inbox, bytes);
+            return;
+        }
         g.ghostty_terminal_vt_write(self.terminal, bytes.ptr, bytes.len);
+    }
+
+    fn writeResumeAware(self: *Vt, inbox: *program_resume.Inbox, bytes: []const u8) void {
+        if (bytes.len == 0) return;
+        // Ghostty dispatches an OSC when it encounters ESC, even if the
+        // following byte is not '\\'. Never accept that aborted report.
+        inbox.finish(bytes[0] == '\\');
+        var remaining = bytes;
+        while (remaining.len > 0) {
+            var stop: g.GhosttyTerminalWriteStop = .{ .size = @sizeOf(g.GhosttyTerminalWriteStop) };
+            check(g.ghostty_terminal_vt_write_until(self.terminal, remaining.ptr, remaining.len, g.GHOSTTY_TERMINAL_BOUNDARY_OSC_END, &stop)) catch {
+                inbox.finish(false);
+                return;
+            };
+            if (stop.consumed == 0) {
+                inbox.finish(false);
+                return;
+            }
+            remaining = remaining[stop.consumed..];
+            if (!inbox.pending) continue;
+            if (stop.reached & g.GHOSTTY_TERMINAL_BOUNDARY_OSC_END != 0 and
+                stop.introducer == g.GHOSTTY_TERMINAL_STRING_INTRODUCER_ESC)
+            {
+                if (stop.end == g.GHOSTTY_TERMINAL_STRING_END_BEL) {
+                    inbox.finish(true);
+                    continue;
+                }
+                if (stop.end == g.GHOSTTY_TERMINAL_STRING_END_ST_ESC) {
+                    if (remaining.len > 0) inbox.finish(remaining[0] == '\\');
+                    continue;
+                }
+            }
+            inbox.finish(false);
+        }
     }
 
     pub fn resize(self: *Vt, value: p.Resize) !void {
@@ -325,6 +387,37 @@ test "device attribute and status queries are answered by the owner VT" {
     var replies = vt.takeReplies();
     defer replies.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings("\x1b[0n\x1b[3;7R", replies.items);
+}
+
+test "owner VT captures only complete OSC 7577 bodies, across writes" {
+    const a = std.testing.allocator;
+    const source = try Vt.create(a, 40, 6, 1 << 20);
+    defer source.destroy();
+    // An opted-out VT neither allocates an inbox nor captures a report.
+    source.write("\x1b]7577;opted-out\x07");
+    try std.testing.expect(source.resume_inbox == null);
+    var snapshot_bytes: std.ArrayList(u8) = .empty;
+    defer snapshot_bytes.deinit(a);
+    try source.snapshot(a, &snapshot_bytes);
+    const vt = try Vt.adopt(a, snapshot_bytes.items, true, 40, 6, 1 << 20);
+    defer vt.destroy();
+    const inbox = try vt.enableResumeReports();
+    vt.write("\x1b]7578;unrelated\x07\x1b]7577;?\x07\x1b]75");
+    try std.testing.expect(inbox.pop() == null);
+    vt.write("77;pid=42:time=100\x1b");
+    try std.testing.expect(inbox.pop() == null);
+    vt.write("\\\x1b]7577;second\x07");
+    try std.testing.expectEqualStrings("pid=42:time=100", inbox.pop().?);
+    try std.testing.expectEqualStrings("second", inbox.pop().?);
+    vt.write("\x1b]7577;aborted\x1b[0m\x1b]7577;cancelled\x18");
+    try std.testing.expect(inbox.pop() == null);
+
+    vt.write("\x1b]7577;");
+    vt.write(&@as([program_resume.max_body + 1]u8, @splat('x')));
+    vt.write("\x07\x1b]7577;after-truncated\x1b\\");
+    try std.testing.expectEqual(@as(u64, 1), inbox.truncated);
+    try std.testing.expectEqualStrings("after-truncated", inbox.pop().?);
+    try std.testing.expect(inbox.pop() == null);
 }
 
 test "snapshot restores title, screen text, and alt screen over main" {
