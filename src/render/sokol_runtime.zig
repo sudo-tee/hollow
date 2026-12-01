@@ -644,8 +644,8 @@ fn drawClaySurface(surface: *ClaySurface, renderer: *FtRenderer, width: f32, hei
     surface.area = .{ .x = offset_x, .y = offset_y, .width = width, .height = height };
     const interactive = surface.owner_index > 0 or sidebar;
     if (interactive) {
-        surface.mouse_x = g_mouse_x - offset_x;
-        surface.mouse_y = g_mouse_y - offset_y;
+        surface.mouse_x = if (g_mouse_over_window) g_mouse_x - offset_x else -1;
+        surface.mouse_y = if (g_mouse_over_window) g_mouse_y - offset_y else -1;
     }
     for (surface.nodes[0..surface.len]) |*node| {
         if (!node.button_label) continue;
@@ -7127,6 +7127,7 @@ fn eventCb(ev: [*c]const c.sapp_event, user_data: ?*anyopaque) callconv(.c) void
     }
     if (event.type == c.SAPP_EVENTTYPE_MOUSE_LEAVE) {
         g_mouse_over_window = false;
+        if (g_overlay_surface_count != 0) app.requestRedraw();
         setPaneDragHover(app, null);
         setDockHeaderHover(app, null);
         app.emitLuaBuiltInEvent("topbar:leave", .none);
@@ -8251,6 +8252,9 @@ fn handleMouseMove(app: *App, event: c.sapp_event) void {
         return;
     }
     if ((g_menu_gesture.held != 0 and g_mouse_button_down == null) or menuSurfaces(app) != null) {
+        // Clay paints the hovered row during layout. Menu motion never
+        // reaches the terminal, so wake the renderer even when the PTY is idle.
+        app.requestRedraw();
         updateOverlayHover(app, event.mouse_x, event.mouse_y);
         setTextSelectionCursor(.arrow);
         return;
