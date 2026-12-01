@@ -111,6 +111,25 @@ class CliTests(unittest.TestCase):
         self.assertEqual(json.loads(process.stdout), {"revision": 5})
         self.assertEqual(seen[0]["kind"], "get_revision")
 
+    def test_pane_resume_inspection_explicitly_queries_and_preserves_argv(self):
+        record = {"program": "tool", "argv": ["tool", "two words", "$(literal)"],
+                  "cwd": "/work", "time": 42}
+        for report in (record, None):
+            process, seen = self.socket_call(
+                ("get", "pane", "--resume", "--id", "42"),
+                [result({"query": 3, "revision": 0}),
+                 result({"query": 3, "state": "done", "result": report})])
+            self.assertEqual(process.returncode, 0, process.stderr)
+            self.assertEqual(json.loads(process.stdout), report)
+            self.assertEqual(seen[0]["kind"], "get_pane_resume")
+            self.assertEqual(seen[0]["id"], 42)
+            self.assertEqual(seen[1]["kind"], "session_result")
+            self.assertEqual(seen[1]["query"], 3)
+
+        process = self.run_cli("--transport", "osc", "get", "pane", "--resume")
+        self.assertEqual(process.returncode, 2)
+        self.assertIn("requires socket transport", process.stderr)
+
     def test_activity_listing_preserves_full_content_and_explicit_filters(self):
         payload = [{"id": 12, "kind": "program", "state": "error",
                     "title": "Task title", "message": "full message\nsecond line",

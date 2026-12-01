@@ -368,6 +368,10 @@ const Runner = struct {
             .kill => .{ .session_kill = .{ .session = parsed.session.?, .domain = parsed.domain } },
             .attach => return self.printQuery(.{ .ctx = .{ .origin = .cli }, .data = .{ .session_attach = .{ .session = parsed.session.?, .domain = parsed.domain, .name = parsed.name } } }),
         } };
+        return self.waitSessionQuery(request, @tagName(parsed.op));
+    }
+
+    fn waitSessionQuery(self: *Runner, request: command.Request, label: []const u8) !void {
         var started = try self.sendRequest(request);
         defer started.deinit(self.allocator);
         if (!started.success) return self.failFmt("{s}: {s}", .{ started.status, started.error_message orelse "session query failed" }, started.status, 1);
@@ -394,7 +398,7 @@ const Runner = struct {
                 const detail = if (result.payload) |value| value.object else return self.fail("session query failed", "session_query_failed", 1);
                 const outcome = if (detail.get("outcome")) |value| value.string else "unknown";
                 const reason = if (detail.get("remote")) |value| value.string else if (detail.get("error")) |value| value.string else "unknown";
-                return self.failFmt("session {s} failed ({s}): {s}", .{ @tagName(parsed.op), outcome, reason }, "session_query_failed", 1);
+                return self.failFmt("session {s} failed ({s}): {s}", .{ label, outcome, reason }, "session_query_failed", 1);
             }
             revision = @intCast(object.get("revision").?.integer);
             const now = io.nanoTimestamp();
@@ -460,7 +464,26 @@ const Runner = struct {
         }
         if (std.mem.eql(u8, sub, "pane")) {
             var id: ?usize = null;
-            try self.parseOnlyId(rest, &id);
+            var inspect = false;
+            var index: usize = 0;
+            while (index < rest.len) : (index += 1) {
+                if (std.mem.eql(u8, rest[index], "--resume")) {
+                    if (inspect) return self.fail("duplicate --resume", "invalid_args", 2);
+                    inspect = true;
+                } else if (std.mem.eql(u8, rest[index], "--id")) {
+                    if (id != null) return self.fail("duplicate --id", "invalid_args", 2);
+                    index += 1;
+                    if (index >= rest.len) return self.fail("missing id value", "invalid_args", 2);
+                    id = try parseUnsignedArg(rest[index], "id");
+                } else return self.failFmt("unexpected argument: {s}", .{rest[index]}, "invalid_args", 2);
+            }
+            if (inspect) {
+                const previous = self.options.transport;
+                if (previous != .auto and previous != .socket) return self.fail("pane resume inspection requires socket transport", "unsupported_transport", 2);
+                self.options.transport = .socket;
+                defer self.options.transport = previous;
+                return self.waitSessionQuery(.{ .data = .{ .get_pane_resume = .{ .id = id } } }, "resume inspection");
+            }
             return try self.printQuery(.{ .data = .{ .get_pane = .{ .id = id } } });
         }
         if (std.mem.eql(u8, sub, "pane-text")) {
@@ -1608,6 +1631,7 @@ fn helpText() []const u8 {
         "commands: api, capabilities, events, job, session, get, workspace, tab, pane, focus, scroll, config, run, send-keys, emit, notify, program-status, ui, wait\n" ++
         "api list | describe <name> | call <name> [args-json]\n" ++
         "get activities [--view inbox|history|running] [--pane ID] [--workspace NAME] [--kind notification|bell|program] [--severity info|warn|error|success]\n" ++
+        "get pane [--id ID] [--resume]\n" ++
         "get panes [--tag TAG] [--scope all|workspace|tab] [--workspace ID | --tab ID]\n" ++
         "pane toggle-minimized  (active tab)\n" ++
         "pane <cmd> --tag TAG [--scope all|workspace|tab] [--workspace ID | --tab ID]  (pane dock: --workspace/--tab only)\n" ++

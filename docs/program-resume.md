@@ -76,3 +76,5 @@ Use the owner's actual state path if you set `XDG_STATE_HOME`, `NVIM_APPNAME`, o
 - If you use a directory rule, the owner must be able to resolve the reported path as written; relative paths, symlinks, and missing paths do not qualify.
 - For recovery failures, see [session diagnostics](session-diagnostics.md).
   Ordinary session listings omit resume argv because it can contain secrets.
+- From the machine running the Hollow GUI, run `hollow cli get pane --resume` to inspect the focused pane's saved report, or pass `--id ID` to inspect another pane.
+  This socket-only command prints the report, including argv, or `null` if the pane has no saved report.

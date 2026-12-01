@@ -1182,6 +1182,17 @@ pub const Owner = struct {
                     .resume_root = c.geteuid() == 0,
                 });
             },
+            .resume_inspect => {
+                const s = self.findSession(req.session orelse return error.MissingSession) orelse return error.SessionNotFound;
+                const pane = s.find(req.pane orelse return error.InvalidPane) orelse return error.PaneNotFound;
+                const record = latestResumeRecord(pane);
+                self.reply(client, .{ .id = req.id, .resume_inspection = if (record) |value| .{
+                    .program = value.program,
+                    .argv = value.argv,
+                    .cwd = value.cwd,
+                    .time = value.time,
+                } else null });
+            },
             .detach => {
                 if (client.session) |s| self.detach(client, s);
                 self.reply(client, .{ .id = req.id });
@@ -1857,19 +1868,20 @@ pub const Owner = struct {
         if (!client.resume_record_events) return;
         if (notification.action == .sync and !client.resume_record_metadata) return;
         var record = notification;
-        if (client.resume_record_metadata) record.metadata = resumeMetadata(pane);
+        if (client.resume_record_metadata) if (latestResumeRecord(pane)) |value| {
+            record.metadata = .{ .program = value.program, .cwd = value.cwd, .time = value.time };
+        };
         self.sendJson(client, .event, p.Event{ .event = .resume_record, .session = &s.meta.id, .pane = pane.id, .resume_record = record });
     }
 
-    fn resumeMetadata(pane: *const Pane) ?p.ResumeMetadata {
+    fn latestResumeRecord(pane: *const Pane) ?resume_records.Data {
         var selected: ?resume_records.Data = null;
         for (pane.resume_records.values.items) |entry| {
             const record = entry.data;
             if (record.attempted) continue;
             if (selected == null or record.time >= selected.?.time) selected = record;
         }
-        const record = selected orelse return null;
-        return .{ .program = record.program, .cwd = record.cwd, .time = record.time };
+        return selected;
     }
 
     fn recordResume(self: *Owner, s: *Session, pane: *Pane, report: resume_protocol.Report, now: i64) !void {

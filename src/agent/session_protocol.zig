@@ -135,7 +135,7 @@ pub const handoff_notice_ms = 10_000;
 pub const cell_size_feature = "cell-size";
 pub const owner_features = [_][]const u8{ "respawn", "create-id", "retire-empty", "drain-empty", "tab-transfer", cell_size_feature };
 pub const windows_owner_features = owner_features ++ [_][]const u8{"wsl-keepalive"};
-pub const posix_owner_features = owner_features ++ [_][]const u8{ "exec-handoff", "recover", "program-resume" };
+pub const posix_owner_features = owner_features ++ [_][]const u8{ "exec-handoff", "recover", "program-resume", "resume-inspect" };
 
 test "WSL keepalive validates bounded identities and cannot redirect production state" {
     const valid: WslHold = .{ .distro = "Guest & Distro", .user = "alice", .agent = "/opt/agent" };
@@ -249,6 +249,8 @@ pub const Op = enum {
     /// Explicitly query resume candidates for one recoverable session.
     /// Ordinary list replies never contain command-line arguments.
     resume_candidates,
+    /// Read the saved record for a single pane without attaching.
+    resume_inspect,
     detach,
     /// Kill `session` and all its panes.
     kill,
@@ -298,6 +300,7 @@ pub const Request = struct {
 };
 
 pub const ResumeApproval = struct { pane: u32, record: []const u8, argv: []const []const u8 };
+pub const ResumeInspection = struct { program: []const u8, argv: []const []const u8, cwd: []const u8, time: i64 };
 pub const ResumeCandidate = struct {
     pane: u32,
     record: []const u8,
@@ -352,6 +355,7 @@ pub const Reply = struct {
     session: ?SessionInfo = null,
     sessions: ?[]const SessionInfo = null,
     resume_candidates: ?[]const ResumeCandidate = null,
+    resume_inspection: ?ResumeInspection = null,
     resume_home: ?[]const u8 = null,
     resume_root: bool = false,
     pane: ?u32 = null,
