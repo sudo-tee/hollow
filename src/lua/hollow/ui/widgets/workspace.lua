@@ -1,5 +1,6 @@
 local actions = require("hollow.ui.workspace.actions")
 local color = require("hollow.color")
+local git = require("hollow.ui.workspace.git")
 local icons = require("hollow.ui.icons")
 local program_status = require("hollow.program_status")
 local projects = require("hollow.ui.workspace.projects")
@@ -20,9 +21,12 @@ ui.workspace = ui.workspace or {}
 
 local DEFAULT_PROMPT = "Workspaces"
 local DEFAULT_SELECT_WIDTH = 96
+local MAX_BRANCH_SELECT_WIDTH = 160
+-- Dialog padding plus the row inset around the columns.
+local SELECT_CHROME_WIDTH = 8
 local DEFAULT_SELECT_MAX_HEIGHT = 24
 local DEFAULT_STATUS_COLUMN_WIDTH = 2
-local DEFAULT_NAME_COLUMN_WIDTH = 24
+local DEFAULT_NAME_COLUMN_WIDTH = 32
 local DEFAULT_COLUMN_GAP = 1
 local DEFAULT_RENAME_KEY = "<C-r>"
 local DEFAULT_CLOSE_KEY = "<C-x>"
@@ -89,6 +93,14 @@ local function display_cwd(cwd)
   return path
 end
 
+local function branch_label(workspace)
+  local branch = source.trim_string(workspace.branch)
+  if branch == "" or not git.enabled() then
+    return ""
+  end
+  return icons.git_branch .. " " .. branch
+end
+
 local function workspace_marker(workspace)
   if workspace.has_bell or workspace.program_status_attention then
     return icons.bell
@@ -121,9 +133,18 @@ local function default_item_columns(workspace, domain_width, leading_width)
   local badge = session_badge(workspace)
   local badge_width = util.display_width(badge)
   domain_width = workspace.is_open and (domain_width or 0) or 0
+  local branch = branch_label(workspace)
+  local branch_width = branch ~= "" and (util.display_width(branch) + 1) or 0
   local cwd_width = math.max(
     12,
-    total_width - status_width - name_width - badge_width - domain_width - (gap_width * 2) - 10
+    total_width
+      - status_width
+      - name_width
+      - badge_width
+      - branch_width
+      - domain_width
+      - (gap_width * 2)
+      - 10
   )
 
   local cwd_text = display_cwd(workspace.cwd)
@@ -144,6 +165,7 @@ local function default_item_columns(workspace, domain_width, leading_width)
     badge_width = badge_width,
     cwd = cwd_text,
     cwd_width = cwd_width,
+    branch = branch,
     domain_text = domain and domain_width > 0 and (" " .. util.truncate_end(
       domain,
       domain_width - 3
@@ -162,12 +184,13 @@ local function default_plain_item(workspace, domain_width, leading_width)
     .. pad("", c.gap_width)
     .. pad(c.badge, c.badge_width)
     .. pad(c.cwd, c.cwd_width)
+    .. (c.branch ~= "" and (" " .. c.branch) or "")
     .. (c.domain_text or "")
 end
 
 -- Native counterpart of the default formatter: retain column settings/paint,
 -- but let Clay allocate the remaining cwd width instead of padding strings.
-local function layout_format_item(workspace, domain_width, leading_width, ctx, view)
+local function layout_format_item(workspace, domain_width, leading_width, cwd_column, ctx, view)
   local c = ui.components
   local switcher = switcher_state()
   ctx._workspace_palette = ctx._workspace_palette or derived_palette()
@@ -185,7 +208,7 @@ local function layout_format_item(workspace, domain_width, leading_width, ctx, v
         viewport and viewport.width
         or math.min(
           ctx.width or math.huge,
-          (tonumber(switcher.width) or DEFAULT_SELECT_WIDTH) * cell_w
+          (tonumber(view.width) or tonumber(switcher.width) or DEFAULT_SELECT_WIDTH) * cell_w
         )
       ) / cell_w
     ) - 4
@@ -231,8 +254,16 @@ local function layout_format_item(workspace, domain_width, leading_width, ctx, v
     0,
     math.min(name_width, available - status_width - 2 * gap_width - badge_width - domain_width)
   )
-  local cwd_width =
+  local rest =
     math.max(0, available - status_width - name_width - 2 * gap_width - badge_width - domain_width)
+  -- Branches start right after the widest path and take the remaining space.
+  local branch = branch_label(workspace)
+  local cwd_width, branch_width = rest, 0
+  if branch ~= "" then
+    local min_branch = math.min(util.display_width(branch) + 1, math.floor(available / 4))
+    cwd_width = math.max(0, math.min(cwd_column or rest, rest - min_branch))
+    branch_width = rest - cwd_width
+  end
   local badge_fg = palette.muted
   local domain = source.normalize_domain(workspace.domain)
   return c.row({
@@ -269,6 +300,14 @@ local function layout_format_item(workspace, domain_width, leading_width, ctx, v
       )
     end),
     column(util.truncate_end(cwd, cwd_width), s.cwd, tostring(cwd_width) .. "ch", "cwd"),
+    c.when(branch_width > 1, function()
+      return column(
+        " " .. util.truncate_end(branch, branch_width - 1),
+        s.branch,
+        tostring(branch_width) .. "ch",
+        "branch"
+      )
+    end),
     c.when(domain and domain_width > 0, function()
       local colors = workspace_name_color(domain)
       return c.column({
@@ -283,6 +322,53 @@ local function layout_format_item(workspace, domain_width, leading_width, ctx, v
       })
     end),
   }, { width = "grow", height = cell_h, align_y = "center" })
+end
+
+---@param items HollowUiWorkspaceItem[]
+---@return integer
+local function cwd_column_width(items)
+  local width = 0
+  for _, workspace in ipairs(items) do
+    local variant = workspace.is_active and "active" or (workspace.is_open and "open" or "known")
+    local cwd = display_cwd(workspace.cwd)
+    width = math.max(width, util.display_width(cwd ~= "" and cwd or CWD_FALLBACK[variant]))
+  end
+  return width + 1
+end
+
+-- Grows past the default just enough to fit the widest path and branch.
+---@param items HollowUiWorkspaceItem[]
+---@param leading_width integer
+---@param cwd_width integer
+---@param domain_width integer
+---@return integer
+local function select_width(items, leading_width, cwd_width, domain_width)
+  local switcher = switcher_state()
+  if tonumber(switcher.width) then
+    return tonumber(switcher.width)
+  end
+  local branch_width, badge_width = 0, 0
+  for _, workspace in ipairs(items) do
+    local branch = branch_label(workspace)
+    if branch ~= "" then
+      branch_width = math.max(branch_width, util.display_width(branch) + 1)
+    end
+    badge_width = math.max(badge_width, util.display_width(session_badge(workspace)))
+  end
+  if branch_width == 0 then
+    return DEFAULT_SELECT_WIDTH
+  end
+  local name_width = tonumber(switcher.name_column_width) or DEFAULT_NAME_COLUMN_WIDTH
+  local gap_width = math.max(1, tonumber(switcher.column_gap) or DEFAULT_COLUMN_GAP)
+  local content = leading_width
+    + name_width
+    + 2 * gap_width
+    + badge_width
+    + cwd_width
+    + branch_width
+    + domain_width
+    + SELECT_CHROME_WIDTH
+  return math.max(DEFAULT_SELECT_WIDTH, math.min(MAX_BRANCH_SELECT_WIDTH, content))
 end
 
 ---@param items HollowUiWorkspaceItem[]
@@ -332,6 +418,7 @@ local function search_text_for_item(workspace)
     :concat(
       basename ~= "" and basename ~= workspace.name and { basename } or {},
       domain ~= nil and { domain } or {},
+      branch_label(workspace) ~= "" and { workspace.branch } or {},
       workspace.session_id ~= nil and { workspace.session_id } or {}
     )
     :join("\n")
@@ -485,6 +572,7 @@ function ui.workspace.open_switcher(opts)
   sessions.refresh_on_open()
   local items = source.items(force_refresh)
   local domain_width = domain_column_width(items)
+  local cwd_width = cwd_column_width(items)
   local leading_width = status_column_width(items)
   local switcher = switcher_state()
   local host_revision = switcher.host_scan_revision or 0
@@ -549,6 +637,7 @@ function ui.workspace.open_switcher(opts)
       if dirty or current_revision ~= host_revision then
         items = source.items()
         domain_width = domain_column_width(items)
+        cwd_width = cwd_column_width(items)
         host_revision = current_revision
         dirty = false
       end
@@ -634,7 +723,9 @@ function ui.workspace.open_switcher(opts)
       ui.select.close()
       actions.open_create_input({ domain = domain, prompt = "New workspace on " .. domain })
     end,
-    width = switcher.width or DEFAULT_SELECT_WIDTH,
+    width = function()
+      return select_width(items, leading_width, cwd_width, domain_width)
+    end,
     height = switcher.height,
     max_height = switcher.max_height or DEFAULT_SELECT_MAX_HEIGHT,
     backdrop = switcher.backdrop,
@@ -651,7 +742,7 @@ function ui.workspace.open_switcher(opts)
       if switcher_state().format_item then
         return nil
       end
-      return layout_format_item(item, domain_width, leading_width, ctx, view)
+      return layout_format_item(item, domain_width, leading_width, cwd_width, ctx, view)
     end,
     search_text = search_text_for_item,
     actions = switcher_actions(),

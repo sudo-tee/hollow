@@ -184,7 +184,7 @@
     "hover_bg": "#3b4252",
     "id": "test:select:item:1",
     "kind": 1,
-    "label": "•  main                     /tmp/project                                              ",
+    "label": "•  main                             /tmp/project                                      ",
     "list_item": true,
     "radius": 4,
     "width": -1
@@ -258,7 +258,7 @@
     "id": "test:select:item:1:name",
     "kind": 1,
     "scroll_x": true,
-    "width": 240
+    "width": 250
   },
   {
     "bold": true,
@@ -277,7 +277,7 @@
     "id": "test:select:item:1:cwd",
     "kind": 1,
     "scroll_x": true,
-    "width": 480
+    "width": 470
   },
   {
     "fg": "#6d7178",

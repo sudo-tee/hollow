@@ -210,6 +210,7 @@ pub const Chain = struct {
     start_ns: i128 = 0,
     last_frame_ns: i128 = 0,
     focus_known: bool = false,
+    post_animation_needs_settle: bool = false,
 
     pub fn deinit(self: *Chain) void {
         self.releaseGpu();
@@ -225,6 +226,7 @@ pub const Chain = struct {
     fn releasePost(self: *Chain) void {
         for (self.passes[0..self.pass_count]) |pass| pass.deinit();
         self.pass_count = 0;
+        self.post_animation_needs_settle = false;
         self.releaseTargets();
     }
 
@@ -453,6 +455,15 @@ pub const Chain = struct {
         return self.background_refresh.deadline(bg.shader_max_fps);
     }
 
+    fn cursorAnimationInProgress(self: *const Chain, time: f32) bool {
+        const last = @max(self.uniforms.time_cursor_change, self.uniforms.time_focus);
+        return time - last < cursor_animation_s or time - self.uniforms.time_cursor_change < self.uniforms.cursor_trail_decay;
+    }
+
+    fn notePostFrame(self: *Chain) void {
+        self.post_animation_needs_settle = self.cursorAnimationInProgress(self.uniforms.time);
+    }
+
     pub fn wantsFrame(self: *const Chain, now_ns: i128, animation: Animation, bg: Background) bool {
         if (self.backgroundActive() and bg.shader_animate and bg.shader_opacity > 0) {
             if (now_ns >= (self.backgroundDeadline(bg) orelse return true)) return true;
@@ -462,11 +473,8 @@ pub const Chain = struct {
         return switch (animation) {
             .always => true,
             .off => false,
-            .cursor => blk: {
-                const last = @max(self.uniforms.time_cursor_change, self.uniforms.time_focus);
-                const now = self.secondsSince(now_ns);
-                break :blk now - last < cursor_animation_s or now - self.uniforms.time_cursor_change < self.uniforms.cursor_trail_decay;
-            },
+            // Render once at or after expiry so an animated frame isn't left on screen.
+            .cursor => self.post_animation_needs_settle or self.cursorAnimationInProgress(self.secondsSince(now_ns)),
         };
     }
 
@@ -562,7 +570,7 @@ pub const Chain = struct {
 
     /// Run every pass after the scene pass ended. The last pass writes the
     /// swapchain.
-    pub fn run(self: *const Chain) void {
+    pub fn run(self: *Chain) void {
         if (!self.active() or self.targets[0] == null) return;
         for (self.passes[0..self.pass_count], 0..) |pass, i| {
             const src = self.targets[i % 2].?;
@@ -585,6 +593,7 @@ pub const Chain = struct {
             c.sg_draw(0, 3, 1);
             c.sg_end_pass();
         }
+        self.notePostFrame();
     }
 };
 
@@ -732,6 +741,24 @@ test "cursor animation runs for a second after a cursor change" {
     try std.testing.expectEqual(@as(f32, 2), chain.uniforms.time_cursor_change);
     chain.noteCursor(3 * std.time.ns_per_s, .{ 18, 20, 8, 16 }, .{ 1, 1, 1, 1 });
     try std.testing.expectEqual([4]f32{ 10, 20, 8, 16 }, chain.uniforms.previous_cursor);
+}
+
+test "post-process cursor trail renders a final frame after decay without a background shader" {
+    const second = std.time.ns_per_s;
+    var chain: Chain = .{ .pass_count = 1 };
+    chain.uniforms.cursor_trail_decay = 2;
+    chain.noteCursor(2 * second, .{ 10, 20, 8, 16 }, .{ 1, 1, 1, 1 });
+
+    // The last rendered frame sampled the trail just before it expired.
+    chain.uniforms.time = 3.9;
+    chain.notePostFrame();
+    try std.testing.expect(chain.wantsFrame(4 * second, .cursor, .{}));
+    try std.testing.expect(!chain.wantsFrame(4 * second, .off, .{}));
+
+    // Once a frame samples the fully expired trail, the renderer can idle.
+    chain.uniforms.time = 4;
+    chain.notePostFrame();
+    try std.testing.expect(!chain.wantsFrame(4 * second, .cursor, .{}));
 }
 
 test "an animated background shader renders every frame" {

@@ -22,5 +22,6 @@ return sheet.define("workspace", {
   },
   badge = { bold = true },
   cwd = { fg = "subtle", bold = false },
+  branch = { fg = "muted", bold = false },
   domain_pill = { radius = 4 },
 })

@@ -266,4 +266,72 @@ describe("workspace host source", function()
     assert.are.equal(2, #items)
     assert.are_not.equal(items[1].id, items[2].id)
   end)
+
+  describe("git branch", function()
+    local function install_read()
+      function host.fs.read(path, opts)
+        local p, resolve, reject = deferred_promise(cancel_state)
+        pending[#pending + 1] = { kind = "read", path = path, opts = opts,
+          resolve = function(bytes) resolve({ bytes = bytes, eof = true }) end, reject = reject }
+        return p
+      end
+    end
+    local function with_read()
+      hollow.ui.workspace.configure({ git_branch = true })
+      install_read()
+    end
+
+    it("parses branch refs and detached heads", function()
+      local git = require("hollow.ui.workspace.git")
+      assert.are.equal("main", git.parse_head("ref: refs/heads/main\n"))
+      assert.are.equal("feat/x", git.parse_head("ref: refs/heads/feat/x"))
+      assert.are.equal("1234567", git.parse_head(string.rep("1234567890", 4) .. "\n"))
+      assert.is_nil(git.parse_head("gitdir: /repo/.git/worktrees/x\n"))
+      assert.is_nil(git.parse_head("abc\n"))
+    end)
+
+    it("reads .git/HEAD of each discovered directory", function()
+      with_read()
+      configure({ { host = host, roots = { "/p" } } })
+      hollow.ui.workspace.known_workspaces(true)
+      pending[1].resolve(list_result({ { name = "repo" }, { name = "plain" } }, nil, true))
+      env.flush_deferred()
+      call_for("stat", "/p/repo").resolve()
+      call_for("stat", "/p/plain").resolve()
+      local head = call_for("read", "/p/repo/.git/HEAD")
+      assert.are.equal(256, head.opts.limit)
+      head.resolve("ref: refs/heads/main\n")
+      call_for("read", "/p/plain/.git/HEAD").reject({ code = "not_found" })
+      env.flush_deferred()
+      local by_name = {}
+      for _, item in ipairs(hollow.ui.workspace.known_workspaces()) do by_name[item.name] = item end
+      assert.are.equal("main", by_name.repo.branch)
+      assert.is_nil(by_name.plain.branch)
+    end)
+
+    it("shows the discovered branch on the open workspace at the same cwd", function()
+      with_read()
+      env.host_api.get_pane_cwd = function() return "/p/repo" end
+      configure({ { host = host, roots = { "/p" } } })
+      hollow.ui.workspace.known_workspaces(true)
+      pending[1].resolve(list_result({ { name = "repo" } }, nil, true)); env.flush_deferred()
+      call_for("stat").resolve()
+      call_for("read").resolve("ref: refs/heads/dev\n"); env.flush_deferred()
+      local open
+      for _, item in ipairs(hollow.ui.workspace.items()) do
+        if item.is_open then open = item end
+      end
+      assert.are.equal("dev", open.branch)
+    end)
+
+    it("skips reads by default", function()
+      install_read()
+      configure({ { host = host, roots = { "/p" } } })
+      hollow.ui.workspace.known_workspaces(true)
+      pending[1].resolve(list_result({ { name = "repo" } }, nil, true)); env.flush_deferred()
+      call_for("stat").resolve(); env.flush_deferred()
+      assert.is_nil(call_for("read"))
+      assert.are.equal("repo", hollow.ui.workspace.known_workspaces()[1].name)
+    end)
+  end)
 end)

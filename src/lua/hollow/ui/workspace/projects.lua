@@ -2,6 +2,7 @@
 local M = {}
 ---@type Hollow
 local hollow = _G.hollow
+local git = require("hollow.ui.workspace.git")
 local hosts = require("hollow.workspace.hosts")
 local util = require("hollow.util")
 ---@class HollowWorkspaceProjectLoad
@@ -214,14 +215,31 @@ function M.load(name)
               batch[#batch + 1] = { name = names[index], cwd = path, promise = host.fs.stat(path) }
               entry.active[batch[#batch].promise] = true
             end
+            local found = {}
             for _, value in ipairs(batch) do
               if await(value.promise).kind == "directory" then
-                items[#items + 1] = source().source_workspace_item(
-                  { name = value.name, cwd = value.cwd },
-                  config,
-                  name
-                )
+                value.head = git.read(host, value.cwd)
+                if value.head then
+                  entry.active[value.head] = true
+                end
+                found[#found + 1] = value
               end
+            end
+            for _, value in ipairs(found) do
+              local branch
+              if value.head then
+                local ok, page = pcall(await, value.head)
+                entry.active[value.head] = nil
+                if not current() then
+                  error("Canceled")
+                end
+                branch = ok and git.from_page(page) or nil
+              end
+              items[#items + 1] = source().source_workspace_item(
+                { name = value.name, cwd = value.cwd, branch = branch },
+                config,
+                name
+              )
             end
           end
         end
