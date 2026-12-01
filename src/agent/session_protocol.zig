@@ -87,6 +87,8 @@ pub const Hello = struct {
     /// Optional per-pane output credit window requested by the client. Zero
     /// uses the v1 default (`window`).
     window: u32 = 0,
+    /// Client accepts authenticated resume record notifications.
+    resume_record_events: bool = false,
     /// Connector-only preflight, before any application request. New owners
     /// allow a normal GUI hello on this same connection after the probe.
     owner_probe: bool = false,
@@ -370,6 +372,13 @@ pub const EventKind = enum {
     session_end,
     /// The owner dropped this pane's backlog; a fresh snapshot follows.
     resync,
+    resume_record,
+};
+
+pub const ResumeRecordAction = enum { accept, clear, reject };
+pub const ResumeRecordEvent = struct {
+    action: ResumeRecordAction,
+    reason: ?[]const u8 = null,
 };
 
 pub const Event = struct {
@@ -377,6 +386,7 @@ pub const Event = struct {
     session: []const u8,
     pane: ?u32 = null,
     takeover: ?TakeoverTrace = null,
+    resume_record: ?ResumeRecordEvent = null,
 };
 
 pub const AttachIntent = enum { unknown, open, restore, reclaim, recover };

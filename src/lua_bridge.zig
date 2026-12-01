@@ -626,6 +626,10 @@ pub const BuiltInPayload = union(enum) {
         old_process: []const u8,
         new_process: []const u8,
     },
+    resume_record: struct {
+        pane_id: usize,
+        record: @import("agent/session_protocol.zig").ResumeRecordEvent,
+    },
     term_notification: struct {
         pane_id: usize,
         title: []const u8,
@@ -3645,6 +3649,17 @@ fn pushBuiltInPayload(allocator: std.mem.Allocator, api: Api, state: *State, pay
                 api.rawseti(state, -2, @intCast(index));
             }
             api.set_field(state, -2, "panes");
+        },
+        .resume_record => |value| {
+            api.create_table(state, 0, 3);
+            api.push_number(state, @floatFromInt(value.pane_id));
+            api.set_field(state, -2, "pane_id");
+            try pushOwnedString(allocator, api, state, @tagName(value.record.action));
+            api.set_field(state, -2, "action");
+            if (value.record.reason) |reason| {
+                try pushOwnedString(allocator, api, state, reason);
+                api.set_field(state, -2, "reason");
+            }
         },
     }
 }

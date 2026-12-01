@@ -745,9 +745,9 @@ test "POSIX owner validates and persists OSC 7577 across handoff without saving 
     defer a.free(state_path);
     const now = c.time(null);
     var foreign_pid: [16]u8 = undefined;
-    try sendReport(first, pane, "valid", try std.fmt.bufPrint(&foreign_pid, "{d}", .{c.getpid()}), now);
+    try sendReport(first, pane, "valid", try std.fmt.bufPrint(&foreign_pid, "{d}", .{c.getpid()}), now, .reject);
     try expectRecordCount(tmp.dir, state_path, pane, 0);
-    try sendReport(first, pane, "valid", "self", now);
+    try sendReport(first, pane, "valid", "self", now, .accept);
     {
         const file = try tmp.dir.readFileAlloc(io.get(), state_path, a, .limited(1024 * 1024));
         defer a.free(file);
@@ -764,7 +764,7 @@ test "POSIX owner validates and persists OSC 7577 across handoff without saving 
         try std.testing.expectEqualStrings(dir, record.cwd);
         try std.testing.expect(!record.reported_cwd and record.start_time != 0 and record.foreground);
     }
-    try sendReport(first, pane, "wrongmac", "self", now);
+    try sendReport(first, pane, "wrongmac", "self", now, null);
     try expectRecordCount(tmp.dir, state_path, pane, 1);
 
     const second = try transport.Connection.create(a, io.get(), options);
@@ -778,15 +778,15 @@ test "POSIX owner validates and persists OSC 7577 across handoff without saving 
     defer attached.deinit();
     try std.testing.expect(attached.value.ok);
     try expectRecordCount(tmp.dir, state_path, pane, 1);
-    try sendReport(second, pane, "invalid", "self", now - 1);
+    try sendReport(second, pane, "invalid", "self", now - 1, null);
     try expectRecordCount(tmp.dir, state_path, pane, 1);
-    try sendReport(second, pane, "invalid", "self", now);
+    try sendReport(second, pane, "invalid", "self", now, .reject);
     try expectRecordCount(tmp.dir, state_path, pane, 0);
-    try sendReport(second, pane, "valid", "self", now);
+    try sendReport(second, pane, "valid", "self", now, .accept);
     try expectRecordCount(tmp.dir, state_path, pane, 1);
-    try sendReport(second, pane, "clear", "self", now);
+    try sendReport(second, pane, "clear", "self", now, .clear);
     try expectRecordCount(tmp.dir, state_path, pane, 0);
-    try sendReport(second, pane, "valid", "self", now);
+    try sendReport(second, pane, "valid", "self", now, .accept);
     try second.send(.input, pane, "quit\n");
     const exited = try waitMessage(second, .exit);
     defer exited.deinit();
@@ -801,7 +801,7 @@ test "POSIX owner validates and persists OSC 7577 across handoff without saving 
     try std.testing.expect(!std.mem.eql(u8, token_one, new_token));
     try expectRecordCount(tmp.dir, state_path, pane, 0);
 
-    try sendReport(second, pane, "valid", "self", now);
+    try sendReport(second, pane, "valid", "self", now, .accept);
     try std.testing.expectEqual(@as(c_int, 0), c.kill(@intCast(welcomed.value.owner_pid), c.SIGKILL));
     try waitEnded(second);
     const third = try transport.Connection.create(a, io.get(), options);
@@ -838,10 +838,35 @@ fn expectRecordCount(dir: std.Io.Dir, path: []const u8, pane: u32, count: usize)
     try std.testing.expectEqual(count, stateRecords(parsed.value, pane).len);
 }
 
-fn sendReport(connection: *transport.Connection, pane: u32, mode: []const u8, pid: []const u8, time: i64) !void {
+fn sendReport(connection: *transport.Connection, pane: u32, mode: []const u8, pid: []const u8, time: i64, expected: ?p.ResumeRecordAction) !void {
     var buf: [128]u8 = undefined;
     try connection.send(.input, pane, try std.fmt.bufPrint(&buf, "{s} {s} {d}\n", .{ mode, pid, time }));
-    try waitShellOutput(connection, "RESUME_DONE");
+    var output: std.ArrayList(u8) = .empty;
+    defer output.deinit(a);
+    var action: ?p.ResumeRecordAction = null;
+    const deadline = io.nanoTimestamp() + 5 * std.time.ns_per_s;
+    while (std.mem.indexOf(u8, output.items, "RESUME_DONE") == null) {
+        const message = connection.pollUntil(deadline) orelse return error.Timeout;
+        defer message.deinit();
+        switch (message.kind) {
+            .output => try output.appendSlice(a, message.payload),
+            .event => {
+                const parsed = try p.parse(p.Event, a, message.payload);
+                defer parsed.deinit();
+                if (parsed.value.event == .resume_record) {
+                    try std.testing.expectEqual(@as(?u32, pane), parsed.value.pane);
+                    try std.testing.expect(action == null);
+                    const record = parsed.value.resume_record orelse return error.MissingResumeEvent;
+                    action = record.action;
+                    try std.testing.expectEqual(action == .reject, record.reason != null);
+                    try std.testing.expect(std.mem.indexOf(u8, message.payload, "\"argv\"") == null);
+                }
+            },
+            else => {},
+        }
+        try connection.consumed(message);
+    }
+    try std.testing.expectEqual(expected, action);
 }
 
 test "approved recovery runs literal argv once after Bash startup" {

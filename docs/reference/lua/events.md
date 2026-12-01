@@ -121,6 +121,7 @@ for an observational event does not change its host behavior.
 | `selection:begin` | (empty) |
 | `selection:cleared` | (empty) |
 | `term:title_changed` | `{ pane, old_title, new_title }` |
+| `term:resume_record` | `{ pane_id, action, reason? }` — an authenticated program resume report was accepted, cleared, or rejected by the owner |
 | `term:tab_activated` | `{ tab }` |
 | `term:tab_closed` | `{ tab_id }` |
 | `term:tab_reordered` | `{ tab }` |

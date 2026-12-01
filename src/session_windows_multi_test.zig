@@ -153,6 +153,7 @@ const Client = struct {
                     .taken => self.taken = true,
                     .session_end => self.ended = true,
                     .resync => return error.UnexpectedResync,
+                    .resume_record => return error.UnexpectedFrame,
                 }
             },
             else => return error.UnexpectedFrame,

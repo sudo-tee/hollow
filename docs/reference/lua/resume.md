@@ -56,3 +56,9 @@ The outcome is `placeholder` when no program was approved, `launch_queued` when 
 Older owners that do not report outcomes produce `unknown`.
 `launch_queued` does not mean the program started successfully; shell integration still needs to run it at the first prompt.
 The event does not include command arguments.
+
+`term:resume_record` reports live OSC 7577 decisions as `{ pane_id, action, reason? }` while the pane is attached.
+`pane_id` is the GUI pane ID, and `action` is `accept`, `clear`, or `reject`.
+Acceptance means the owner stored the report, not that the command passed Lua trust checks.
+Ignored reports, including unauthenticated ones, do not emit this event.
+The event never includes arguments, tokens, or the raw report.
