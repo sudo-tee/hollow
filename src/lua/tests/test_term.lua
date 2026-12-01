@@ -26,6 +26,18 @@ describe("term test suite", function()
         "get_pane_text should return pane text"
       )
     end)
+
+    it("includes saved resume metadata only when the host provides it", function()
+      assert.is_nil(hollow.term.current_pane().resume)
+      local original = env.host_api.get_pane_content
+      env.host_api.get_pane_content = function()
+        return { resume = { program = "nvim", cwd = "/work", time = 42 } }
+      end
+      local pane = hollow.term.current_pane()
+      env.host_api.get_pane_content = original
+      assert.same({ program = "nvim", cwd = "/work", time = 42 }, pane.resume)
+      assert.is_nil(hollow.term.current_pane().resume)
+    end)
   end)
 
   describe("pane tags", function()

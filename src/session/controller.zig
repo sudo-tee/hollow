@@ -31,6 +31,15 @@ const Binding = struct {
     respawn_request: ?u64 = null,
     job: ?*Job = null,
     encoded_bytes: usize = 0,
+    resume_metadata: ?p.ResumeMetadata = null,
+
+    fn clearResumeMetadata(self: *Binding, allocator: std.mem.Allocator) void {
+        if (self.resume_metadata) |old| {
+            allocator.free(old.program);
+            allocator.free(old.cwd);
+            self.resume_metadata = null;
+        }
+    }
 };
 
 pub const Controller = struct {
@@ -106,6 +115,7 @@ pub const Controller = struct {
             if (entry.local_id != id) continue;
             if (entry.node) |node| node.content.terminal.session_view = null;
             self.cancelSnapshot(entry);
+            entry.clearResumeMetadata(self.allocator);
             entry.node = null;
             if (entry.close_request == null or entry.close_completed) slot.* = null;
             return;
@@ -463,6 +473,7 @@ pub const Controller = struct {
     fn detachViews(self: *Controller) void {
         for (&self.bindings) |*slot| if (slot.*) |*entry| {
             self.cancelSnapshot(entry);
+            entry.clearResumeMetadata(self.allocator);
             if (entry.node) |node| {
                 node.content.terminal.pty.?.session.detach();
                 node.content.terminal.session_snapshot_waiting = true;
@@ -494,8 +505,25 @@ pub const Controller = struct {
     }
 
     pub fn localPaneId(self: *Controller, id: u32, generation: u64) ?usize {
+        if (self.detached) return null;
         const entry = self.byPane(id) orelse return null;
         if (entry.generation != generation or entry.node == null) return null;
         return entry.local_id;
+    }
+
+    pub fn setResumeMetadata(self: *Controller, id: usize, metadata: ?p.ResumeMetadata) !void {
+        const entry = self.byNode(id) orelse return error.PaneNotFound;
+        const owned: ?p.ResumeMetadata = if (metadata) |value| blk: {
+            const program = try self.allocator.dupe(u8, value.program);
+            errdefer self.allocator.free(program);
+            break :blk .{ .program = program, .cwd = try self.allocator.dupe(u8, value.cwd), .time = value.time };
+        } else null;
+        entry.clearResumeMetadata(self.allocator);
+        entry.resume_metadata = owned;
+    }
+
+    pub fn resumeMetadata(self: *Controller, id: usize) ?p.ResumeMetadata {
+        const entry = self.byNode(id) orelse return null;
+        return entry.resume_metadata;
     }
 };

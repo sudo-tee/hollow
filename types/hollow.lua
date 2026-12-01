@@ -664,6 +664,7 @@
 ---@field frame { x: integer, y: integer, width: integer, height: integer }
 ---@field foreground_process string
 ---@field program_status HollowProgramStatus[] OSC 7501 records, oldest updated first.
+---@field resume? { program: string, cwd: string, time: integer } Latest saved OSC 7577 report in a persistent pane; time is Unix seconds.
 ---@field tags string[]
 ---@field size HollowSize
 

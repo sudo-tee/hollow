@@ -13,6 +13,10 @@ pub fn contentInfo(context: *anyopaque, id: usize) ?bridge.PaneContentInfo {
     const edge: ?[]const u8 = if (mux) |m| if (m.paneEdge(pane)) |value| @tagName(value) else null else null;
     const dock = if (mux) |m| m.paneDock(pane) else null;
     var info: bridge.PaneContentInfo = .{ .kind = .terminal, .hidden = pane.is_hidden, .edge = edge };
+    if (pane.asTerminal()) |term| if (term.session_view) |view| {
+        const controller: *@import("../session/controller.zig").Controller = @ptrCast(@alignCast(view.context));
+        info.resume_metadata = controller.resumeMetadata(id);
+    };
     if (dock) |location| {
         info.dock_edge = @tagName(location.edge);
         info.dock_scope = @tagName(location.scope);

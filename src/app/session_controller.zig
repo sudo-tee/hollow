@@ -239,6 +239,10 @@ fn handleSessionControl(self: *App, runtime: *GhosttyRuntime, controller: *Sessi
             if (!std.mem.eql(u8, event.session, controller.session_id)) return true;
             const pane_id = controller.localPaneId(event.pane orelse return true, message.generation) orelse return true;
             const record = event.resume_record orelse return true;
+            controller.setResumeMetadata(pane_id, record.metadata) catch |err| {
+                std.log.warn("session resume metadata update failed: {s}", .{@errorName(err)});
+            };
+            if (record.action == .sync) return true;
             self.emitLuaBuiltInEvent("term:resume_record", .{ .resume_record = .{
                 .pane_id = pane_id,
                 .record = record,
@@ -1724,7 +1728,11 @@ test "session borrowers resume report events map to live local pane IDs without 
             .event = .resume_record,
             .session = id,
             .pane = 1,
-            .resume_record = .{ .action = .reject, .reason = "WrongTerminal" },
+            .resume_record = .{
+                .action = .reject,
+                .reason = "WrongTerminal",
+                .metadata = .{ .program = "tool", .cwd = "/work", .time = 42 },
+            },
         });
         defer a.free(body);
         try connection.client.receive(p.header(.event, 0, body.len), body);
@@ -1732,12 +1740,27 @@ test "session borrowers resume report events map to live local pane IDs without 
     pumpSessionControllers(app, &app.ghostty.?);
     try std.testing.expect(!workspace.session_controller.?.detached);
     const pane = app.activePane().?;
+    const metadata = @import("lua_panes.zig").contentInfo(app, pane.id).?.resume_metadata.?;
+    try std.testing.expectEqualStrings("tool", metadata.program);
+    try std.testing.expectEqualStrings("/work", metadata.cwd);
+    try std.testing.expectEqual(@as(i64, 42), metadata.time);
     var buf: [512]u8 = undefined;
     try app.lua.?.runString(try std.fmt.bufPrint(&buf,
         \\assert(#events == 1 and events[1].pane_id == {d})
         \\assert(events[1].action == "reject" and events[1].reason == "WrongTerminal")
         \\assert(events[1].argv == nil and events[1].token == nil)
     , .{pane.id}));
+    const clear = try p.stringify(a, p.Event{
+        .event = .resume_record,
+        .session = "mock",
+        .pane = 1,
+        .resume_record = .{ .action = .sync },
+    });
+    defer a.free(clear);
+    try connection.client.receive(p.header(.event, 0, clear.len), clear);
+    pumpSessionControllers(app, &app.ghostty.?);
+    try std.testing.expect(@import("lua_panes.zig").contentInfo(app, pane.id).?.resume_metadata == null);
+    try app.lua.?.runString("assert(#events == 1)");
 }
 
 test "session borrowers rejected respawn keeps dead pane and shows dedicated notice without replay" {
