@@ -138,7 +138,7 @@ function M.modal(spec)
         spec.keys(scroll_delta < 0 and "arrow_down" or "arrow_up", 0)
       end
     end,
-    width = spec.width,
+    width = type(spec.width) == "function" and spec.width() or spec.width,
     height = spec.height,
     max_height = spec.max_height,
     chrome = spec.chrome or shared.theme_overlay_chrome(theme),
@@ -161,6 +161,9 @@ function M.modal(spec)
     after_panel = function(ctx, panel, preferred_height, surface)
       if spec.layout_refresh_after then
         schedule(spec.layout_refresh_after())
+      end
+      if type(spec.width) == "function" then
+        surface.frame.width = shared.normalize_overlay_size(spec.width())
       end
       if preferred_height and not shared.normalize_overlay_size(spec.height) then
         surface.frame.height = (preferred_height + panel.padding.top + panel.padding.bottom)

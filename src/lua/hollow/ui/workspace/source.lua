@@ -2,6 +2,7 @@ local program_status = require("hollow.program_status")
 local state = require("hollow.state").get()
 local util = require("hollow.util")
 local compat = require("hollow.ui.workspace.compat")
+local git = require("hollow.ui.workspace.git")
 local hosts = require("hollow.workspace.hosts")
 
 ---@type Hollow
@@ -358,14 +359,28 @@ local function start_host_scan(sources, signature)
                   active = active - 1
                   if cursor <= #entries then defer(pump) elseif active == 0 then root_finished = true; next_root() end
                 else
+                  local function settle()
+                    active = active - 1
+                    if cursor <= #entries then defer(pump) elseif active == 0 and not root_finished then root_finished = true; next_root() end
+                  end
                   observe(stat_promise, function(stat)
                     if not current() then return end
                     if type(stat) == "table" and stat.kind == "directory" and name:sub(1, 1) ~= "." then
-                      combined[#combined + 1] = { name = name, cwd = path, domain = domain,
+                      local item = { name = name, cwd = path, domain = domain,
                         _host_key = scan.key, _host_source_index = scan.index }
+                      combined[#combined + 1] = item
+                      local head = git.read(host, path)
+                      if head then
+                        local function done(page)
+                          if not current() then return end
+                          item.branch = git.from_page(page)
+                          settle()
+                        end
+                        observe(head, done, function() done(nil) end)
+                        return
+                      end
                     end
-                    active = active - 1
-                    if cursor <= #entries then defer(pump) elseif active == 0 and not root_finished then root_finished = true; next_root() end
+                    settle()
                   end, function()
                     if not current() then return end
                     warn_host_scan()
@@ -426,6 +441,7 @@ local function normalize_possible_workspace(item)
       domain = normalize_domain(item.domain),
       source = "host",
       host_id = host_identity,
+      branch = type(item.branch) == "string" and item.branch ~= "" and item.branch or nil,
       is_active = false,
       is_open = false,
       has_bell = false,
@@ -445,6 +461,7 @@ local function normalize_possible_workspace(item)
     cwd = cwd,
     domain = normalize_domain(item.domain),
     source = trim_string(item.source) ~= "" and trim_string(item.source) or "user",
+    branch = type(item.branch) == "string" and item.branch ~= "" and item.branch or nil,
     is_active = false,
     is_open = false,
     has_bell = false,
@@ -474,6 +491,13 @@ local function cwd_key(item)
   return "cwd:" .. (normalize_domain(item.domain) or current_domain_name() or "default") .. ":" .. cwd
 end
 
+-- An open workspace shows the branch of the project discovered at its cwd.
+local function adopt_branch(open, found)
+  if type(open) == "table" and open.branch == nil and cwd_key(open) == cwd_key(found) then
+    open.branch = found.branch
+  end
+end
+
 local function append_unique(items, seen, item)
   if item == nil or item.id == "" or seen[item.id] or not include_workspace_item(item) then
     return
@@ -482,6 +506,7 @@ local function append_unique(items, seen, item)
   -- hosts stay separate, but never duplicate something already open.
   local key = cwd_key(item)
   if key and seen[key] then
+    adopt_branch(seen[key], item)
     return
   end
 
@@ -724,6 +749,7 @@ local function merged_workspace_items(force_refresh)
     local key = cwd_key(workspace)
     if existing == nil and key then
       existing = seen[key]
+      adopt_branch(existing, workspace)
     end
     if existing == nil and workspace.host_id == nil then
       existing = seen[workspace_identity(workspace.name, nil, workspace.domain)]
@@ -840,7 +866,7 @@ function M.configure(opts)
     error("load_timeout_ms must be between 1000 and 300000")
   end
   local switcher = switcher_state()
-  local invalidate = util.has_any_key(opts, { "known_workspaces", "sources", "project_roots" })
+  local invalidate = util.has_any_key(opts, { "known_workspaces", "sources", "project_roots", "git_branch" })
   util.merge_tables(switcher, opts)
   if type(opts.sources) == "table" then switcher.sources = opts.sources end
   if type(opts.project_roots) == "table" then switcher.project_roots = opts.project_roots end

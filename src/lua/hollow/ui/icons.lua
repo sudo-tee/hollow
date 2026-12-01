@@ -26,6 +26,7 @@ return {
   arrow_down = "",
   tab = "󰓩",
   folder = "",
+  git_branch = "",
   close = "",
   search = "󰍉",
   workspace_active = "•",

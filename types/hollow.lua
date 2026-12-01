@@ -1314,7 +1314,7 @@
 ---@field theme? HollowUiTheme|string Widget-kind name for a live palette, or an authoritative explicit palette table.
 ---@field render fun(theme: HollowUiTheme, state: table, ctx: HollowUiLayoutContext): HollowUiLayoutNode, number? Clay tree and optional preferred content height in pixels.
 ---@field keys? function
----@field width? integer
+---@field width? integer|fun(): integer? Columns; a function is re-read after each render
 ---@field height? integer
 ---@field max_height? integer
 ---@field chrome? table|boolean
@@ -1351,7 +1351,7 @@
 ---@field layout_refresh_after? fun(): number|nil Native snapshot refresh delay in milliseconds.
 ---@field on_mount? fun()
 ---@field on_unmount? fun()
----@field layout_label? fun(item: any, ctx: HollowUiLayoutContext, view: { id: string, query: string, selected: boolean, hovered: boolean, theme: HollowUiTheme }): HollowUiLayoutNode|nil Optional Clay label tree; nil uses the normal label, which still supplies search/semantics.
+---@field layout_label? fun(item: any, ctx: HollowUiLayoutContext, view: { id: string, query: string, selected: boolean, hovered: boolean, theme: HollowUiTheme, width?: integer }): HollowUiLayoutNode|nil Optional Clay label tree; `width` is the resolved dialog width in columns; nil uses the normal label, which still supplies search/semantics.
 ---@field items any[]|fun(): any[] Live providers are evaluated on each render; avoid blocking work.
 ---@field label? fun(item: any): HollowUiInlineNode|HollowUiInlineNode[]
 ---@field search_text? fun(item: any): string|nil
@@ -1367,7 +1367,7 @@
 ---@field fuzzy? boolean
 ---@field query? string
 ---@field backdrop? HollowOverlayBackdropValue
----@field width? integer
+---@field width? integer|fun(): integer? Columns; a function is re-read after each render
 ---@field height? integer
 ---@field max_height? integer
 ---@field chrome? HollowUiChrome|boolean
@@ -2520,6 +2520,7 @@ function select.close() end
 ---@field source "open"|"user"|"local"|"wsl"|"ssh"|"host"|"session"|"session_load"|"project_load" Status rows explicitly load/retry their domain's sessions and configured SSH projects
 ---@field load_state? "idle"|"loading"|"ready"|"failed" State of a session/project status row
 ---@field host_id? string Host-backed discovery identity
+---@field branch? string Git branch (or short detached SHA) read from the project's `.git/HEAD` during discovery
 ---@field is_active boolean
 ---@field is_open boolean
 ---@field has_bell boolean Any pane in this workspace has bell attention
@@ -2580,6 +2581,7 @@ function select.close() end
 ---@field format_item? fun(workspace: HollowUiWorkspaceItem): HollowUiInlineNode|HollowUiInlineNode[]
 ---@field filter_item? fun(workspace: HollowUiWorkspaceItem): boolean|nil
 ---@field cache_ttl_ms? integer
+---@field git_branch? boolean Read each discovered project's `.git/HEAD` and show its branch (default false)
 ---@field load_timeout_ms? number Session/project picker loading deadline, 1000–300000 ms; default 15000
 ---@field force_refresh? boolean
 ---@field project_roots? string[] Deprecated; use sources[].roots

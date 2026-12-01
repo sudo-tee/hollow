@@ -36,6 +36,7 @@ HollowUiWorkspaceItem = {
   name = string,
   cwd = string | nil,
   domain = string | nil,
+  branch = string | nil,
   source = "open" | "user" | "host",
   is_active = boolean,
   is_open = boolean,
@@ -64,6 +65,7 @@ hollow.ui.workspace.configure({
   theme = { ... },
 
   cache_ttl_ms = 5000,
+  git_branch = false,
 
   known_workspaces = function() return { ... } end,
   sources = {
@@ -88,8 +90,8 @@ hollow.ui.workspace.configure({
 })
 ```
 
-Changing `known_workspaces`, `sources`, or `project_roots` invalidates
-the cache. You can also call `hollow.ui.workspace.clear_cache()`
+Changing `known_workspaces`, `sources`, `project_roots`, or `git_branch`
+invalidates the cache. You can also call `hollow.ui.workspace.clear_cache()`
 directly.
 
 ## Sources
@@ -201,6 +203,11 @@ before a future breaking removal.
 - Discovered workspaces are cached for `cache_ttl_ms`
 - `force_refresh = true` bypasses the cache once
 - `clear_cache()` resets the cached discovery results
+- With `git_branch = true` (default `false`), discovery reads each project's `.git/HEAD` through its host and shows the branch, or a short SHA when detached
+- Open workspaces show the branch of the discovered project at the same cwd
+- The branch is searchable and refreshes with the discovery cache
+- It costs one extra read per project, so it is off by default
+- Without an explicit `width`, the switcher grows past 96 columns to fit the widest path and branch, up to 160
 
 Recent activity timestamps are updated from terminal events
 (tab activation, cwd change, title change, tab close).

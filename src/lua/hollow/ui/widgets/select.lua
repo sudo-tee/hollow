@@ -313,6 +313,7 @@ local function render_entry(entry, index, view, plain)
       hovered = row.hovered,
       theme = theme,
       id = id,
+      width = view.width,
     })
   local has_detail = entry.detail_text ~= nil
 
@@ -534,7 +535,7 @@ function ui.select.open(opts)
       group_colors = opts.group_colors,
       group_meta = opts.group_meta,
       item_indent = opts.item_indent,
-      width = opts.width,
+      width = type(opts.width) == "function" and opts.width() or opts.width,
       theme = render_theme,
       ctx = ctx,
       on_activate = activate_source,
