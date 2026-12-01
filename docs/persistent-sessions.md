@@ -174,10 +174,12 @@ Automated fixtures qualify admission, detach/reattach continuity, and empty-sess
 
 ### Crash and reboot
 
-The owner writes each session's layout blob and per-pane metadata (cwd,
-command, title, last exit code) under the host's state dir on every change.
-After an owner crash or host reboot, panes come back as dead-pane
-placeholders in their original layout. Scrollback is not written to disk in v1.
+Linux owners save each session's layout and per-pane metadata under the host's state directory.
+After an owner crash or host reboot, Hollow can recover the last saved layout with dead-pane placeholders.
+Press Enter to restart a pane's original shell or command in its saved working directory.
+Recovery does not automatically restart programs or restore scrollback.
+An explicit session kill or closing its last pane discards the saved session.
+Unrecovered sessions expire after 30 days.
 
 ## Startup and UX
 

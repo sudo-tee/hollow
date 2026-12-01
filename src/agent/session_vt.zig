@@ -15,6 +15,7 @@ pub const Vt = struct {
     replies: std.ArrayList(u8) = .empty,
     reply_failed: bool = false,
     shell_command: @import("session_command.zig").Command = .{},
+    metadata_changed: bool = false,
 
     /// Largest unfinished escape sequence a snapshot can carry.
     pub const continuation_max = 64 * 1024;
@@ -55,6 +56,13 @@ pub const Vt = struct {
         try check(g.ghostty_terminal_set(self.terminal, opt(g.GHOSTTY_TERMINAL_OPT_USERDATA), self));
         try check(g.ghostty_terminal_set(self.terminal, opt(g.GHOSTTY_TERMINAL_OPT_WRITE_PTY), @ptrCast(&writePty)));
         try check(g.ghostty_terminal_set(self.terminal, opt(g.GHOSTTY_TERMINAL_OPT_SIZE), @ptrCast(&reportSize)));
+        try check(g.ghostty_terminal_set(self.terminal, opt(g.GHOSTTY_TERMINAL_OPT_TITLE_CHANGED), @ptrCast(&metadataChanged)));
+        try check(g.ghostty_terminal_set(self.terminal, opt(g.GHOSTTY_TERMINAL_OPT_PWD_CHANGED), @ptrCast(&metadataChanged)));
+    }
+
+    fn metadataChanged(_: g.GhosttyTerminal, userdata: ?*anyopaque) callconv(.c) void {
+        const self: *Vt = @ptrCast(@alignCast(userdata orelse return));
+        self.metadata_changed = true;
     }
 
     pub fn destroy(self: *Vt) void {

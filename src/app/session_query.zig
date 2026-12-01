@@ -218,7 +218,7 @@ fn put(a: std.mem.Allocator, object: *std.json.ObjectMap, key: []const u8, value
 }
 
 const PaneResult = struct { id: u32, title: []const u8, cwd: []const u8, cols: u16, rows: u16, exited: bool, exit_status: ?i32 = null };
-const SessionResult = struct { id: []const u8, attached: bool, open: bool, revision: u64, name: ?[]const u8 = null, panes: []const PaneResult };
+const SessionResult = struct { id: []const u8, attached: bool, open: bool, revision: u64, name: ?[]const u8 = null, panes: []const PaneResult, state: ?[]const u8 = null };
 
 fn successText(app: *App, pending: *const Pending, reply: p.Reply) ![]u8 {
     var arena = std.heap.ArenaAllocator.init(app.allocator);
@@ -242,11 +242,12 @@ fn successText(app: *App, pending: *const Pending, reply: p.Reply) ![]u8 {
                     .cols = pane.cols,
                     .rows = pane.rows,
                     .exited = pane.exit != null,
-                    .exit_status = pane.exit,
+                    .exit_status = if (pane.exit == p.restarted_exit) null else pane.exit,
                 };
                 entry.* = .{
                     .id = info.id,
                     .attached = info.attached,
+                    .state = info.state,
                     .open = isOpen(app, host_value, info.id),
                     .revision = info.revision,
                     .name = try layout.peekName(a, info.layout),

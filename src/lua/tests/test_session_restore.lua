@@ -157,6 +157,22 @@ describe("session restore", function()
     harness.assert_equal(#calls.new, 0, "restored sessions must not create a fresh one")
   end)
 
+  it("recovers a remembered session without creating a fresh workspace", function()
+    remembered({ { domain = "main", id = "interrupted", host = "h" } })
+    hollow._session_startup("main")
+    calls.list[1].on_complete({
+      success = true,
+      host = "h",
+      sessions = { { id = "interrupted", state = "recoverable" } },
+    })
+    harness.assert_equal(#calls.attach, 1)
+    harness.assert_equal(calls.attach[1].id, "interrupted")
+    harness.assert_equal(calls.attach[1].opts.trace_intent, "recover")
+    calls.attach[1].opts.on_complete({ success = true })
+    harness.assert_equal(#calls.new, 0)
+    harness.assert_equal(ids(), "main:interrupted")
+  end)
+
   it("refocuses the last active session once every restore settles", function()
     new_workspace("main", "a")
     new_workspace("main", "b")

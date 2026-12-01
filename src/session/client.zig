@@ -103,6 +103,7 @@ pub const Client = struct {
     host_len: u8 = 0,
     /// The owner advertised the optional respawn op.
     respawn_supported: bool = false,
+    recover_supported: bool = false,
     tab_transfer_supported: bool = false,
     create_id_supported: bool = false,
     cell_size_supported: bool = false,
@@ -144,7 +145,7 @@ pub const Client = struct {
 
     pub fn traceRequest(self: *const Client, id: u64) bool {
         for (self.pending) |entry| if (entry) |pending| {
-            if (pending.id == id) return pending.op == .create or pending.op == .attach or pending.op == .hold_wsl or pending.op == .list;
+            if (pending.id == id) return isAttachment(pending.op) or pending.op == .hold_wsl or pending.op == .list;
         };
         return false;
     }
@@ -169,6 +170,7 @@ pub const Client = struct {
         // accidentally mutate panes with the same IDs in that new session.
         // Unknown ops make an owner drop the connection.
         if (value.op == .respawn and !self.respawn_supported) return error.Unsupported;
+        if (value.op == .recover and !self.recover_supported) return error.Unsupported;
         if (value.create_id != null and !self.create_id_supported) return error.Unsupported;
         if (value.op == .hold_wsl and !self.wsl_keepalive_supported) return error.Unsupported;
         if ((value.op == .transfer or value.op == .transfer_offer or value.op == .transfer_cancel) and !self.tab_transfer_supported) return error.Unsupported;
@@ -205,16 +207,20 @@ pub const Client = struct {
         for (self.pending) |entry| if (entry) |pending| {
             // Receipt alone is not enough: the GUI must dequeue the reply
             // before its pane IDs can safely target the new workspace.
-            if (pending.op == .attach or pending.op == .create) return true;
+            if (isAttachment(pending.op)) return true;
         };
         return false;
     }
 
     fn attachmentSubmitted(self: *const Client) bool {
         for (self.pending) |entry| if (entry) |pending| {
-            if ((pending.op == .attach or pending.op == .create) and pending.state == .submitted) return true;
+            if (isAttachment(pending.op) and pending.state == .submitted) return true;
         };
         return false;
+    }
+
+    fn isAttachment(op: p.Op) bool {
+        return op == .attach or op == .create or op == .recover;
     }
 
     pub fn requestState(self: *Client, id: u64) RequestState {
@@ -476,6 +482,7 @@ pub const Client = struct {
                     self.host_len = @intCast(w.host.len);
                 }
                 self.respawn_supported = p.hasFeature(w.features, "respawn");
+                self.recover_supported = p.hasFeature(w.features, "recover");
                 self.tab_transfer_supported = p.hasFeature(w.features, "tab-transfer");
                 self.create_id_supported = p.hasFeature(w.features, "create-id");
                 self.cell_size_supported = p.hasFeature(w.features, p.cell_size_feature);
@@ -490,7 +497,7 @@ pub const Client = struct {
                 const entry = self.pendingRequest(reply.value.id) orelse return error.UnexpectedReply;
                 if (entry.state != .submitted) return error.UnexpectedReply;
                 if (reply.value.ok) switch (entry.op) {
-                    .create, .attach => {
+                    .create, .attach, .recover => {
                         const session = reply.value.session orelse return error.InvalidReply;
                         if (session.panes.len > max_panes) return error.ResourceExhausted;
                         self.clearPanes();

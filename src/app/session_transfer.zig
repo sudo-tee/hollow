@@ -236,11 +236,13 @@ fn finish(app: *App, reply: p.Reply) !void {
     for (tab.panes.items, mappings) |pane, mapping| {
         const term = &pane.content.terminal;
         const exit = term.pty.?.session.status;
+        const recovered = term.pty.?.session.recovered;
         const close_on_exit = term.pty.?.session.close_on_exit;
         op.source.unbind(pane.id);
         term.pty.?.session.deinit();
         op.source.connection.forgetTransferredPane(op.source_generation, mapping.from);
         term.pty.?.session = @import("../pty/session.zig").SessionPty.init(app.allocator, op.destination.connection, mapping.to, op.destination_generation, exit);
+        term.pty.?.session.recovered = recovered;
         term.session_snapshot_waiting = true;
         term.terminal_output_ready = false;
         try op.destination.bind(pane);

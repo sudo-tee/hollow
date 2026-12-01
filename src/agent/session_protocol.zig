@@ -132,7 +132,7 @@ pub const handoff_notice_ms = 10_000;
 pub const cell_size_feature = "cell-size";
 pub const owner_features = [_][]const u8{ "respawn", "create-id", "retire-empty", "drain-empty", "tab-transfer", cell_size_feature };
 pub const windows_owner_features = owner_features ++ [_][]const u8{"wsl-keepalive"};
-pub const posix_owner_features = owner_features ++ [_][]const u8{"exec-handoff"};
+pub const posix_owner_features = owner_features ++ [_][]const u8{ "exec-handoff", "recover" };
 
 test "WSL keepalive validates bounded identities and cannot redirect production state" {
     const valid: WslHold = .{ .distro = "Guest & Distro", .user = "alice", .agent = "/opt/agent" };
@@ -241,6 +241,8 @@ pub const Op = enum {
     /// Attach to `session` (take over from any attached client). `panes`
     /// carries the client's pane sizes.
     attach,
+    /// Rebuild an on-disk session and attach without starting any processes.
+    recover,
     detach,
     /// Kill `session` and all its panes.
     kill,
@@ -303,6 +305,7 @@ pub const PaneInfo = struct {
     /// Interactive shells close on exit; commands/apps normally retain output.
     /// Absent on older owners, which retain every exited pane.
     close_on_exit: bool = false,
+    recovered: ?bool = null,
 };
 
 pub const SessionInfo = struct {
@@ -311,7 +314,11 @@ pub const SessionInfo = struct {
     revision: u64,
     layout: []const u8 = "",
     panes: []const PaneInfo = &.{},
+    state: ?[]const u8 = null,
 };
+
+/// A dead placeholder without a process exit status. Impossible for waitpid.
+pub const restarted_exit = std.math.minInt(i32);
 
 /// Answer to a `Request` with the same `id`. Fields other than `id`, `ok`
 /// and `error` are present only for the ops that return them.
@@ -349,7 +356,7 @@ pub const Event = struct {
     takeover: ?TakeoverTrace = null,
 };
 
-pub const AttachIntent = enum { unknown, open, restore, reclaim };
+pub const AttachIntent = enum { unknown, open, restore, reclaim, recover };
 
 pub const ClientTrace = struct {
     instance: []const u8 = "",
