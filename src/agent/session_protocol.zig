@@ -308,6 +308,8 @@ pub const ResumeCandidate = struct {
 
 pub const PaneTransfer = struct { from: u32, to: u32 };
 
+pub const ResumeOutcome = enum { placeholder, launch_queued, launch_failed };
+
 pub const PaneInfo = struct {
     id: u32,
     cols: u16,
@@ -322,6 +324,8 @@ pub const PaneInfo = struct {
     /// Absent on older owners, which retain every exited pane.
     close_on_exit: bool = false,
     recovered: ?bool = null,
+    /// Present only in the initial recovery reply, not in ordinary lists.
+    resume_outcome: ?ResumeOutcome = null,
 };
 
 pub const SessionInfo = struct {

@@ -722,6 +722,11 @@ pub const BuiltInPayload = union(enum) {
         session_host: ?[]const u8 = null,
         session_ended: bool = false,
     },
+    workspace_resumed: struct {
+        workspace_id: usize,
+        session_id: []const u8,
+        panes: []const @import("agent/session_protocol.zig").PaneInfo,
+    },
 };
 
 pub const FileDropAction = union(enum) {
@@ -3623,6 +3628,23 @@ fn pushBuiltInPayload(allocator: std.mem.Allocator, api: Api, state: *State, pay
                 api.push_boolean(state, if (value.session_ended) 1 else 0);
                 api.set_field(state, -2, "session_ended");
             }
+        },
+        .workspace_resumed => |value| {
+            api.create_table(state, 0, 3);
+            api.push_number(state, @floatFromInt(value.workspace_id));
+            api.set_field(state, -2, "workspace_id");
+            try pushOwnedString(allocator, api, state, value.session_id);
+            api.set_field(state, -2, "session_id");
+            api.create_table(state, @intCast(value.panes.len), 0);
+            for (value.panes, 1..) |pane, index| {
+                api.create_table(state, 0, 2);
+                api.push_number(state, @floatFromInt(pane.id));
+                api.set_field(state, -2, "owner_pane_id");
+                try pushOwnedString(allocator, api, state, if (pane.resume_outcome) |outcome| @tagName(outcome) else "unknown");
+                api.set_field(state, -2, "outcome");
+                api.rawseti(state, -2, @intCast(index));
+            }
+            api.set_field(state, -2, "panes");
         },
     }
 }
