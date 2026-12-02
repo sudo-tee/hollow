@@ -65,6 +65,12 @@ local function paste()
   end
 end
 
+local function move_or_recall(delta)
+  if not editor.move_vertical(delta) then
+    editor.recall(delta, true)
+  end
+end
+
 -- Handlers receive (key, mods); only _else uses them.
 local KEY_ACTIONS = {
   -- The docked pane stays open on Escape; it closes like any other pane.
@@ -78,12 +84,8 @@ local KEY_ACTIONS = {
   tab = bind(completion.cycle, false),
   ["<S-tab>"] = bind(completion.cycle, true),
 
-  arrow_up = menu_or(bind(completion.cycle, true), function()
-    editor.recall(-1, true)
-  end),
-  arrow_down = menu_or(bind(completion.cycle, false), function()
-    editor.recall(1, true)
-  end),
+  arrow_up = menu_or(bind(completion.cycle, true), bind(move_or_recall, -1)),
+  arrow_down = menu_or(bind(completion.cycle, false), bind(move_or_recall, 1)),
   ["<C-p>"] = bind(editor.recall, -1),
   ["<C-n>"] = bind(editor.recall, 1),
 

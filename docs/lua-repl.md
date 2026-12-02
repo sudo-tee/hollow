@@ -58,8 +58,11 @@ shortcuts for the active context.
 
 Typing, pasting, or deleting while the menu is open recomputes candidates from
 the current input. Up/Down navigate only those matches, without changing the
-draft. With the menu closed, Up/Down browse history matching the draft's prefix;
-Down past the newest match restores the draft. Ctrl+P/Ctrl+N browse all history.
+draft.
+With the menu closed, Up/Down move the caret between draft lines, keeping its column when possible.
+Up from the first line or Down from the last line browses history matching the draft's prefix.
+Down past the newest match restores the draft.
+Ctrl+P/Ctrl+N browse all history directly.
 
 Each candidate shows its value type (`fn`, `table`, `string`, …) and highlights
 the typed prefix. Private `_names` sort after public fields unless the query
@@ -91,7 +94,7 @@ When updating API typings, regenerate hints with
 | Shift+Enter | Insert newline |
 | Ctrl+Enter | Force submission, including incomplete-code errors |
 | Ctrl+V / Ctrl+Shift+V / Shift+Insert / Cmd+V | Paste without executing |
-| Up/Down | Navigate filtered completion when open, otherwise prefix-matching history |
+| Up/Down | Navigate completion when open; otherwise move between lines, then browse prefix-matching history past the first or last line |
 | Ctrl+P/Ctrl+N | Previous/next command; restore draft after history |
 | Left/Right, Home/End, Backspace/Delete | Edit input |
 | Tab / Shift+Tab | Complete/cycle forward or backward; two spaces when no match |

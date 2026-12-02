@@ -1,12 +1,14 @@
 -- REPL input: draft text, UTF-8 aware cursor and command history.
 -- The draft survives closing the console; history also survives restarts.
 local history_file = require("hollow.ui.widgets.lua_repl.history_file")
+local util = require("hollow.util")
 local function new(opts)
   opts = opts or {}
   local M = { text = "", cursor = 0 }
   local MAX_HISTORY = 100
   local history, history_index, saved = nil, 1, ""
   local recalled, prefix, filtered_mode
+  local preferred_column
 
   local function continuation_byte(pos)
     local byte = M.text:byte(pos + 1)
@@ -31,6 +33,7 @@ local function new(opts)
 
   function M.set(text, cursor)
     M.text, M.cursor = text, cursor or #text
+    preferred_column = nil
   end
 
   function M.clear()
@@ -44,19 +47,19 @@ local function new(opts)
   end
 
   function M.left()
-    M.cursor = M.prev(M.cursor)
+    M.set(M.text, M.prev(M.cursor))
   end
 
   function M.right()
-    M.cursor = M.next(M.cursor)
+    M.set(M.text, M.next(M.cursor))
   end
 
   function M.line_start()
-    M.cursor = #(M.text:sub(1, M.cursor):match(".*\n") or "")
+    M.set(M.text, #(M.text:sub(1, M.cursor):match(".*\n") or ""))
   end
 
   function M.line_end()
-    M.cursor = (M.text:find("\n", M.cursor + 1, true) or (#M.text + 1)) - 1
+    M.set(M.text, (M.text:find("\n", M.cursor + 1, true) or (#M.text + 1)) - 1)
   end
 
   function M.backspace()
@@ -65,7 +68,7 @@ local function new(opts)
   end
 
   function M.delete()
-    M.text = M.text:sub(1, M.cursor) .. M.text:sub(M.next(M.cursor) + 1)
+    M.set(M.text:sub(1, M.cursor) .. M.text:sub(M.next(M.cursor) + 1), M.cursor)
   end
 
   -- Draft lines with the byte offset where each one starts.
@@ -76,6 +79,32 @@ local function new(opts)
       offset = offset + #line + 1
     end
     return lines
+  end
+
+  -- Keep the original column when moving across a shorter line.
+  function M.move_vertical(delta)
+    local lines = M.lines()
+    for index, line in ipairs(lines) do
+      if M.cursor <= line.offset + #line.text then
+        local target = lines[index + delta]
+        if not target then
+          return false
+        end
+        preferred_column = preferred_column
+          or util.display_width(line.text:sub(1, M.cursor - line.offset))
+        local cursor, column = target.offset, 0
+        for _, cluster in ipairs(util.text_graphemes(target.text)) do
+          column = column + cluster.width
+          if column > preferred_column then
+            break
+          end
+          cursor = cursor + #cluster.text
+        end
+        M.cursor = cursor
+        return true
+      end
+    end
+    return false
   end
 
   -- Starts history browsing from the current draft. Loads saved history the
@@ -89,6 +118,7 @@ local function new(opts)
     end
     history_index, saved = #history + 1, M.text
     recalled, prefix, filtered_mode = nil, nil, nil
+    preferred_column = nil
   end
 
   function M.recall(delta, filtered)
@@ -112,8 +142,11 @@ local function new(opts)
       recalled = M.text
       return
     end
-    history_index = math.min(#history + 1, index)
-    M.set(history[history_index] or saved)
+    local next_index = math.min(#history + 1, index)
+    if next_index ~= history_index then
+      history_index = next_index
+      M.set(history[history_index] or saved)
+    end
     recalled = M.text
   end
 
