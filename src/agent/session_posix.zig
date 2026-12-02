@@ -9,6 +9,11 @@ const p = @import("session_protocol.zig");
 const core = @import("session_core.zig");
 const delivery = @import("session_stream.zig");
 const attachment = @import("session_attachment.zig");
+const recovery = @import("session_recovery.zig");
+const resume_protocol = @import("program_resume.zig");
+const resume_records = @import("resume_records.zig");
+const resume_process = @import("resume_process_linux.zig");
+const resume_exec = @import("resume_execute_linux.zig");
 const pty = @import("pty.zig");
 const Vt = @import("session_vt.zig").Vt;
 const session_vt = @import("session_vt.zig");
@@ -31,6 +36,7 @@ const touch_interval_ms = 60 * 60 * 1000;
 /// After a pane's process is reaped, how long to wait for PTY EOF (a
 /// background job may hold the slave) before sending its exit status.
 const exit_linger_ms = 200;
+const resume_poll_ms = 1000;
 /// Pending snapshots are encoded only while the client's queue is below
 /// this, so attaching many large panes never queues them all at once.
 const snapshot_queue_low = 1024 * 1024;
@@ -99,6 +105,7 @@ fn stateDir(a: std.mem.Allocator) ![:0]u8 {
         defer out[i] = saved;
         if (c.mkdir(out.ptr, 0o700) != 0 and errno() != c.EEXIST) return error.StateDirFailed;
     }
+    try ensurePrivateDir(out);
     return out;
 }
 
@@ -118,6 +125,12 @@ const Pane = struct {
     rows: u16,
     /// Spawn request as JSON, kept for state files and later respawn.
     spawn: []u8,
+    recovered: ?struct { title: []u8, cwd: []u8 } = null,
+    resume_token: ?resume_protocol.Token = null,
+    resume_times: resume_protocol.Times = .{},
+    resume_records: resume_records.Set = .{},
+    resume_last_poll: i64 = 0,
+    pending_resume: ?resume_exec.Pending = null,
     close_on_exit: bool = false,
     /// Encoded exit status once reaped (see `p.encodeExit`).
     status: ?i32 = null,
@@ -144,6 +157,7 @@ pub fn osc7Path(pwd: []const u8) []const u8 {
 /// Shell-reported cwd, else the spawn cwd: programs like nvim never report
 /// one, and clients split new panes from this value.
 fn paneCwd(arena: std.mem.Allocator, pane: *const Pane) ![]const u8 {
+    if (pane.recovered) |saved| return saved.cwd;
     const pwd = osc7Path(try pane.vt.pwd(arena));
     if (pwd.len > 0) return pwd;
     const spawn = std.json.parseFromSliceLeaky(p.Spawn, arena, pane.spawn, .{ .ignore_unknown_fields = true }) catch return pwd;
@@ -154,6 +168,7 @@ const Session = struct {
     meta: core.Metadata,
     panes: std.ArrayList(*Pane) = .empty,
     client: ?*Client = null,
+    save_at: ?i64 = null,
 
     fn find(self: *Session, id: u32) ?*Pane {
         for (self.panes.items) |pane| if (pane.id == id and !pane.removed) return pane;
@@ -171,6 +186,8 @@ const Client = struct {
     drain_holder: bool = false,
     binary: bool = false,
     foreground_events: bool = false,
+    resume_record_events: bool = false,
+    resume_record_metadata: bool = false,
     session: ?*Session = null,
     /// Close once `out` is flushed.
     closing: bool = false,
@@ -254,7 +271,10 @@ pub const Owner = struct {
     identity: []const u8,
     listen_fd: c_int = -1,
     signal_fd: c_int = -1,
-    state_dir: ?[:0]u8 = null,
+    state_fd: c_int = -1,
+    resume_dir: ?[:0]u8 = null,
+    recoverable: [recovery.max_files]recovery.Entry = undefined,
+    recoverable_len: usize = 0,
     /// Sent in every welcome; empty when no state dir could be used.
     host_buf: [32]u8 = undefined,
     host: []const u8 = "",
@@ -292,7 +312,7 @@ pub const Owner = struct {
     }
 
     pub fn deinit(self: *Owner) void {
-        for (self.sessions.items) |s| self.endSession(s);
+        for (self.sessions.items) |s| self.endSession(s, .preserve);
         self.collect();
         for (self.doomed.items) |d| {
             signalGroup(d.pid, c.SIGKILL);
@@ -304,7 +324,8 @@ pub const Owner = struct {
         self.doomed.deinit(self.a);
         self.fds.deinit(self.a);
         self.slots.deinit(self.a);
-        if (self.state_dir) |dir| self.a.free(dir);
+        if (self.state_fd >= 0) _ = c.close(self.state_fd);
+        if (self.resume_dir) |dir| self.a.free(dir);
         if (self.handoff) |target| self.a.free(target.path);
     }
 
@@ -360,6 +381,15 @@ pub const Owner = struct {
         };
         // Without signalfd (tests), exits are only noticed by polling.
         if (self.signal_fd < 0) timeout = clampTimeout(timeout, 20);
+        for (self.sessions.items) |s| if (s.save_at) |at| {
+            timeout = clampTimeout(timeout, at - now);
+        };
+        for (self.sessions.items) |s| for (s.panes.items) |pane| {
+            if (pane.recovered == null and pane.resume_records.values.items.len != 0) {
+                timeout = clampTimeout(timeout, pane.resume_last_poll + resume_poll_ms - now);
+            }
+            if (pane.pending_resume) |pending| timeout = clampTimeout(timeout, pending.deadline - now);
+        };
 
         const polled = c.poll(self.fds.items.ptr, @intCast(self.fds.items.len), timeout);
         if (polled < 0 and errno() != c.EINTR) return error.PollFailed;
@@ -383,7 +413,13 @@ pub const Owner = struct {
         };
         self.reap();
         self.escalate();
+        const after_poll = nowMs();
+        if (self.stop != .kill) self.pollResumeRecords(after_poll);
+        for (self.sessions.items) |s| if (s.save_at) |at| {
+            if (after_poll >= at) self.saveState(s);
+        };
         for (self.sessions.items) |s| for (s.panes.items) |pane| if (!pane.removed) {
+            self.checkPendingResume(s, pane, after_poll);
             flushInput(pane);
             // Exit deadlines expire without any fd activity.
             if (pane.status != null and !pane.stream.exit_sent) self.flushPane(s, pane);
@@ -575,6 +611,7 @@ pub const Owner = struct {
         const arena = arena_state.allocator();
         var keep: std.ArrayList(c_int) = .empty;
         try keep.appendSlice(arena, &.{ self.listen_fd, self.lock_fd });
+        if (self.state_fd >= 0) try keep.append(arena, self.state_fd);
         var blobs: std.ArrayList([]const u8) = .empty;
         var sessions: std.ArrayList(handoff.SessionState) = .empty;
         for (self.sessions.items) |s| {
@@ -597,6 +634,18 @@ pub const Owner = struct {
                     .exit_deadline = pane.exit_deadline,
                     .vt = if (target.binary) .binary else .vt,
                     .foreground = pane.vt.shell_command.value(),
+                    .recovered = if (pane.recovered) |saved| .{ .title = saved.title, .cwd = saved.cwd } else null,
+                    .program_resume = if (pane.resume_token != null or pane.resume_records.budget != 0) .{
+                        .token = if (pane.resume_token) |*token| token else null,
+                        .times = if (pane.resume_times.len > 0) pane.resume_times.entries[0..pane.resume_times.len] else null,
+                        .records = try pane.resume_records.snapshot(arena),
+                        .last_poll = pane.resume_last_poll,
+                    } else null,
+                    .pending_resume = if (pane.pending_resume) |pending| .{
+                        .path = pending.path,
+                        .deadline = pending.deadline,
+                        .prompts = pane.vt.shell_command.prompts,
+                    } else null,
                 });
                 if (pane.master >= 0) try keep.append(arena, pane.master);
             }
@@ -614,6 +663,7 @@ pub const Owner = struct {
         const json = try p.stringify(arena, handoff.State{
             .listen_fd = self.listen_fd,
             .lock_fd = self.lock_fd,
+            .state_fd = if (self.state_fd >= 0) self.state_fd else null,
             .exe_fd = exe,
             .predecessor = self.upgrade.identity(),
             .target = &target.build,
@@ -640,6 +690,7 @@ pub const Owner = struct {
         const state = parsed.value;
         self.upgrade.build = try upgrade.current(self.a, self.io);
         for ([_]c_int{ state.listen_fd, state.lock_fd, state.exe_fd }) |kept| try checkFd(kept);
+        if (state.state_fd) |kept| try checkFd(kept);
         var blobs: handoff.Blobs = .{ .rest = view.blobs };
         errdefer self.abandon();
         for (state.sessions) |saved| {
@@ -654,6 +705,7 @@ pub const Owner = struct {
             s.meta.layout = try self.a.dupe(u8, saved.layout);
             s.meta.creator = saved.creator;
             for (saved.panes) |pane| try self.adoptPane(s, pane, try blobs.next());
+            if (resumeBudget(s) > resume_records.max_session_bytes) return error.InvalidHandoff;
         }
         try blobs.finish();
         for (state.doomed) |d| try self.doomed.append(self.a, .{ .pid = d.pid, .deadline = d.deadline, .killed = d.killed });
@@ -665,6 +717,10 @@ pub const Owner = struct {
         self.lock_fd = state.lock_fd;
         try setCloexec(self.listen_fd, true);
         try setCloexec(self.lock_fd, true);
+        if (state.state_fd) |kept| {
+            try setCloexec(kept, true);
+            self.state_fd = kept;
+        }
         for (self.sessions.items) |s| for (s.panes.items) |pane| if (pane.master >= 0) try setCloexec(pane.master, true);
         _ = c.close(state.exe_fd);
         _ = c.close(fd);
@@ -683,10 +739,14 @@ pub const Owner = struct {
     }
 
     fn adoptPane(self: *Owner, s: *Session, saved: handoff.PaneState, blob: []const u8) !void {
-        if (saved.pid <= 0 or saved.cols == 0 or saved.rows == 0) return error.InvalidHandoff;
+        if ((saved.pid <= 0 and (saved.recovered == null or saved.status == null or saved.master != -1)) or
+            saved.cols == 0 or saved.rows == 0) return error.InvalidHandoff;
         if (saved.master >= 0) try checkFd(saved.master);
         if (s.find(saved.id) != null) return error.InvalidHandoff;
-        const spawn = try self.a.dupe(u8, saved.spawn);
+        var arena_state = std.heap.ArenaAllocator.init(self.a);
+        defer arena_state.deinit();
+        const parsed_spawn = try std.json.parseFromSliceLeaky(p.Spawn, arena_state.allocator(), saved.spawn, .{ .ignore_unknown_fields = true });
+        const spawn = try self.serializeSpawn(parsed_spawn);
         errdefer self.a.free(spawn);
         // A screen that cannot be restored starts blank; the process lives on.
         const vt = Vt.adopt(self.a, blob, saved.vt == .binary, saved.cols, saved.rows, self.scrollback_bytes) catch
@@ -696,6 +756,47 @@ pub const Owner = struct {
         const pane = try self.a.create(Pane);
         errdefer self.a.destroy(pane);
         try s.panes.ensureUnusedCapacity(self.a, 1);
+        var records: resume_records.Set = .{};
+        errdefer records.deinit(self.a);
+        var token: ?resume_protocol.Token = null;
+        var times: resume_protocol.Times = .{};
+        if (saved.program_resume) |incoming| {
+            if (incoming.token) |bytes| {
+                if (!resumeAllowed(parsed_spawn) or !resume_protocol.validToken(bytes)) return error.InvalidHandoff;
+                var copy: resume_protocol.Token = undefined;
+                @memcpy(copy[0..resume_protocol.token_len], bytes);
+                copy[resume_protocol.token_len] = 0;
+                token = copy;
+                _ = try vt.enableResumeReports();
+            }
+            if (incoming.times) |entries| {
+                if (token == null or entries.len > times.entries.len) return error.InvalidHandoff;
+                for (entries) |entry| {
+                    if (entry.pid <= 0 or entry.time <= 0 or times.last(entry.pid) != null) return error.InvalidHandoff;
+                    times.entries[times.len] = entry;
+                    times.len += 1;
+                }
+            }
+            try records.load(self.a, incoming.records orelse &.{}, nowMs(), realMs());
+        }
+        const recovered: @FieldType(Pane, "recovered") = if (saved.recovered) |metadata| blk: {
+            const title = try self.a.dupe(u8, metadata.title);
+            errdefer self.a.free(title);
+            break :blk .{ .title = title, .cwd = try self.a.dupe(u8, metadata.cwd) };
+        } else null;
+        errdefer if (recovered) |metadata| {
+            self.a.free(metadata.title);
+            self.a.free(metadata.cwd);
+        };
+        const pending: ?resume_exec.Pending = if (saved.pending_resume) |raw| blk: {
+            const state_dir = try stateDir(self.a);
+            defer self.a.free(state_dir);
+            const resume_dir = try resumeDirPath(self.a, state_dir);
+            defer self.a.free(resume_dir);
+            if (!resume_exec.validPath(resume_dir, raw.path)) return error.InvalidHandoff;
+            vt.shell_command.prompts = raw.prompts;
+            break :blk .{ .path = try self.a.dupeSentinel(u8, raw.path, 0), .deadline = @min(raw.deadline, nowMs() + resume_exec.timeout_ms) };
+        } else null;
         pane.* = .{
             .id = saved.id,
             .pid = saved.pid,
@@ -705,6 +806,12 @@ pub const Owner = struct {
             .cols = saved.cols,
             .rows = saved.rows,
             .spawn = spawn,
+            .recovered = recovered,
+            .resume_token = token,
+            .resume_times = times,
+            .resume_records = records,
+            .resume_last_poll = if (saved.program_resume) |incoming| @min(incoming.last_poll, nowMs()) else 0,
+            .pending_resume = pending,
             .close_on_exit = saved.close_on_exit,
             .status = saved.status,
             .exit_deadline = saved.exit_deadline,
@@ -717,6 +824,8 @@ pub const Owner = struct {
         for (self.sessions.items) |s| {
             for (s.panes.items) |pane| {
                 pane.master = -1;
+                if (pane.pending_resume) |pending| _ = pending.dispose(self.a, false);
+                pane.pending_resume = null;
                 self.freePane(pane);
             }
             s.panes.deinit(self.a);
@@ -749,6 +858,8 @@ pub const Owner = struct {
                 client.hello = !hello.value.owner_probe;
                 client.binary = std.mem.eql(u8, hello.value.ghostty, self.identity);
                 client.foreground_events = hello.value.foreground_events;
+                client.resume_record_events = hello.value.resume_record_events;
+                client.resume_record_metadata = hello.value.resume_record_metadata orelse false;
                 client.trace_identity = trace.Identity.capture(hello.value.trace);
                 const identity = client.trace_identity.wire();
                 std.log.info("session.client.hello instance={s} build={s} connection={s} role={s} pid={d} probe={any}", .{ identity.instance, identity.build, identity.connection, identity.role, identity.pid, hello.value.owner_probe });
@@ -772,8 +883,10 @@ pub const Owner = struct {
             },
             .resize => {
                 const size = try p.decodeResize(payload);
-                const pane = self.attachedPane(client, h.stream) orelse return;
+                const s = client.session orelse return;
+                const pane = s.find(h.stream) orelse return;
                 try resizePane(pane, size.cols, size.rows);
+                self.markStateDirty(s);
             },
             .credit => {
                 const grant = try p.decodeCredit(payload);
@@ -792,7 +905,9 @@ pub const Owner = struct {
     }
 
     fn handleRequest(self: *Owner, client: *Client, req: p.Request) !void {
-        if (req.op == .attach or req.op == .create) {
+        if (self.stop == .kill) return error.OwnerStopping;
+        if (req.resume_approvals != null and req.op != .recover) return error.InvalidResumeApproval;
+        if (req.op == .attach or req.op == .create or req.op == .recover) {
             client.attach_intent = req.attach_intent;
             std.log.info("session.request.received connection={s} request={d} op={s} session={s} intent={s}", .{ client.trace_identity.wire().connection, req.id, @tagName(req.op), trace.token(req.session orelse ""), @tagName(req.attach_intent) });
         }
@@ -825,39 +940,76 @@ pub const Owner = struct {
             .transfer => try self.transferTab(client, req),
             .hold_wsl => return error.Unsupported,
             .list => {
+                self.expireRecovery();
                 var list: std.ArrayList(p.SessionInfo) = .empty;
-                for (self.sessions.items) |s| if (!s.meta.ended) try list.append(arena, try self.info(arena, s));
+                for (self.sessions.items) |s| if (!s.meta.ended) try list.append(arena, try self.info(arena, s, null));
+                for (self.recoverable[0..self.recoverable_len]) |*entry| {
+                    if (self.findSession(&entry.id) != null) continue;
+                    try list.append(arena, .{ .id = &entry.id, .revision = entry.revision, .attached = false, .state = "recoverable" });
+                }
                 self.reply(client, .{ .id = req.id, .sessions = list.items });
             },
             .create => {
                 const s = try self.createSession(req.create_id);
                 s.meta.creator = client.trace_identity;
                 std.log.info("session.created session={s} creator={s} creator_build={s} connection={s}", .{ &s.meta.id, s.meta.creator.wire().instance, s.meta.creator.wire().build, s.meta.creator.wire().connection });
-                errdefer self.endSession(s);
+                errdefer self.endSession(s, .preserve);
                 // Copy layout before fork: allocation failure must not launch
                 // a process whose create request is then rejected.
                 if (req.layout) |layout| try s.meta.setInitialLayout(self.a, layout);
                 _ = try self.spawnPane(s, req.spawn orelse .{}, false);
-                self.attach(client, s, req.id, &.{});
+                self.attach(client, s, req.id, &.{}, null);
             },
             .attach => {
                 const s = self.findSession(req.session orelse return error.MissingSession) orelse return error.SessionNotFound;
-                self.attach(client, s, req.id, req.panes);
+                self.attach(client, s, req.id, req.panes, null);
+            },
+            .recover => {
+                const approvals = req.resume_approvals orelse &.{};
+                const s = try self.recoverSession(arena, req.session orelse return error.MissingSession, approvals);
+                s.meta.creator = client.trace_identity;
+                self.attach(client, s, req.id, req.panes, approvals);
+            },
+            .resume_candidates => {
+                const candidates = try self.resumeCandidates(arena, req.session orelse return error.MissingSession);
+                self.reply(client, .{
+                    .id = req.id,
+                    .resume_candidates = candidates,
+                    .resume_home = if (c.getenv("HOME")) |home| std.mem.sliceTo(home, 0) else null,
+                    .resume_root = c.geteuid() == 0,
+                });
+            },
+            .resume_inspect => {
+                const s = self.findSession(req.session orelse return error.MissingSession) orelse return error.SessionNotFound;
+                const pane = s.find(req.pane orelse return error.InvalidPane) orelse return error.PaneNotFound;
+                const record = latestResumeRecord(pane);
+                self.reply(client, .{ .id = req.id, .resume_inspection = if (record) |value| .{
+                    .program = value.program,
+                    .argv = value.argv,
+                    .cwd = value.cwd,
+                    .time = value.time,
+                } else null });
             },
             .detach => {
                 if (client.session) |s| self.detach(client, s);
                 self.reply(client, .{ .id = req.id });
             },
             .kill => {
-                const s = if (req.session) |id| self.findSession(id) orelse return error.SessionNotFound else client.session orelse return error.NotAttached;
-                self.endSession(s);
+                if (req.session) |id| {
+                    if (self.findSession(id)) |s| {
+                        self.endSession(s, .discard);
+                    } else {
+                        const index = self.recoveryIndex(id) orelse return error.SessionNotFound;
+                        try recovery.remove(self.state_fd, self.recoverable[index].id);
+                        self.forgetRecovery(index);
+                    }
+                } else self.endSession(client.session orelse return error.NotAttached, .discard);
                 self.reply(client, .{ .id = req.id });
             },
             .spawn => {
                 const s = client.session orelse return error.NotAttached;
                 const pane = try self.spawnPane(s, req.spawn orelse .{}, true);
                 self.reply(client, .{ .id = req.id, .pane = pane.id, .revision = s.meta.revision, .close_on_exit = pane.close_on_exit });
-                self.saveState(s);
             },
             .close => {
                 const s = client.session orelse return error.NotAttached;
@@ -866,7 +1018,7 @@ pub const Owner = struct {
                 self.closePane(s, pane);
                 s.meta.revision = revision;
                 self.reply(client, .{ .id = req.id, .revision = s.meta.revision });
-                if (livePanes(s) == 0) self.endSession(s) else self.saveState(s);
+                if (livePanes(s) == 0) self.endSession(s, .discard) else self.saveState(s);
             },
             .layout => {
                 const s = client.session orelse return error.NotAttached;
@@ -881,31 +1033,42 @@ pub const Owner = struct {
             .respawn => {
                 const s = client.session orelse return error.NotAttached;
                 const pane = s.find(req.pane orelse return error.MissingPane) orelse return error.PaneNotFound;
-                try self.respawnPane(s, pane);
-                self.reply(client, .{ .id = req.id, .pane = pane.id });
+                try self.respawnPane(s, pane, null);
+                self.reply(client, .{ .id = req.id, .pane = pane.id, .close_on_exit = pane.close_on_exit });
             },
             .kill_server => {
-                for (self.sessions.items) |s| self.endSession(s);
+                for (self.sessions.items) |s| self.endSession(s, .discard);
+                for (self.recoverable[0..self.recoverable_len]) |entry| recovery.remove(self.state_fd, entry.id) catch {};
+                self.recoverable_len = 0;
                 self.reply(client, .{ .id = req.id });
                 self.stop = .kill;
             },
         }
     }
 
-    fn info(self: *Owner, arena: std.mem.Allocator, s: *Session) !p.SessionInfo {
+    fn info(self: *Owner, arena: std.mem.Allocator, s: *Session, approvals: ?[]const p.ResumeApproval) !p.SessionInfo {
         _ = self;
         var panes: std.ArrayList(p.PaneInfo) = .empty;
         for (s.panes.items) |pane| if (!pane.removed) try panes.append(arena, .{
             .id = pane.id,
             .cols = pane.cols,
             .rows = pane.rows,
-            .title = try pane.vt.title(arena),
+            .title = if (pane.recovered) |saved| saved.title else try pane.vt.title(arena),
             .cwd = try paneCwd(arena, pane),
             .foreground_process = if (pane.status == null) pane.vt.shell_command.value() else "",
             .exit = pane.status,
-            .close_on_exit = pane.close_on_exit,
+            .close_on_exit = pane.recovered == null and pane.close_on_exit,
+            .recovered = if (pane.recovered != null) true else null,
+            .resume_outcome = if (approvals) |approved| recoveryOutcome(pane, approved) else null,
         });
         return .{ .id = &s.meta.id, .attached = s.client != null, .revision = s.meta.revision, .layout = s.meta.layout, .panes = panes.items };
+    }
+
+    fn recoveryOutcome(pane: *const Pane, approvals: []const p.ResumeApproval) p.ResumeOutcome {
+        if (pane.pending_resume != null) return .launch_queued;
+        for (approvals) |approval| if (approval.pane == pane.id) return .launch_failed;
+        if (pane.recovered == null) return .shell_queued;
+        return .placeholder;
     }
 
     fn transferTab(self: *Owner, client: *Client, request: p.Request) !void {
@@ -916,6 +1079,9 @@ pub const Owner = struct {
         if (livePanes(destination) + plan.count > 1024) return error.ResourceExhausted;
         var panes: [64]*Pane = undefined;
         for (plan.mappings[0..plan.count], 0..) |mapping, i| panes[i] = source.find(mapping.from) orelse return error.PaneNotFound;
+        var record_budget = resumeBudget(destination);
+        for (panes[0..plan.count]) |pane| record_budget += pane.resume_records.budget;
+        if (record_budget > resume_records.max_session_bytes) return error.ResourceExhausted;
         try destination.panes.ensureUnusedCapacity(self.a, plan.count);
         // Encode before committing. A failed send after commit is uncertain,
         // not a rejected operation that the client may safely retry.
@@ -934,7 +1100,7 @@ pub const Owner = struct {
         plan.commit(&source.meta, &destination.meta);
         if (!self.send(client, .reply, 0, bytes)) client.dead = true;
         if (livePanes(source) == 0) {
-            self.endSession(source);
+            self.endSession(source, .discard);
         } else {
             self.saveState(source);
             for (source.panes.items) |pane| if (!pane.removed) self.flushPane(source, pane);
@@ -944,7 +1110,7 @@ pub const Owner = struct {
 
     /// Attach with take-over: the reply carries the session, then each pane
     /// gets a snapshot (see `serveSnapshots`) and live output resumes.
-    fn attach(self: *Owner, client: *Client, s: *Session, id: u64, sizes: []const p.PaneSize) void {
+    fn attach(self: *Owner, client: *Client, s: *Session, id: u64, sizes: []const p.PaneSize, approvals: ?[]const p.ResumeApproval) void {
         s.meta.offer = null;
         if (client.session) |old| if (old != s) self.detach(client, old);
         if (attachment.link(client, s)) |other| {
@@ -960,7 +1126,7 @@ pub const Owner = struct {
         defer arena_state.deinit();
         // Existing edge: metadata OOM can reject after spawn/takeover. Keep
         // this ordering here; transactional attachment admission is separate.
-        const session_info = self.info(arena_state.allocator(), s) catch return self.replyError(client, id, error.OutOfMemory);
+        const session_info = self.info(arena_state.allocator(), s, approvals) catch return self.replyError(client, id, error.OutOfMemory);
         self.reply(client, .{ .id = id, .session = session_info });
         if (client.dead) return;
         for (s.panes.items) |pane| if (!pane.removed) {
@@ -989,6 +1155,8 @@ pub const Owner = struct {
             if (client.dead or client.out.len() >= snapshot_queue_low) return;
             if (pane.removed or !pane.stream.startSnapshot()) continue;
             self.sendSnapshot(client, pane);
+            if (client.dead) return;
+            self.emitResumeRecord(s, pane, .{ .action = .sync });
             if (client.dead) return;
             self.flushPane(s, pane);
         }
@@ -1036,12 +1204,190 @@ pub const Owner = struct {
         return core.findSession(self.sessions.items, id);
     }
 
+    fn recoveryIndex(self: *Owner, id: []const u8) ?usize {
+        for (self.recoverable[0..self.recoverable_len], 0..) |entry, i| {
+            if (std.mem.eql(u8, &entry.id, id)) return i;
+        }
+        return null;
+    }
+
+    fn forgetRecovery(self: *Owner, index: usize) void {
+        self.recoverable_len -= 1;
+        self.recoverable[index] = self.recoverable[self.recoverable_len];
+    }
+
+    fn expireRecovery(self: *Owner) void {
+        const now = c.time(null);
+        var i: usize = 0;
+        while (i < self.recoverable_len) {
+            const entry = self.recoverable[i];
+            if (entry.expires <= now) {
+                recovery.remove(self.state_fd, entry.id) catch {};
+                self.forgetRecovery(i);
+            } else i += 1;
+        }
+    }
+
+    fn loadRecoverable(self: *Owner, arena: std.mem.Allocator, index: usize) !recovery.State {
+        const entry = self.recoverable[index];
+        return recovery.read(arena, self.state_fd, entry.id, null) catch |err| {
+            if (err == error.StateExpired or err == error.InvalidState) {
+                recovery.remove(self.state_fd, entry.id) catch {};
+                self.forgetRecovery(index);
+                std.log.warn("session recovery: skipped {s}: {s}", .{ &entry.id, @errorName(err) });
+                return error.SessionNotFound;
+            }
+            return err;
+        };
+    }
+
+    fn candidateIndex(spawn: p.Spawn, metadata: recovery.Pane, saved_at: ?i64) ?usize {
+        if (!resumeAllowed(spawn) or !pty.isResumeShell(spawn)) return null;
+        return resume_exec.choose(metadata.resume_records orelse return null, c.geteuid(), saved_at);
+    }
+
+    fn resumeCandidates(self: *Owner, arena: std.mem.Allocator, id: []const u8) ![]p.ResumeCandidate {
+        const saved = try self.loadRecoverable(arena, self.recoveryIndex(id) orelse return error.SessionNotFound);
+        if (self.resume_dir == null) return arena.alloc(p.ResumeCandidate, 0);
+        var out: std.ArrayList(p.ResumeCandidate) = .empty;
+        for (saved.panes) |metadata| {
+            const spawn = try std.json.parseFromSliceLeaky(p.Spawn, arena, metadata.spawn, .{});
+            const selected = candidateIndex(spawn, metadata, saved.saved_at) orelse continue;
+            const record = metadata.resume_records.?[selected];
+            const key = try resume_exec.fingerprint(arena, record);
+            var canonical_args: std.ArrayList(u16) = .empty;
+            for (record.argv[1..], 2..) |arg, index| {
+                if (resume_exec.isCanonicalAbsolute(arg)) try canonical_args.append(arena, @intCast(index));
+            }
+            try out.append(arena, .{
+                .pane = metadata.id,
+                .record = try arena.dupe(u8, &key),
+                .argv = record.argv,
+                .program = record.program,
+                .cwd = record.cwd,
+                .time = record.time,
+                .canonical_cwd = if (resume_exec.isCanonicalAbsolute(record.cwd)) record.cwd else null,
+                .canonical_args = canonical_args.items,
+            });
+        }
+        return out.items;
+    }
+
+    fn recoverSession(self: *Owner, arena: std.mem.Allocator, id: []const u8, approvals: []const p.ResumeApproval) !*Session {
+        const index = self.recoveryIndex(id) orelse return error.SessionNotFound;
+        const saved = try self.loadRecoverable(arena, index);
+        if (approvals.len > saved.panes.len) return error.InvalidResumeApproval;
+        if (approvals.len != 0 and self.resume_dir == null) return error.ResumeDirectoryUnavailable;
+        const s = try self.allocSession(self.recoverable[index].id);
+        errdefer self.endSession(s, .preserve);
+        try s.meta.setInitialLayout(self.a, saved.layout);
+        s.meta.revision = saved.revision;
+        s.meta.next_pane = saved.next_pane orelse 1;
+        const Launch = struct { pane: *Pane, argv: []const []const u8, cwd: []const u8 };
+        var launches: std.ArrayList(Launch) = .empty;
+        var shells: std.ArrayList(*Pane) = .empty;
+        for (saved.panes) |metadata| {
+            const spawn = try std.json.parseFromSliceLeaky(p.Spawn, arena, metadata.spawn, .{});
+            const cols = metadata.cols orelse spawn.cols;
+            const rows = metadata.rows orelse spawn.rows;
+            const vt = try Vt.create(self.a, cols, rows, self.scrollback_bytes);
+            errdefer vt.destroy();
+            const spawn_json = try self.serializeSpawn(spawn);
+            errdefer self.a.free(spawn_json);
+            const cwd = try self.a.dupe(u8, metadata.cwd);
+            errdefer self.a.free(cwd);
+            const title = try self.a.dupe(u8, metadata.title);
+            errdefer self.a.free(title);
+            const pane = try self.a.create(Pane);
+            errdefer self.a.destroy(pane);
+            try s.panes.ensureUnusedCapacity(self.a, 1);
+            var records: resume_records.Set = .{};
+            errdefer records.deinit(self.a);
+            try records.load(self.a, metadata.resume_records orelse &.{}, nowMs(), realMs());
+            const previous_launch_count = launches.items.len;
+            for (approvals) |approval| {
+                if (approval.pane != metadata.id) continue;
+                const selected = candidateIndex(spawn, metadata, saved.saved_at) orelse return error.InvalidResumeApproval;
+                const record = &records.values.items[selected].data;
+                if (record.attempted) return error.InvalidResumeApproval; // Duplicate approval.
+                const key = try resume_exec.fingerprint(arena, record.*);
+                if (!std.mem.eql(u8, &key, approval.record) or !resume_exec.approved(record.argv, approval.argv))
+                    return error.InvalidResumeApproval;
+                record.attempted = true;
+                try launches.append(arena, .{ .pane = pane, .argv = approval.argv, .cwd = metadata.resume_records.?[selected].cwd });
+            }
+            if (launches.items.len == previous_launch_count and
+                (metadata.exit == null or metadata.exit == p.restarted_exit) and
+                @import("pty_protocol.zig").isInteractiveShellSpawn(spawn))
+            {
+                try shells.append(arena, pane);
+            }
+            pane.* = .{
+                .id = metadata.id,
+                .pid = -1,
+                .master = -1,
+                .launch = -1,
+                .vt = vt,
+                .cols = cols,
+                .rows = rows,
+                .spawn = spawn_json,
+                .recovered = .{ .title = title, .cwd = cwd },
+                .resume_records = records,
+                .status = metadata.exit orelse p.restarted_exit,
+                .close_on_exit = @import("pty_protocol.zig").sessionCloseOnExit(spawn),
+            };
+            s.panes.appendAssumeCapacity(pane);
+            s.meta.next_pane = @max(s.meta.next_pane, @as(u64, pane.id) + 1);
+        }
+        if (launches.items.len != approvals.len) return error.InvalidResumeApproval;
+        // Approved panes serialize as launch_failed here, the same width as
+        // launch_queued once the owner has started their shells.
+        var session_info = try self.info(arena, s, approvals);
+        session_info.attached = true;
+        const reply_bytes = try p.stringify(arena, p.Reply{ .id = std.math.maxInt(u64), .session = session_info });
+        if (reply_bytes.len > p.control_limit) return error.PayloadTooLarge;
+        // Commit the attempts before creating a file any shell could consume.
+        // A crash at any later point cannot run the same record again.
+        try self.writeState(s);
+        self.forgetRecovery(index);
+        for (launches.items) |launch| {
+            self.launchResume(s, launch.pane, launch.argv, launch.cwd) catch |err| {
+                std.log.debug("session resume launch failed: {s}", .{@errorName(err)});
+                launch.pane.vt.write("\r\n[hollow] Could not start program resume.\r\n");
+            };
+        }
+        for (shells.items) |pane| {
+            self.respawnPane(s, pane, null) catch |err| {
+                std.log.debug("session recovery shell launch failed: {s}", .{@errorName(err)});
+                pane.vt.write("\r\n[hollow] Could not restart the saved shell.\r\n");
+            };
+        }
+        return s;
+    }
+
+    fn launchResume(self: *Owner, s: *Session, pane: *Pane, argv: []const []const u8, cwd: []const u8) !void {
+        var random: [16]u8 = undefined;
+        try fillRandom(&random);
+        const pending = try resume_exec.writeArgv(self.a, self.resume_dir.?, random, argv, nowMs());
+        errdefer _ = pending.dispose(self.a, true);
+        if (!resume_exec.directoryExists(cwd)) return error.ResumeDirectoryMissing;
+        try self.respawnPane(s, pane, .{ .cwd = cwd, .path = pending.path });
+        pane.pending_resume = pending;
+    }
+
     fn createSession(self: *Owner, reserved: ?[]const u8) !*Session {
         const id: [32]u8 = if (reserved) |value| try core.reservedId(value) else blk: {
             var random: [16]u8 = undefined;
             try fillRandom(&random);
             break :blk core.randomId(random);
         };
+        if (self.recoveryIndex(&id) != null) return error.SessionExists;
+        if (self.state_fd >= 0 and c.faccessat(self.state_fd, &recovery.filename(id), c.F_OK, c.AT_SYMLINK_NOFOLLOW) == 0)
+            return error.SessionExists;
+        return self.allocSession(id);
+    }
+
+    fn allocSession(self: *Owner, id: [32]u8) !*Session {
         // Ended entries reserve identity only until collect removes them.
         try core.checkCollision(self.sessions.items, &id);
         const s = try self.a.create(Session);
@@ -1055,15 +1401,16 @@ pub const Owner = struct {
         const prepared = try s.meta.preparePane(membership_change);
         if (spawn.cols == 0 or spawn.rows == 0) return error.InvalidSize;
         try pty.validateSpawn(spawn);
-        const spawn_json = try p.stringify(self.a, spawn);
+        const spawn_json = try self.serializeSpawn(spawn);
         errdefer self.a.free(spawn_json);
         const vt = try Vt.create(self.a, spawn.cols, spawn.rows, self.scrollback_bytes);
         errdefer vt.destroy();
         const pane = try self.a.create(Pane);
         errdefer self.a.destroy(pane);
         try s.panes.ensureUnusedCapacity(self.a, 1);
-        const child = try self.forkChild(spawn, spawn.cols, spawn.rows);
-        pane.* = .{ .id = prepared.id, .pid = child.pid, .master = child.master, .launch = child.launch, .vt = vt, .cols = spawn.cols, .rows = spawn.rows, .spawn = spawn_json, .close_on_exit = @import("pty_protocol.zig").sessionCloseOnExit(spawn) };
+        const token = try newResumeToken(vt, spawn);
+        const child = try self.forkChild(spawn, spawn.cols, spawn.rows, token, null);
+        pane.* = .{ .id = prepared.id, .pid = child.pid, .master = child.master, .launch = child.launch, .vt = vt, .cols = spawn.cols, .rows = spawn.rows, .spawn = spawn_json, .close_on_exit = @import("pty_protocol.zig").sessionCloseOnExit(spawn), .resume_token = token };
         s.panes.appendAssumeCapacity(pane);
         prepared.commit(&s.meta);
         self.saveState(s);
@@ -1073,12 +1420,29 @@ pub const Owner = struct {
     /// Restarts an exited pane from its saved spawn at its current size. The
     /// VT, scrollback, and output credit carry over: the new process writes
     /// below the old screen.
-    fn respawnPane(self: *Owner, s: *Session, pane: *Pane) !void {
+    const ResumeLaunch = struct { cwd: []const u8, path: [:0]const u8 };
+
+    fn respawnPane(self: *Owner, s: *Session, pane: *Pane, launch: ?ResumeLaunch) !void {
         if (pane.status == null) return error.PaneAlive;
         var arena_state = std.heap.ArenaAllocator.init(self.a);
         defer arena_state.deinit();
-        const spawn = try std.json.parseFromSliceLeaky(p.Spawn, arena_state.allocator(), pane.spawn, .{ .ignore_unknown_fields = true });
-        const child = try self.forkChild(spawn, pane.cols, pane.rows);
+        var spawn = try std.json.parseFromSliceLeaky(p.Spawn, arena_state.allocator(), pane.spawn, .{ .ignore_unknown_fields = true });
+        const new_spawn = if (pane.recovered) |saved| blk: {
+            const cwd = if (launch) |value| value.cwd else saved.cwd;
+            if (cwd.len == 0) break :blk null;
+            spawn.cwd = cwd;
+            if (cwd[0] == '/') spawn.path_style = .posix;
+            break :blk try self.serializeSpawn(spawn);
+        } else null;
+        errdefer if (new_spawn) |json| self.a.free(json);
+        const token = try newResumeToken(pane.vt, spawn);
+        const child = try self.forkChild(spawn, pane.cols, pane.rows, token, if (launch) |value| value.path else null);
+        if (new_spawn) |json| {
+            self.a.free(pane.spawn);
+            pane.spawn = json;
+        }
+        self.clearRecovered(pane);
+        self.clearPendingResume(pane);
         // Late output of the old process (already reported dead) is dropped.
         if (pane.master >= 0) _ = c.close(pane.master);
         if (pane.launch >= 0) _ = c.close(pane.launch);
@@ -1088,14 +1452,48 @@ pub const Owner = struct {
         pane.master = child.master;
         pane.launch = child.launch;
         pane.status = null;
+        pane.resume_token = token;
+        pane.resume_times = .{};
+        pane.resume_records.deinit(self.a);
+        if (pane.vt.resume_inbox) |inbox| inbox.* = .{};
         pane.vt.shell_command = .{};
         pane.exit_deadline = 0;
         self.saveState(s);
+        self.emitResumeRecord(s, pane, .{ .action = .sync });
+    }
+
+    fn serializeSpawn(self: *Owner, spawn: p.Spawn) ![]u8 {
+        // Do not preserve a stale or client-supplied token in spawn JSON.
+        for (spawn.env) |entry| {
+            if (!pty.isResumeEnv(entry.key)) continue;
+            var env_vars: std.ArrayList(@import("pty_protocol.zig").EnvVar) = .empty;
+            defer env_vars.deinit(self.a);
+            for (spawn.env) |var_entry| {
+                if (!pty.isResumeEnv(var_entry.key)) try env_vars.append(self.a, var_entry);
+            }
+            var clean = spawn;
+            clean.env = env_vars.items;
+            return p.stringify(self.a, clean);
+        }
+        return p.stringify(self.a, spawn);
+    }
+
+    fn resumeAllowed(spawn: p.Spawn) bool {
+        const uid = c.geteuid();
+        return spawn.resume_enabled and uid == c.getuid() and (uid != 0 or spawn.resume_allow_root);
+    }
+
+    fn newResumeToken(vt: *Vt, spawn: p.Spawn) !?resume_protocol.Token {
+        if (!resumeAllowed(spawn)) return null;
+        var random: [32]u8 = undefined;
+        try fillRandom(&random);
+        _ = try vt.enableResumeReports();
+        return resume_protocol.encodeToken(random);
     }
 
     const Child = struct { pid: c.pid_t, master: c_int, launch: c_int };
 
-    fn forkChild(self: *Owner, spawn: p.Spawn, cols: u16, rows: u16) !Child {
+    fn forkChild(self: *Owner, spawn: p.Spawn, cols: u16, rows: u16, token: ?resume_protocol.Token, resume_path: ?[:0]const u8) !Child {
         var launch: [2]c_int = undefined;
         if (c.pipe2(&launch, c.O_CLOEXEC | c.O_NONBLOCK) != 0) return error.PipeFailed;
         errdefer _ = c.close(launch[0]);
@@ -1117,7 +1515,7 @@ pub const Owner = struct {
             // integration in persistent panes must use its pane-bound OSC path.
             inline for (.{ "HOLLOW_PANE_ID", "HOLLOW_WORKSPACE_ID", "HOLLOW_COMMAND_ADDR" }) |key| _ = c.unsetenv(key);
             if (c.setenv("HOLLOW_TRANSPORT", "osc", 1) != 0) c._exit(126);
-            pty.execSpawn(self.a, self.io, spawn) catch |err| {
+            pty.execSessionSpawn(self.a, self.io, spawn, .{ .token = if (token) |*value| value else null, .file = resume_path }) catch |err| {
                 const name = @errorName(err);
                 _ = c.write(3, name.ptr, name.len);
             };
@@ -1162,6 +1560,11 @@ pub const Owner = struct {
     /// All PTY bytes go through the owner VT, even with no client attached.
     fn feed(self: *Owner, s: *Session, pane: *Pane, bytes: []const u8) void {
         pane.vt.write(bytes);
+        self.drainResumeReports(s, pane);
+        if (pane.vt.metadata_changed) {
+            pane.vt.metadata_changed = false;
+            self.markStateDirty(s);
+        }
         var replies = pane.vt.takeReplies();
         defer replies.deinit(self.a);
         if (replies.items.len > 0 and pane.master >= 0 and pane.input.len() + replies.items.len <= input_limit) {
@@ -1172,6 +1575,136 @@ pub const Owner = struct {
         if (s.client == null) return;
         pane.stream.appendOutput(self.a, bytes);
         self.flushPane(s, pane);
+    }
+
+    fn drainResumeReports(self: *Owner, s: *Session, pane: *Pane) void {
+        const inbox = pane.vt.resume_inbox orelse return;
+        const token = if (pane.resume_token) |*secret| secret else return;
+        if (inbox.overflow != 0 or inbox.truncated != 0) {
+            std.log.debug("session resume dropped reports: truncated={d} overflow={d}", .{ inbox.truncated, inbox.overflow });
+            inbox.overflow = 0;
+            inbox.truncated = 0;
+        }
+        var scratch: resume_protocol.Scratch = .{};
+        while (inbox.pop()) |body| {
+            const now = realMs();
+            switch (resume_protocol.validate(body, false, token, @divFloor(now, 1000), &pane.resume_times, &scratch)) {
+                .ignored => |why| std.log.debug("session resume ignored: {s}", .{@tagName(why)}),
+                .rejected => |rejected| self.rejectResume(s, pane, rejected.pid, @tagName(rejected.reason)),
+                .report => |report| {
+                    self.recordResume(s, pane, report, now) catch |err| {
+                        self.rejectResume(s, pane, report.pid, @errorName(err));
+                    };
+                },
+            }
+        }
+    }
+
+    fn rejectResume(self: *Owner, s: *Session, pane: *Pane, pid: ?i32, reason: []const u8) void {
+        std.log.debug("session resume rejected: {s}", .{reason});
+        if (pid) |value| if (pane.resume_records.indexOf(value)) |index| {
+            pane.resume_records.remove(index);
+            self.saveState(s);
+        };
+        self.emitResumeRecord(s, pane, .{ .action = .reject, .reason = reason });
+    }
+
+    fn emitResumeRecord(self: *Owner, s: *Session, pane: *Pane, notification: p.ResumeRecordEvent) void {
+        const client = s.client orelse return;
+        if (!client.resume_record_events) return;
+        if (notification.action == .sync and !client.resume_record_metadata) return;
+        var record = notification;
+        if (client.resume_record_metadata) if (latestResumeRecord(pane)) |value| {
+            record.metadata = .{ .program = value.program, .cwd = value.cwd, .time = value.time };
+        };
+        self.sendJson(client, .event, p.Event{ .event = .resume_record, .session = &s.meta.id, .pane = pane.id, .resume_record = record });
+    }
+
+    fn latestResumeRecord(pane: *const Pane) ?resume_records.Data {
+        var selected: ?resume_records.Data = null;
+        for (pane.resume_records.values.items) |entry| {
+            const record = entry.data;
+            if (record.attempted) continue;
+            if (selected == null or record.time >= selected.?.time) selected = record;
+        }
+        return selected;
+    }
+
+    fn recordResume(self: *Owner, s: *Session, pane: *Pane, report: resume_protocol.Report, now: i64) !void {
+        if (pane.status != null or pane.master < 0) return error.PaneExited;
+        const uid = c.geteuid();
+        var process: resume_process.Process = undefined;
+        const clear = report.argv.len == 0;
+        try resume_process.inspect(report.pid, pane.pid, pane.master, uid, if (clear) null else report.argv[0], !clear and report.cwd == null, &process);
+        var times = pane.resume_times;
+        if (!times.remember(report.pid, report.time, @divFloor(now, 1000))) return error.ResourceExhausted;
+        if (clear) {
+            pane.resume_times = times;
+            if (pane.resume_records.indexOf(report.pid)) |index| {
+                pane.resume_records.remove(index);
+                self.saveState(s);
+            }
+            self.emitResumeRecord(s, pane, .{ .action = .clear });
+            return;
+        }
+        const mono = nowMs();
+        var record = try resume_records.Record.init(self.a, .{
+            .pid = report.pid,
+            .start_time = process.start,
+            .uid = uid,
+            .program = process.program_buf[0..process.program_len],
+            .argv = report.argv,
+            .cwd = report.cwd orelse process.cwd_buf[0..process.cwd_len],
+            .reported_cwd = report.cwd != null,
+            .time = report.time,
+            .ancestors = process.ancestors[0..process.ancestors_len],
+            .foreground = process.foreground,
+        }, mono, now);
+        errdefer record.deinit();
+        const replacement = pane.resume_records.replacement(report.pid);
+        const freed = if (replacement) |index| pane.resume_records.values.items[index].budget else 0;
+        if (resumeBudget(s) - freed + record.budget > resume_records.max_session_bytes) return error.ResourceExhausted;
+        if (pane.resume_records.values.items.len == 0) pane.resume_last_poll = mono;
+        try pane.resume_records.put(self.a, record, replacement);
+        pane.resume_times = times;
+        self.saveState(s);
+        self.emitResumeRecord(s, pane, .{ .action = .accept });
+    }
+
+    fn pollResumeRecords(self: *Owner, now: i64) void {
+        for (self.sessions.items) |s| {
+            var changed = false;
+            for (s.panes.items) |pane| {
+                const records = &pane.resume_records;
+                if (pane.removed or pane.recovered != null or records.values.items.len == 0 or now < pane.resume_last_poll + resume_poll_ms) continue;
+                pane.resume_last_poll = now;
+                var i: usize = 0;
+                var removed = false;
+                while (i < records.values.items.len) {
+                    const record = &records.values.items[i];
+                    if (record.exit_mono) |exited| {
+                        if (now >= exited + resume_records.exit_grace_ms) {
+                            records.remove(i);
+                            changed = true;
+                            removed = true;
+                            continue;
+                        }
+                    } else if (resume_process.foreground(record.data.pid, record.data.start_time)) |foreground| {
+                        if (record.data.foreground != foreground) {
+                            record.data.foreground = foreground;
+                            changed = true;
+                        }
+                    } else {
+                        record.exit_mono = now;
+                        record.data.exited_at = realMs();
+                        changed = true;
+                    }
+                    i += 1;
+                }
+                if (removed) self.emitResumeRecord(s, pane, .{ .action = .sync });
+            }
+            if (changed) self.saveState(s);
+        }
     }
 
     /// Sends output within the pane's credit, then the exit status once all
@@ -1244,7 +1777,7 @@ pub const Owner = struct {
         }
     }
 
-    fn endSession(self: *Owner, s: *Session) void {
+    fn endSession(self: *Owner, s: *Session, files: enum { preserve, discard }) void {
         if (s.meta.ended) return;
         // Termination is not an admitted membership edit: shutdown and error
         // cleanup must still kill panes even when revision space is exhausted.
@@ -1254,11 +1787,9 @@ pub const Owner = struct {
             _ = attachment.unlink(client, s);
             self.event(client, .session_end, s, null);
         }
-        if (self.state_dir) |dir| {
-            var path: [std.fs.max_path_bytes]u8 = undefined;
-            const file = std.fmt.bufPrintSentinel(&path, "{s}/{s}.json", .{ dir, &s.meta.id }, 0) catch return;
-            _ = c.unlink(file.ptr);
-        }
+        if (files == .discard and self.state_fd >= 0) recovery.remove(self.state_fd, s.meta.id) catch |err| {
+            std.log.warn("session state: could not discard {s}: {s}", .{ &s.meta.id, @errorName(err) });
+        };
     }
 
     /// Frees removed panes, ended sessions, and dead clients after a round,
@@ -1295,13 +1826,44 @@ pub const Owner = struct {
     }
 
     fn freePane(self: *Owner, pane: *Pane) void {
+        self.clearPendingResume(pane);
         if (pane.master >= 0) _ = c.close(pane.master);
         if (pane.launch >= 0) _ = c.close(pane.launch);
         pane.vt.destroy();
         pane.input.deinit(self.a);
         pane.stream.deinit(self.a);
+        pane.resume_records.deinit(self.a);
+        self.clearRecovered(pane);
         self.a.free(pane.spawn);
         self.a.destroy(pane);
+    }
+
+    fn clearRecovered(self: *Owner, pane: *Pane) void {
+        if (pane.recovered) |saved| {
+            self.a.free(saved.title);
+            self.a.free(saved.cwd);
+            pane.recovered = null;
+        }
+    }
+
+    fn clearPendingResume(self: *Owner, pane: *Pane) void {
+        if (pane.pending_resume) |pending| _ = pending.dispose(self.a, true);
+        pane.pending_resume = null;
+    }
+
+    fn checkPendingResume(self: *Owner, s: *Session, pane: *Pane, now: i64) void {
+        const pending = pane.pending_resume orelse return;
+        if (pane.status != null) return self.clearPendingResume(pane);
+        if (now < pending.deadline and pane.vt.shell_command.prompts < 2) return;
+        pane.pending_resume = null;
+        if (pending.dispose(self.a, true)) {
+            const notice = "\r\n[hollow] Program resume needs shell integration.\r\n";
+            pane.vt.write(notice);
+            if (s.client != null) {
+                pane.stream.appendOutput(self.a, notice);
+                self.flushPane(s, pane);
+            }
+        }
     }
 
     fn freeClient(self: *Owner, client: *Client) void {
@@ -1316,7 +1878,15 @@ pub const Owner = struct {
         var si: c.struct_signalfd_siginfo = undefined;
         while (c.read(self.signal_fd, &si, @sizeOf(c.struct_signalfd_siginfo)) == @sizeOf(c.struct_signalfd_siginfo)) {
             if (si.ssi_signo == c.SIGTERM or si.ssi_signo == c.SIGINT) {
-                for (self.sessions.items) |s| self.endSession(s);
+                for (self.sessions.items) |s| {
+                    // A shell can receive the host's shutdown signal just
+                    // before we do. Treat that recent exit as interrupted.
+                    for (s.panes.items) |pane| if (pane.status == -c.SIGHUP or pane.status == -c.SIGTERM) {
+                        if (nowMs() - pane.exit_deadline <= termination_grace_ms) pane.status = p.restarted_exit;
+                    };
+                    self.saveState(s);
+                    self.endSession(s, .preserve);
+                }
                 self.stop = .kill;
             }
             // SIGCHLD is handled by the reap after every round; SIGHUP is
@@ -1364,39 +1934,117 @@ pub const Owner = struct {
         self.host = &self.host_buf;
     }
 
+    pub fn openState(self: *Owner, dir: [:0]const u8) !void {
+        try ensurePrivateDir(dir);
+        if (self.state_fd < 0) {
+            const fd = c.open(dir.ptr, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
+            if (fd < 0) return error.StateDirFailed;
+            errdefer _ = c.close(fd);
+            if (c.flock(fd, c.LOCK_EX | c.LOCK_NB) != 0) return error.StateDirBusy;
+            self.state_fd = fd;
+        }
+        self.loadHost(dir);
+        self.recoverable_len = recovery.scan(self.a, self.state_fd, self.sessions.items, &self.recoverable);
+        if (self.resume_dir) |previous| self.a.free(previous);
+        self.resume_dir = openResumeDir(self.a, dir) catch |err| blk: {
+            std.log.warn("session resume directory unavailable: {s}", .{@errorName(err)});
+            break :blk null;
+        };
+    }
+
     /// Metadata for crash recovery: layout plus per-pane spawn, title, cwd,
     /// exit. Written atomically on every structural change.
     fn saveState(self: *Owner, s: *Session) void {
-        const dir = self.state_dir orelse return;
-        if (s.meta.ended) return;
+        s.save_at = null;
+        if (self.state_fd < 0 or s.meta.ended) return;
+        self.writeState(s) catch |err| std.log.warn("session state: could not save {s}: {s}", .{ &s.meta.id, @errorName(err) });
+    }
+
+    fn markStateDirty(self: *Owner, s: *Session) void {
+        // Terminal output can change the title several times per frame.
+        // Limit synchronous disk writes without starving a busy pane.
+        if (self.state_fd >= 0 and s.save_at == null) s.save_at = nowMs() + 500;
+    }
+
+    fn writeState(self: *Owner, s: *Session) !void {
         var arena_state = std.heap.ArenaAllocator.init(self.a);
         defer arena_state.deinit();
         const arena = arena_state.allocator();
-        const PaneState = struct { id: u32, spawn: []const u8, title: []const u8, cwd: []const u8, exit: ?i32 };
-        var panes: std.ArrayList(PaneState) = .empty;
+        var panes: std.ArrayList(recovery.Pane) = .empty;
         for (s.panes.items) |pane| if (!pane.removed) {
-            panes.append(arena, .{ .id = pane.id, .spawn = pane.spawn, .title = pane.vt.title(arena) catch "", .cwd = paneCwd(arena, pane) catch "", .exit = pane.status }) catch return;
+            try panes.append(arena, .{
+                .id = pane.id,
+                .spawn = pane.spawn,
+                .title = if (pane.recovered) |saved| saved.title else try pane.vt.title(arena),
+                .cwd = try paneCwd(arena, pane),
+                .exit = pane.status,
+                .cols = pane.cols,
+                .rows = pane.rows,
+                .resume_records = try pane.resume_records.snapshot(arena),
+            });
         };
-        const body = p.stringify(arena, .{ .id = &s.meta.id, .revision = s.meta.revision, .layout = s.meta.layout, .panes = panes.items }) catch return;
-        const tmp = std.fmt.allocPrintSentinel(arena, "{s}/{s}.json.tmp", .{ dir, &s.meta.id }, 0) catch return;
-        const final = std.fmt.allocPrintSentinel(arena, "{s}/{s}.json", .{ dir, &s.meta.id }, 0) catch return;
-        const fd = c.open(tmp.ptr, c.O_WRONLY | c.O_CREAT | c.O_TRUNC | c.O_CLOEXEC, @as(c_uint, 0o600));
-        if (fd < 0) return;
-        var written: usize = 0;
-        while (written < body.len) {
-            const n = c.write(fd, body.ptr + written, body.len - written);
-            if (n <= 0) {
-                if (n < 0 and errno() == c.EINTR) continue;
-                _ = c.close(fd);
-                _ = c.unlink(tmp.ptr);
-                return;
-            }
-            written += @intCast(n);
-        }
-        _ = c.close(fd);
-        _ = std.c.rename(tmp.ptr, final.ptr);
+        const body = try p.stringify(arena, recovery.State{ .id = &s.meta.id, .revision = s.meta.revision, .next_pane = s.meta.next_pane, .saved_at = realMs(), .layout = s.meta.layout, .panes = panes.items });
+        try recovery.write(self.state_fd, s.meta.id, body);
     }
 };
+
+fn resumeDirPath(a: std.mem.Allocator, state_dir: []const u8) ![:0]u8 {
+    return std.fmt.allocPrintSentinel(a, "{s}/resume", .{std.fs.path.dirname(state_dir) orelse return error.InvalidStateDir}, 0);
+}
+
+fn openResumeDir(a: std.mem.Allocator, state_dir: []const u8) ![:0]u8 {
+    const dir = try resumeDirPath(a, state_dir);
+    errdefer a.free(dir);
+    try ensurePrivateDir(dir);
+    return dir;
+}
+
+fn resumeBudget(s: *const Session) usize {
+    var total: usize = 0;
+    for (s.panes.items) |pane| {
+        if (!pane.removed) total += pane.resume_records.budget;
+    }
+    return total;
+}
+
+test "a vanished resume process is retained for the exit grace window" {
+    const a = std.testing.allocator;
+    var owner = Owner.init(a, std.testing.io);
+    defer owner.deinit();
+    const s = try owner.allocSession(@splat('1'));
+    const pane = try a.create(Pane);
+    const vt = Vt.create(a, 80, 24, 0) catch |err| {
+        a.destroy(pane);
+        return err;
+    };
+    pane.* = .{ .id = 1, .pid = -1, .master = -1, .launch = -1, .vt = vt, .cols = 80, .rows = 24, .spawn = &.{}, .status = 0 };
+    s.panes.append(a, pane) catch |err| {
+        owner.freePane(pane);
+        return err;
+    };
+    var record = try resume_records.Record.init(a, .{
+        .pid = std.math.maxInt(i32), // outside Linux's pid range
+        .start_time = 1,
+        .uid = 1000,
+        .program = "sh",
+        .argv = &.{"sh"},
+        .cwd = "/tmp",
+        .reported_cwd = true,
+        .time = 1,
+        .ancestors = &.{},
+        .foreground = true,
+    }, 0, 0);
+    pane.resume_records.put(a, record, null) catch |err| {
+        record.deinit();
+        return err;
+    };
+    owner.pollResumeRecords(1000);
+    try std.testing.expect(pane.resume_records.values.items[0].data.exited_at != null);
+    owner.pollResumeRecords(2000);
+    try std.testing.expectEqual(@as(usize, 1), pane.resume_records.values.items.len);
+    owner.pollResumeRecords(3000);
+    try std.testing.expectEqual(@as(usize, 0), pane.resume_records.values.items.len);
+}
 
 fn livePanes(s: *Session) usize {
     var n: usize = 0;
@@ -1458,17 +2106,26 @@ pub fn serve(a: std.mem.Allocator, io: std.Io, handoff_fd: ?c_int) !void {
     // A handler, not SIG_IGN, so exec restores the default for pane shells.
     _ = c.signal(c.SIGPIPE, ignoreSignal);
 
+    defer owner.deinit();
+    if (stateDir(a)) |dir| {
+        defer a.free(dir);
+        owner.openState(dir) catch |err| {
+            if (err == error.StateDirBusy) return err;
+            std.log.warn("session state unavailable: {s}", .{@errorName(err)});
+        };
+        if (handoff_fd == null) {
+            if (owner.resume_dir) |resume_dir| resume_exec.cleanOrphans(resume_dir);
+        }
+    } else |err| std.log.warn("session state unavailable: {s}", .{@errorName(err)});
+
     if (handoff_fd == null) owner.listen_fd = try listenAt(paths.socket);
     defer {
         _ = c.close(owner.listen_fd);
         _ = c.unlink(paths.socket.ptr);
     }
 
-    defer owner.deinit();
     if (handoff_fd == null) owner.upgrade.build = try upgrade.current(a, io);
     owner.signal_fd = signal_fd;
-    owner.state_dir = stateDir(a) catch null;
-    if (owner.state_dir) |dir| owner.loadHost(dir);
     const touch = [_][:0]const u8{ paths.socket, paths.lock };
     owner.touch_paths = &touch;
     owner.touched = nowMs();
@@ -1585,7 +2242,15 @@ fn errno() c_int {
 }
 
 pub fn nowMs() i64 {
+    return clockMs(.MONOTONIC);
+}
+
+fn realMs() i64 {
+    return clockMs(.REALTIME);
+}
+
+fn clockMs(clock: std.c.clockid_t) i64 {
     var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.MONOTONIC, &ts);
+    _ = std.c.clock_gettime(clock, &ts);
     return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
 }

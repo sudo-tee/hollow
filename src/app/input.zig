@@ -105,8 +105,15 @@ pub const PendingInputEvent = union(enum) {
         trace_intent: @import("../agent/session_protocol.zig").AttachIntent = .open,
         domain_name: ?[]u8,
         name: ?[]u8,
+        approvals: ?[]u8 = null,
         callback_ref: c_int,
         lua_generation: ?u64 = null,
+    },
+    resume_candidates: struct {
+        session_id: []u8,
+        domain: ?[]u8 = null,
+        callback_ref: c_int,
+        lua_generation: ?u64,
     },
     close_workspace: ?usize,
     next_workspace,
@@ -302,6 +309,11 @@ pub fn deinitPendingInputEvent(allocator: std.mem.Allocator, event: *PendingInpu
             allocator.free(payload.session_id);
             if (payload.domain_name) |value| allocator.free(value);
             if (payload.name) |value| allocator.free(value);
+            if (payload.approvals) |value| allocator.free(value);
+        },
+        .resume_candidates => |payload| {
+            allocator.free(payload.session_id);
+            if (payload.domain) |value| allocator.free(value);
         },
         .set_workspace_name, .set_workspace_default_cwd => |value| allocator.free(value),
         .split_pane => |payload| {
@@ -369,6 +381,7 @@ pub fn deinitInputQueue(self: *App) void {
             .new_tab => |payload| if (sessionGenerationMatches(self, payload.lua_generation)) lua.discardOperationCallback(payload.callback_ref),
             .new_workspace => |payload| if (sessionGenerationMatches(self, payload.lua_generation)) lua.discardOperationCallback(payload.callback_ref),
             .attach_session => |payload| if (sessionGenerationMatches(self, payload.lua_generation)) lua.discardOperationCallback(payload.callback_ref),
+            .resume_candidates => |payload| if (sessionGenerationMatches(self, payload.lua_generation)) lua.discardOperationCallback(payload.callback_ref),
             .split_pane => |payload| if (sessionGenerationMatches(self, payload.lua_generation)) lua.discardOperationCallback(payload.callback_ref),
             .lua_job_request => |payload| lua.discardOperationCallback(payload.callback_ref),
             .create_lua_pane => |payload| @import("lua_panes.zig").release(self, payload.ref, payload.generation),
@@ -524,7 +537,13 @@ pub fn processInputQueue(self: *App) void {
                     @import("session_open.zig").reportAdmissionFailure(self, error.SessionConfigurationChanged, false);
                     continue;
                 }
-                @import("session_domain.zig").attachWithIntent(self, payload.session_id, payload.domain_name, payload.name, payload.callback_ref, payload.trace_intent);
+                @import("session_domain.zig").attachWithIntent(self, payload.session_id, payload.domain_name, payload.name, payload.callback_ref, payload.trace_intent, payload.approvals);
+            },
+            .resume_candidates => |payload| {
+                if (!sessionGenerationMatches(self, payload.lua_generation)) continue;
+                _ = @import("session_query.zig").begin(self, .resume_candidates, payload.session_id, payload.domain, payload.callback_ref) catch |err| {
+                    if (self.lua) |*lua| lua.invokeJobCallback(payload.callback_ref, @import("../command.zig").Response.fail("session_unavailable", @errorName(err)));
+                };
             },
             .close_workspace => |idx| {
                 mux_ops.closeWorkspace(self, idx);

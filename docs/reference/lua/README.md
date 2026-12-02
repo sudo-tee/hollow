@@ -28,6 +28,7 @@ namespace you need. The full type schema lives in
 | `hollow.config` | [config.md](config.md) |
 | `hollow.shader` | [shader.md](shader.md) |
 | `hollow.term` | [term.md](term.md) |
+| `hollow.resume` | [resume.md](resume.md) |
 | `hollow.events` | [events.md](events.md) |
 | `hollow.activity` | [activity.md](activity.md) |
 | `hollow.keymap` | [keymap.md](keymap.md) |

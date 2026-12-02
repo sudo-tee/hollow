@@ -59,12 +59,24 @@ fn readSpawn(allocator: std.mem.Allocator, reader: *wire.Reader) ![]u8 {
 }
 
 const Prepared = struct { cwd: ?[:0]const u8, argv: [:null]const ?[*:0]const u8 };
+pub const resume_token_env = "OSC7577_TOKEN";
+pub const resume_file_env = "HOLLOW_RESUME_FILE";
+pub const ResumeEnv = struct { token: ?[:0]const u8 = null, file: ?[:0]const u8 = null };
 
-fn prepareSpawn(arena: std.mem.Allocator, io: std.Io, spawn: wire.Spawn) !Prepared {
+pub fn isResumeEnv(name: []const u8) bool {
+    return std.mem.eql(u8, name, resume_token_env) or std.mem.eql(u8, name, resume_file_env);
+}
+
+fn prepareSpawn(arena: std.mem.Allocator, io: std.Io, spawn: wire.Spawn, program_resume: ResumeEnv) !Prepared {
+    if (c.unsetenv(resume_token_env) != 0 or c.unsetenv(resume_file_env) != 0) return error.SetEnvFailed;
     for (spawn.env) |entry| {
+        if (isResumeEnv(entry.key)) continue;
         if (entry.key.len == 0 or std.mem.indexOfScalar(u8, entry.key, '=') != null) return error.InvalidEnv;
         const value = if (spawn.path_style == .wsl and isPathEnvironmentVariable(entry.key)) try windowsPathToWsl(arena, entry.value) else entry.value;
         if (c.setenv((try arena.dupeSentinel(u8, entry.key, 0)).ptr, (try arena.dupeSentinel(u8, value, 0)).ptr, 1) != 0) return error.SetEnvFailed;
+    }
+    if (program_resume.token) |token| {
+        if (c.setenv(resume_token_env, token.ptr, 1) != 0) return error.SetEnvFailed;
     }
     const cwd: ?[:0]const u8 = if (spawn.cwd) |dir| try arena.dupeSentinel(u8, if (spawn.path_style == .wsl) try windowsPathToWsl(arena, dir) else dir, 0) else null;
 
@@ -74,7 +86,12 @@ fn prepareSpawn(arena: std.mem.Allocator, io: std.Io, spawn: wire.Spawn) !Prepar
     const integrate = spawn.shell_integration and !spawn.one_shot and integrationArgv(shell, spawn.argv);
     var bundle = if (integrate) shell_integration.install(arena, shell) catch null else null;
     if (bundle) |*value| value.bash_login = value.shell == .bash and loginArgv(spawn.argv);
-    if (bundle) |value| try shell_integration.setupEnv(arena, value);
+    if (bundle) |value| {
+        try shell_integration.setupEnv(arena, value);
+        if (program_resume.file) |path| {
+            if (c.setenv(resume_file_env, path.ptr, 1) != 0) return error.SetEnvFailed;
+        }
+    }
     if (spawn.one_shot) {
         if (!isPosixShell(shell)) return error.UnsupportedBackgroundShell;
         var args: std.ArrayList(?[*:0]const u8) = .empty;
@@ -101,16 +118,20 @@ pub fn validateSpawn(spawn: wire.Spawn) !void {
 /// Mux calls this only after fork, so environment and filesystem preparation
 /// cannot mutate or block the long-lived transport owner.
 pub fn execSpawn(allocator: std.mem.Allocator, io: std.Io, spawn: wire.Spawn) !void {
+    return execSessionSpawn(allocator, io, spawn, .{});
+}
+
+pub fn execSessionSpawn(allocator: std.mem.Allocator, io: std.Io, spawn: wire.Spawn, program_resume: ResumeEnv) !void {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const prepared = try prepareSpawn(arena.allocator(), io, spawn);
-    return execPrepared(prepared.cwd, prepared.argv);
+    const prepared = try prepareSpawn(arena.allocator(), io, spawn, program_resume);
+    return execPrepared(prepared.cwd, prepared.argv, program_resume.file != null);
 }
 
 fn serve(allocator: std.mem.Allocator, io: std.Io, spawn: wire.Spawn, reader: *wire.Reader) !void {
     var arena_state = std.heap.ArenaAllocator.init(allocator);
     defer arena_state.deinit();
-    const prepared = try prepareSpawn(arena_state.allocator(), io, spawn);
+    const prepared = try prepareSpawn(arena_state.allocator(), io, spawn, .{});
 
     // Block SIGCHLD before fork so its signalfd cannot miss an early exit.
     var signals: c.sigset_t = undefined;
@@ -258,7 +279,7 @@ pub fn applyResize(master: c_int, cols: u16, rows: u16) void {
 }
 
 fn childExec(cwd: ?[:0]const u8, argv: [:null]const ?[*:0]const u8) noreturn {
-    execPrepared(cwd, argv) catch {};
+    execPrepared(cwd, argv, false) catch {};
     // stdout is the PTY slave here, so the message lands in the pane.
     var msg: [512]u8 = undefined;
     const text = std.fmt.bufPrint(&msg, "hollow-agent: cannot execute {s}: errno {d}\r\n", .{ std.mem.span(argv[0].?), errno() }) catch "hollow-agent: exec failed\r\n";
@@ -266,18 +287,26 @@ fn childExec(cwd: ?[:0]const u8, argv: [:null]const ?[*:0]const u8) noreturn {
     c._exit(127);
 }
 
-fn execPrepared(cwd: ?[:0]const u8, argv: [:null]const ?[*:0]const u8) !void {
+fn execPrepared(cwd: ?[:0]const u8, argv: [:null]const ?[*:0]const u8, require_cwd: bool) !void {
     var empty: c.sigset_t = undefined;
     _ = c.sigemptyset(&empty);
     _ = c.sigprocmask(c.SIG_SETMASK, &empty, null);
-    // Like a login shell, start (or fall back to) HOME rather than whatever
-    // directory the connector happened to leave the agent in.
-    const home = c.getenv("HOME");
-    if (cwd == null or c.chdir(cwd.?.ptr) != 0) {
-        if (home) |dir| _ = c.chdir(dir);
-    }
+    try enterCwd(cwd, require_cwd);
     _ = c.execvp(argv[0].?, @ptrCast(argv.ptr));
     return error.ExecFailed;
+}
+
+fn enterCwd(cwd: ?[:0]const u8, require_cwd: bool) !void {
+    if (cwd) |path| if (c.chdir(path.ptr) == 0) return;
+    // Trust may be scoped to the saved directory. Never silently resume in HOME.
+    if (require_cwd) return error.ResumeCwdUnavailable;
+    // Ordinary shell spawns keep the existing HOME fallback.
+    if (c.getenv("HOME")) |home| _ = c.chdir(home);
+}
+
+test "program resume cannot fall back to HOME when the saved directory is unavailable" {
+    try std.testing.expectError(error.ResumeCwdUnavailable, enterCwd("/dev/null/a-directory", true));
+    try std.testing.expectError(error.ResumeCwdUnavailable, enterCwd(null, true));
 }
 
 fn buildShellArgv(arena: std.mem.Allocator, input: []const []const u8, shell: []const u8, command: ?[]const u8, close_on_exit: bool, bundle: ?shell_integration.Bundle) ![:null]const ?[*:0]const u8 {
@@ -314,6 +343,11 @@ fn integrationArgv(shell: []const u8, input: []const []const u8) bool {
         for (arg[1..]) |flag| if (flag != 'i' and flag != 'l') return false;
     }
     return true;
+}
+
+pub fn isResumeShell(spawn: wire.Spawn) bool {
+    return !spawn.one_shot and spawn.command == null and
+        (spawn.argv.len == 0 or integrationArgv(spawn.argv[0], spawn.argv));
 }
 
 fn loginArgv(input: []const []const u8) bool {

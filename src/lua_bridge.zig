@@ -145,6 +145,7 @@ fn luaModuleName(comptime path: []const u8) []const u8 {
 pub const PaneContentInfo = struct {
     kind: enum { terminal, lua },
     descriptor_json: ?[]const u8 = null,
+    resume_metadata: ?@import("agent/session_protocol.zig").ResumeMetadata = null,
     floating: bool = false,
     hidden: bool = false,
     /// "left"/"right"/"top"/"bottom" while the pane is docked to that edge.
@@ -172,6 +173,7 @@ pub const AppCallbacks = struct {
     session_takeover_action: ?*const fn (*anyopaque, usize, @import("session/takeover.zig").Action) void = null,
     title_lua_pane: ?*const fn (*anyopaque, usize, []const u8) void = null,
     job_request: ?*const fn (app: *anyopaque, request: @import("command.zig").Request, callback_ref: c_int) bool = null,
+    resume_candidates: ?*const fn (app: *anyopaque, session: []const u8, domain: ?[]const u8, callback_ref: c_int) bool = null,
     refresh_live_config: *const fn (app: *anyopaque) void,
     split_pane: *const fn (app: *anyopaque, direction: []const u8, ratio: f32, domain_name: ?[]const u8, cwd: ?[]const u8, command: ?[]const u8, command_mode: []const u8, close_on_exit: bool, floating: bool, fullscreen: bool, x: f32, y: f32, width: f32, height: f32, has_bounds: bool, callback_ref: c_int, edge: ?[]const u8, dock: ?[]const u8) bool,
     toggle_pane_maximized: *const fn (app: *anyopaque, pane_id: usize, show_background: bool) void,
@@ -190,7 +192,7 @@ pub const AppCallbacks = struct {
     next_tab: *const fn (app: *anyopaque) void,
     prev_tab: *const fn (app: *anyopaque) void,
     new_workspace: *const fn (app: *anyopaque, cwd: ?[]const u8, domain_name: ?[]const u8, command: ?[]const u8, name: ?[]const u8, callback_ref: c_int) bool,
-    attach_session: ?*const fn (app: *anyopaque, session_id: []const u8, domain: ?[]const u8, name: ?[]const u8, callback_ref: c_int, intent: @import("agent/session_protocol.zig").AttachIntent) void = null,
+    attach_session: ?*const fn (app: *anyopaque, session_id: []const u8, domain: ?[]const u8, name: ?[]const u8, callback_ref: c_int, intent: @import("agent/session_protocol.zig").AttachIntent, approvals: ?[]const u8) bool = null,
     close_workspace: *const fn (app: *anyopaque, workspace_id: ?usize) void,
     next_workspace: *const fn (app: *anyopaque) void,
     prev_workspace: *const fn (app: *anyopaque) void,
@@ -652,6 +654,10 @@ pub const BuiltInPayload = union(enum) {
         old_process: []const u8,
         new_process: []const u8,
     },
+    resume_record: struct {
+        pane_id: usize,
+        record: @import("agent/session_protocol.zig").ResumeRecordEvent,
+    },
     term_notification: struct {
         pane_id: usize,
         title: []const u8,
@@ -747,6 +753,11 @@ pub const BuiltInPayload = union(enum) {
         session_id: ?[]const u8 = null,
         session_host: ?[]const u8 = null,
         session_ended: bool = false,
+    },
+    workspace_resumed: struct {
+        workspace_id: usize,
+        session_id: []const u8,
+        panes: []const @import("agent/session_protocol.zig").PaneInfo,
     },
 };
 
@@ -3576,6 +3587,34 @@ fn pushBuiltInPayload(allocator: std.mem.Allocator, api: Api, state: *State, pay
                 api.set_field(state, -2, "session_ended");
             }
         },
+        .workspace_resumed => |value| {
+            api.create_table(state, 0, 3);
+            api.push_number(state, @floatFromInt(value.workspace_id));
+            api.set_field(state, -2, "workspace_id");
+            try pushOwnedString(allocator, api, state, value.session_id);
+            api.set_field(state, -2, "session_id");
+            api.create_table(state, @intCast(value.panes.len), 0);
+            for (value.panes, 1..) |pane, index| {
+                api.create_table(state, 0, 2);
+                api.push_number(state, @floatFromInt(pane.id));
+                api.set_field(state, -2, "owner_pane_id");
+                try pushOwnedString(allocator, api, state, if (pane.resume_outcome) |outcome| @tagName(outcome) else "unknown");
+                api.set_field(state, -2, "outcome");
+                api.rawseti(state, -2, @intCast(index));
+            }
+            api.set_field(state, -2, "panes");
+        },
+        .resume_record => |value| {
+            api.create_table(state, 0, 3);
+            api.push_number(state, @floatFromInt(value.pane_id));
+            api.set_field(state, -2, "pane_id");
+            try pushOwnedString(allocator, api, state, @tagName(value.record.action));
+            api.set_field(state, -2, "action");
+            if (value.record.reason) |reason| {
+                try pushOwnedString(allocator, api, state, reason);
+                api.set_field(state, -2, "reason");
+            }
+        },
     }
 }
 
@@ -4728,6 +4767,11 @@ fn l_set_config(state: *State) callconv(.c) c_int {
             continue;
         }
 
+        if (std.mem.eql(u8, key, "resume") and value_type == .table) {
+            applyResumeSettings(&ctx.cfg.program_resume, api, state, absoluteIndex(api, state, -1));
+            continue;
+        }
+
         if (std.mem.eql(u8, key, "domains") and value_type == .table) {
             const domains_idx = absoluteIndex(api, state, -1);
             applyDomainsTable(ctx.cfg, api, state, domains_idx) catch |err| std.log.err("config domains field failed: {s}", .{@errorName(err)});
@@ -5738,6 +5782,15 @@ fn applyDomainsTable(cfg: *config.Config, api: Api, state: *State, table_idx: c_
     }
 }
 
+fn applyResumeSettings(settings: *config.Config.ResumeConfig, api: Api, state: *State, table_idx: c_int) void {
+    api.get_field(state, table_idx, "enabled");
+    if (api.value_type(state, -1) == @backingInt(LuaType.boolean)) settings.enabled = api.to_boolean(state, -1) != 0;
+    pop(api, state, 1);
+    api.get_field(state, table_idx, "allow_root");
+    if (api.value_type(state, -1) == @backingInt(LuaType.boolean)) settings.allow_root = api.to_boolean(state, -1) != 0;
+    pop(api, state, 1);
+}
+
 fn applyDomainTable(cfg: *config.Config, api: Api, state: *State, domain_name: []const u8, table_idx: c_int) !void {
     api.push_nil(state);
     while (api.next(state, table_idx) != 0) {
@@ -5751,6 +5804,11 @@ fn applyDomainTable(cfg: *config.Config, api: Api, state: *State, domain_name: [
 
         if (std.mem.eql(u8, key, "persist") and value_type == .boolean) {
             try cfg.setDomainPersist(domain_name, api.to_boolean(state, -1) != 0);
+            continue;
+        }
+
+        if (std.mem.eql(u8, key, "resume") and value_type == .table) {
+            applyResumeSettings(try cfg.domainResumeConfig(domain_name), api, state, absoluteIndex(api, state, -1));
             continue;
         }
 
@@ -6490,17 +6548,24 @@ fn l_attach_session(state: *State) callconv(.c) c_int {
     if (session_id.len == 0 or session_id.len > 128 or std.mem.indexOfScalar(u8, session_id, 0) != null) return 0;
     const domain_name = luaStringField(api, state, opts_idx, "domain");
     const name = luaStringField(api, state, opts_idx, "name");
+    const approvals = luaStringField(api, state, opts_idx, "resume_approvals_json");
     const callback_ref = luaFunctionFieldRef(api, state, opts_idx, "on_complete");
     if (ctx.app_callbacks) |cbs| {
         if (cbs.attach_session) |attach| {
             const intent_text = luaStringField(api, state, opts_idx, "trace_intent") orelse "open";
-            const intent: @import("agent/session_protocol.zig").AttachIntent = if (std.mem.eql(u8, intent_text, "restore")) .restore else .open;
-            attach(cbs.app, session_id, domain_name, name, callback_ref, intent);
-            return 0;
+            const p = @import("agent/session_protocol.zig");
+            const intent = std.meta.stringToEnum(p.AttachIntent, intent_text) orelse .open;
+            if ((approvals == null or (intent == .recover and approvals.?.len <= p.control_limit)) and
+                attach(cbs.app, session_id, domain_name, name, callback_ref, intent, approvals))
+            {
+                api.push_boolean(state, 1);
+                return 1;
+            }
         }
     }
     if (callback_ref != LUA_NOREF) api.unref(state, LUA_REGISTRYINDEX, callback_ref);
-    return 0;
+    api.push_boolean(state, 0);
+    return 1;
 }
 
 fn l_close_workspace(state: *State) callconv(.c) c_int {
@@ -6659,6 +6724,16 @@ fn pushPaneContent(allocator: std.mem.Allocator, api: Api, state: *State, info: 
     const kind = @tagName(info.kind);
     api.push_lstring(state, kind.ptr, kind.len);
     api.set_field(state, -2, "kind");
+    if (info.resume_metadata) |value| {
+        api.create_table(state, 0, 3);
+        api.push_lstring(state, value.program.ptr, value.program.len);
+        api.set_field(state, -2, "program");
+        api.push_lstring(state, value.cwd.ptr, value.cwd.len);
+        api.set_field(state, -2, "cwd");
+        api.push_number(state, @floatFromInt(value.time));
+        api.set_field(state, -2, "time");
+        api.set_field(state, -2, "resume");
+    }
     if (info.descriptor_json) |text| {
         // Pane snapshots query this often; typical descriptors fit on the stack.
         var buffer: [8192]u8 = undefined;
@@ -8989,7 +9064,33 @@ fn l_term_job_request(state: *State) callconv(.c) c_int {
 }
 
 fn l_term_session_request(state: *State) callconv(.c) c_int {
+    const ctx = bridgeContext(state);
+    const api = ctx.api;
+    if (api.value_type(state, 1) == @backingInt(LuaType.table)) {
+        const kind = luaStringField(api, state, 1, "kind") orelse "";
+        if (std.mem.eql(u8, kind, "resume_candidates")) {
+            const queued = queueResumeCandidates(ctx, state);
+            api.push_boolean(state, @intFromBool(queued));
+            return 1;
+        }
+    }
     return termRequest(state, &.{ "session_list", "session_kill" });
+}
+
+fn queueResumeCandidates(ctx: *BridgeContext, state: *State) bool {
+    const api = ctx.api;
+    if (api.value_type(state, 2) != @backingInt(LuaType.function)) return false;
+    const session = luaStringField(api, state, 1, "session") orelse return false;
+    if (session.len == 0 or session.len > 128 or std.mem.indexOfScalar(u8, session, 0) != null) return false;
+    const domain = luaStringField(api, state, 1, "domain");
+    if (domain) |value| if (value.len > 1024) return false;
+    const cbs = ctx.app_callbacks orelse return false;
+    const callback = cbs.resume_candidates orelse return false;
+    api.push_value(state, 2);
+    const ref = api.ref(state, LUA_REGISTRYINDEX);
+    if (callback(cbs.app, session, domain, ref)) return true;
+    api.unref(state, LUA_REGISTRYINDEX, ref);
+    return false;
 }
 
 fn termRequest(state: *State, kinds: []const []const u8) c_int {

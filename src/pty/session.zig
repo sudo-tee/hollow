@@ -18,6 +18,7 @@ pub const SessionPty = struct {
     offset: usize = 0,
     unparsed: usize = 0,
     status: ?i32 = null,
+    recovered: bool = false,
     close_on_exit: bool = false,
     detached: bool = false,
     /// The owner explicitly transferred this attachment to another client.
@@ -128,6 +129,7 @@ pub const SessionPty = struct {
 
     pub fn exitStatus(self: *const SessionPty) ?u32 {
         const status = self.status orelse return null;
+        if (status == p.restarted_exit) return null;
         return @intCast(if (status >= 0) @as(i64, status) else 128 - @as(i64, status));
     }
 

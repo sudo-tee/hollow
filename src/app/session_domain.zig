@@ -12,15 +12,15 @@ const opens = @import("session_open.zig");
 const max_env_bytes = 64 * 1024;
 
 pub fn begin(app: *App, cwd: ?[]const u8, domain_name: ?[]const u8, command: ?[]const u8, name: ?[]const u8, callback_ref: c_int, startup: bool) !u64 {
-    return open(app, cwd, domain_name, command, name, callback_ref, startup, null, .open);
+    return open(app, cwd, domain_name, command, name, callback_ref, startup, null, .open, null);
 }
 
 pub fn attach(app: *App, session_id: []const u8, domain_name: ?[]const u8, name: ?[]const u8, callback_ref: c_int) void {
-    attachWithIntent(app, session_id, domain_name, name, callback_ref, .open);
+    attachWithIntent(app, session_id, domain_name, name, callback_ref, .open, null);
 }
 
-pub fn attachWithIntent(app: *App, session_id: []const u8, domain_name: ?[]const u8, name: ?[]const u8, callback_ref: c_int, intent: transport.p.AttachIntent) void {
-    _ = open(app, null, inheritedDomain(app, domain_name), null, name, callback_ref, false, session_id, intent) catch |err| {
+pub fn attachWithIntent(app: *App, session_id: []const u8, domain_name: ?[]const u8, name: ?[]const u8, callback_ref: c_int, intent: transport.p.AttachIntent, approvals: ?[]const u8) void {
+    _ = open(app, null, inheritedDomain(app, domain_name), null, name, callback_ref, false, session_id, intent, approvals) catch |err| {
         std.log.warn("persistent attachment admission failed: {s}", .{@errorName(err)});
         opens.reportAdmissionFailure(app, err, false);
         if (app.lua) |*lua| lua.invokeOperationCallback(callback_ref, false, .none);
@@ -80,16 +80,21 @@ pub fn resolve(app: *App, a: std.mem.Allocator, domain_name: ?[]const u8) !Resol
     };
 }
 
-fn open(app: *App, cwd: ?[]const u8, domain_name: ?[]const u8, command: ?[]const u8, name: ?[]const u8, callback_ref: c_int, startup: bool, session_id: ?[]const u8, intent: transport.p.AttachIntent) !u64 {
+fn open(app: *App, cwd: ?[]const u8, domain_name: ?[]const u8, command: ?[]const u8, name: ?[]const u8, callback_ref: c_int, startup: bool, session_id: ?[]const u8, intent: transport.p.AttachIntent, approvals_json: ?[]const u8) !u64 {
     if (session_id) |id| if (!validSessionId(id)) return error.InvalidSessionId;
     var arena = std.heap.ArenaAllocator.init(app.allocator);
     defer arena.deinit();
     const a = arena.allocator();
+    const approvals = if (approvals_json) |text|
+        (try transport.p.parse([]const transport.p.ResumeApproval, a, text)).value
+    else
+        null;
     // Copy the caller's cwd before resolution can reload config under it.
     const selected_domain = domain_name orelse app.config.defaultDomainName() orelse return error.UnknownDomain;
     var launch_cwd: ?[]const u8 = if (cwd orelse app.config.defaultCwdForDomain(selected_domain)) |value| try a.dupe(u8, value) else null;
     const resolved = try resolve(app, a, selected_domain);
     const domain = resolved.domain;
+    const resume_enabled = app.config.resumeForDomain(domain).enabled.?;
     const host = resolved.host;
     const shell = resolved.shell;
     const configured_shell = resolved.configured_shell;
@@ -99,7 +104,7 @@ fn open(app: *App, cwd: ?[]const u8, domain_name: ?[]const u8, command: ?[]const
     }
     const options = resolved.options;
     const request: transport.p.Request = if (session_id) |id|
-        .{ .id = 0, .op = .attach, .session = id, .attach_intent = intent }
+        .{ .id = 0, .op = if (intent == .recover) .recover else .attach, .session = id, .attach_intent = intent, .resume_approvals = if (resume_enabled) approvals else null }
     else
         .{ .id = 0, .op = .create, .spawn = try prepareSpawn(a, app.config, host, if (host.connector.argv.len == 0) shell else configured_shell orelse "", launch_cwd, domain, command, mux.spawn_filter) };
     // Both calls copy request/options before this arena or config can disappear.
@@ -174,7 +179,17 @@ pub fn prepareSpawn(a: std.mem.Allocator, cfg: Config, host: agent.Host, shell: 
         if (std.mem.indexOfScalar(u8, value, 0) != null) return error.InvalidSessionCwd;
     }
     if (command) |value| if (std.mem.indexOfScalar(u8, value, 0) != null) return error.InvalidSessionCommand;
-    return .{ .cols = cfg.cols, .rows = cfg.rows, .cwd = spawn_spec.cwd, .argv = argv, .env = values, .path_style = host.path_style };
+    const resume_config = cfg.resumeForDomain(domain);
+    return .{
+        .cols = cfg.cols,
+        .rows = cfg.rows,
+        .cwd = spawn_spec.cwd,
+        .argv = argv,
+        .env = values,
+        .path_style = host.path_style,
+        .resume_enabled = !native_windows and resume_config.enabled.?,
+        .resume_allow_root = !native_windows and resume_config.allow_root.?,
+    };
 }
 
 fn filterProbe(context: *anyopaque, _: std.mem.Allocator, value: *spec.SpawnSpec) !void {

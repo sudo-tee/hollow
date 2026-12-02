@@ -183,6 +183,7 @@ function M.setup(hollow, host_api)
       active_screen = host_api.get_pane_active_screen and host_api.get_pane_active_screen(pane_id)
         or "primary",
       cwd = host_api.get_pane_cwd(pane_id),
+      resume = content.resume,
       title = host_api.get_pane_title(pane_id),
       program_status = host_api.get_pane_program_status and host_api.get_pane_program_status(
         pane_id
@@ -438,18 +439,26 @@ function M.setup(hollow, host_api)
       opts.trace_intent ~= nil
       and opts.trace_intent ~= "open"
       and opts.trace_intent ~= "restore"
+      and opts.trace_intent ~= "recover"
     then
       error(
-        "hollow.term.attach_session(session_id, opts) expects opts.trace_intent to be open or restore"
+        "hollow.term.attach_session(session_id, opts) expects opts.trace_intent to be open, restore, or recover"
       )
     end
-    host_api.attach_session({
+    if opts.resume_approvals ~= nil and opts.trace_intent ~= "recover" then
+      error("hollow.term.attach_session: resume approvals require recovery")
+    end
+    local queued = host_api.attach_session({
       session_id = session_id,
       trace_intent = opts.trace_intent,
       domain = opts.domain,
       name = opts.name,
       on_complete = opts.on_complete,
+      resume_approvals_json = opts.resume_approvals and hollow.json.encode(opts.resume_approvals),
     })
+    if queued == false then
+      error("hollow.term.attach_session: could not queue attachment")
+    end
   end
 
   local function valid_session_id(session_id)
@@ -482,6 +491,24 @@ function M.setup(hollow, host_api)
       error(name .. " expects opts.on_complete to be a function")
     end
     return session_request(name, { kind = "session_list" }, opts, opts.on_complete)
+  end
+
+  -- Explicit internal query: argv can contain secrets and isn't in list_sessions.
+  function hollow.term._resume_candidates(session_id, opts)
+    local name = "hollow.term._resume_candidates(session_id, opts)"
+    if
+      not valid_session_id(session_id)
+      or type(opts) ~= "table"
+      or type(opts.on_complete) ~= "function"
+    then
+      error(name .. " expects a session ID and an on_complete callback")
+    end
+    return session_request(
+      name,
+      { kind = "resume_candidates", session = session_id },
+      opts,
+      opts.on_complete
+    )
   end
 
   function hollow.term.kill_session(session_id, opts)

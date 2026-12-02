@@ -60,11 +60,17 @@ pub const Spawn = struct {
     shell_integration: bool = true,
     one_shot: bool = false,
     user_shell: bool = false,
+    /// Persistent POSIX owner policy. Ordinary PTYs ignore these fields.
+    resume_enabled: bool = true,
+    resume_allow_root: bool = false,
 };
 
 /// Session exit policy follows the launched process, never an input key.
 pub fn sessionCloseOnExit(spawn: Spawn) bool {
-    if (spawn.close_on_exit) return true;
+    return spawn.close_on_exit or isInteractiveShellSpawn(spawn);
+}
+
+pub fn isInteractiveShellSpawn(spawn: Spawn) bool {
     if (spawn.one_shot or spawn.command != null) return false;
     if (spawn.argv.len == 0) return true;
     const name = std.fs.path.basename(spawn.argv[0]);

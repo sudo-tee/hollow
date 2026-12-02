@@ -9,6 +9,7 @@ local hollow = _G.hollow
 
 local domains = {}
 local revision = 0
+local resume = require("hollow.resume")
 local util = require("hollow.util")
 
 local function now()
@@ -183,7 +184,8 @@ local function session_item(domain, session)
       exited = exited + 1
     end
   end
-  local badge = session.attached and "attached elsewhere"
+  local badge = session.state == "recoverable" and "recoverable"
+    or session.attached and "attached elsewhere"
     or (panes == 1 and "1 pane" or (panes .. " panes"))
   if exited > 0 then
     badge = badge .. ", " .. exited .. " exited"
@@ -201,6 +203,7 @@ local function session_item(domain, session)
     has_bell = false,
     session_id = session.id,
     session_attached = session.attached == true,
+    session_recoverable = session.state == "recoverable",
     session_badge = badge,
   }
 end
@@ -334,8 +337,9 @@ local function attach(item)
   local entry = domain_state(item.domain)
   entry.pending[item.session_id] = true
   changed()
-  local ok = pcall(hollow.term.attach_session, item.session_id, {
+  local opts = {
     domain = item.domain,
+    trace_intent = item.session_recoverable and "recover" or nil,
     on_complete = function(result)
       entry.pending[item.session_id] = nil
       if result and result.success then
@@ -346,7 +350,13 @@ local function attach(item)
         changed()
       end
     end,
-  })
+  }
+  local ok
+  if item.session_recoverable then
+    ok = pcall(resume.recover, hollow, item.session_id, opts, entry.host)
+  else
+    ok = pcall(hollow.term.attach_session, item.session_id, opts)
+  end
   if not ok then
     entry.pending[item.session_id] = nil
     changed()

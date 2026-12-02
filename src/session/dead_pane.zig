@@ -9,6 +9,7 @@ pub const State = struct {
     status: ?u32,
     /// The owner advertised respawn, so Enter can restart the process.
     respawn: bool,
+    restarted: bool = false,
 };
 
 /// Exited, still-attached session pane. Takeover is workspace-wide and has a
@@ -20,14 +21,20 @@ pub fn state(pane: *Pane) ?State {
     const session = &pty.session;
     if (session.status == null or session.detached or session.close_request != null) return null;
     if (session.connection.status().phase == .ended) return null;
-    return .{ .status = session.exitStatus(), .respawn = session.connection.supportsRespawn() };
+    return .{
+        .status = session.exitStatus(),
+        .respawn = session.connection.supportsRespawn(),
+        .restarted = session.recovered or session.status == @import("../agent/session_protocol.zig").restarted_exit,
+    };
 }
 
 pub const max_text = 96;
 
 pub fn format(buf: *[max_text]u8, value: State) []const u8 {
     var writer: std.Io.Writer = .fixed(buf);
-    if (value.status) |code| {
+    if (value.restarted) {
+        writer.writeAll("Session owner restarted") catch {};
+    } else if (value.status) |code| {
         writer.print("Process exited with code {d}", .{code}) catch {};
     } else writer.writeAll("Process exited") catch {};
     if (value.respawn) writer.writeAll(" · Enter respawn") catch {};
@@ -50,6 +57,7 @@ test "dead pane text names the exit code and only offers advertised keys" {
     var buf: [max_text]u8 = undefined;
     try std.testing.expectEqualStrings("Process exited with code 3 · Enter respawn · Ctrl+D close", format(&buf, .{ .status = 3, .respawn = true }));
     try std.testing.expectEqualStrings("Process exited · Ctrl+D close", format(&buf, .{ .status = null, .respawn = false }));
+    try std.testing.expectEqualStrings("Session owner restarted · Enter respawn · Ctrl+D close", format(&buf, .{ .status = null, .respawn = true, .restarted = true }));
     const with = State{ .status = 0, .respawn = true };
     const without = State{ .status = 0, .respawn = false };
     const Mods = ghostty.Mods;

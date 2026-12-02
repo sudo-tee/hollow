@@ -635,6 +635,16 @@ pub fn executeCommand(self: *App, request: command_mod.Request) !command_mod.Res
     try command_mod.validate(request.data);
     return switch (request.data) {
         .get_pane => |args| .ok(try self.snapshotPaneValue(args.id orelse request.ctx.pane_id)),
+        .get_pane_resume => |args| blk: {
+            const id = app_mod.session_query.beginResumeInspection(self, args.id orelse request.ctx.pane_id) catch |err| break :blk switch (err) {
+                error.OutOfMemory => err,
+                error.PaneNotFound => .fail("pane_not_found", "pane does not exist"),
+                error.NotSessionPane, error.Unsupported => .fail("unsupported", "pane does not support program resume inspection"),
+                error.ResourceExhausted => .fail("resource_exhausted", "too many session queries in flight"),
+                else => .fail("session_unavailable", @errorName(err)),
+            };
+            break :blk app_mod.session_query.started(self, id);
+        },
         .get_pane_text => |args| .ok(try self.paneTextValue(args.id orelse request.ctx.pane_id)),
         .get_screen => |args| .ok(try self.paneScreenValue(args.id orelse request.ctx.pane_id)),
         .pane_screenshot, .tab_screenshot => command_mod.Response.fail("internal", "screenshot dispatched outside render frame"),
@@ -743,7 +753,8 @@ fn startSessionQuery(self: *App, op: app_mod.session_query.Op, session: ?[]const
 pub fn executeTransportCommand(self: *App, request: command_mod.Request) !command_mod.Response {
     try command_mod.validate(request.data);
     switch (request.data) {
-        .pane_screenshot, .tab_screenshot, .wait_revision, .events_read => return .fail("unsupported_transport", "this command requires socket transport"),
+        .pane_screenshot, .tab_screenshot, .wait_revision, .events_read, .get_pane_resume => return .fail("unsupported_transport", "this command requires socket transport"),
+        .session_result => |args| return app_mod.session_query.fetchNonSocket(self, args.query),
         .get_htp => |args| if (std.mem.eql(u8, args.channel, "command_api")) return .fail("invalid_args", "recursive command bridge is not supported"),
         else => {},
     }
