@@ -26,8 +26,14 @@ pub const Command = struct {
             const byte = bytes[index];
             switch (self.state) {
                 .ground => {
-                    index = std.mem.indexOfScalarPos(u8, bytes, index, 0x1b) orelse return;
-                    self.state = .escape;
+                    if (std.mem.indexOfPos(u8, bytes, index, "\x1b]")) |pos| {
+                        self.osc_len = 0;
+                        self.state = .osc;
+                        index = pos + 1;
+                    } else {
+                        if (bytes[bytes.len - 1] == 0x1b) self.state = .escape;
+                        return;
+                    }
                 },
                 .escape => {
                     if (byte == ']') {
@@ -106,5 +112,14 @@ test "oversized and unrelated OSC cannot replace foreground command" {
     command.feed(std.testing.allocator, "\x1b]1337;Hollow;{\"kind\":\"event\",\"name\":\"command_started\",\"payload\":{\"command\":\"nvim\"}}\x07");
     try std.testing.expectEqualStrings("nvim", command.value());
     command.feed(std.testing.allocator, "\x1b]1337;Hollow;{\"kind\":\"event\",\"name\":\"prompt_ready\",\"payload\":{}}\x07");
+    try std.testing.expectEqualStrings("", command.value());
+}
+
+test "CSI sequences and split ESC-bracket boundaries preserve foreground command" {
+    var command: Command = .{};
+    command.feed(std.testing.allocator, "\x1b[38;5;42mframe=00001\x1b[0m\x1b");
+    command.feed(std.testing.allocator, "]1337;Hollow;{\"kind\":\"event\",\"name\":\"command_started\",\"payload\":{\"command\":\"htop\"}}\x1b\\");
+    try std.testing.expectEqualStrings("htop", command.value());
+    command.feed(std.testing.allocator, "\x1b[H\x1b[2J\x1b\x1b]1337;Hollow;{\"kind\":\"event\",\"name\":\"prompt_ready\",\"payload\":{}}\x07");
     try std.testing.expectEqualStrings("", command.value());
 }

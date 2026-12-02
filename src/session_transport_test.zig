@@ -357,6 +357,84 @@ test "session client large paste admission is atomic across allocation failures"
     try std.testing.checkAllAllocationFailures(a, inputAllocationFailures, .{});
 }
 
+test "session client coalesces zero-alloc credit grants and enforces attachment barrier" {
+    var client: core.Client = .{ .allocator = a, .identity = "test" };
+    defer client.deinit();
+    const hello = "{\"ghostty\":\"test\",\"snapshot\":\"binary\",\"owner_pid\":1}";
+    try client.receive(p.header(.welcome, 0, hello.len), hello);
+    client.poll().?.deinit();
+    _ = try client.request(.{ .id = 0, .op = .attach, .session = "test" });
+    client.nextWrite().?.deinit();
+    const reply = "{\"id\":1,\"session\":{\"id\":\"test\",\"attached\":true,\"revision\":0,\"panes\":[{\"id\":1,\"cols\":80,\"rows\":24}]}}";
+    try client.receive(p.header(.reply, 0, reply.len), reply);
+    client.poll().?.deinit();
+
+    // Multiple output frames received in one batch coalesce into a single grant.
+    try client.receive(p.header(.output, 1, 5), "hello");
+    try client.receive(p.header(.output, 1, 6), " world");
+    try std.testing.expectEqual(@as(usize, 1), client.grants_pending);
+    try std.testing.expect(client.nextOutgoingFits(p.header_len + 4));
+    try std.testing.expect(!client.nextOutgoingFits(p.header_len + 3));
+    const coalesced = client.nextCreditGrant().?;
+    try std.testing.expectEqual(@as(u32, 1), coalesced.pane);
+    try std.testing.expectEqual(@as(u32, 11), coalesced.amount);
+    try std.testing.expect(client.nextCreditGrant() == null);
+
+    // A submitted attach request holds old-attachment credits until its reply.
+    _ = try client.request(.{ .id = 0, .op = .attach, .session = "other" });
+    const attach_msg = client.nextWrite().?;
+    defer attach_msg.deinit();
+    try std.testing.expectEqual(p.Kind.request, attach_msg.kind);
+    try client.receive(p.header(.output, 1, 4), "late");
+    try std.testing.expect(client.nextCreditGrant() == null);
+    try std.testing.expect(!client.nextOutgoingFits(64));
+
+    // A rejected attach keeps the old panes and releases the held grant.
+    const rejected = "{\"id\":2,\"ok\":false,\"error\":\"NotFound\"}";
+    try client.receive(p.header(.reply, 0, rejected.len), rejected);
+    const held = client.nextCreditGrant().?;
+    try std.testing.expectEqual(@as(u32, 1), held.pane);
+    try std.testing.expectEqual(@as(u32, 4), held.amount);
+    try std.testing.expect(client.nextCreditGrant() == null);
+    while (client.poll()) |message| message.deinit();
+}
+
+test "session client negotiates expanded output window with v1 fallback and validation" {
+    var client: core.Client = .{ .allocator = a, .identity = "test" };
+    defer client.deinit();
+    const hello_json = try client.hello();
+    defer a.free(hello_json);
+    const parsed_hello = try p.parse(p.Hello, a, hello_json);
+    defer parsed_hello.deinit();
+    try std.testing.expectEqual(@as(u32, p.max_window), parsed_hello.value.window);
+
+    // Owner echoes negotiated window; client accepts > p.window in flight before taking grants.
+    const welcome_json = "{\"ghostty\":\"test\",\"snapshot\":\"binary\",\"owner_pid\":1,\"window\":524288}";
+    try client.receive(p.header(.welcome, 0, welcome_json.len), welcome_json);
+    client.poll().?.deinit();
+    try std.testing.expectEqual(@as(u32, p.max_window), client.window);
+    _ = try client.request(.{ .id = 0, .op = .attach, .session = "test" });
+    client.nextWrite().?.deinit();
+    const reply = "{\"id\":1,\"session\":{\"id\":\"test\",\"attached\":true,\"revision\":0,\"panes\":[{\"id\":1,\"cols\":80,\"rows\":24}]}}";
+    try client.receive(p.header(.reply, 0, reply.len), reply);
+    client.poll().?.deinit();
+
+    var block: [p.max_data]u8 = @splat('a');
+    for (0..p.max_window / p.max_data) |_| try client.receive(p.header(.output, 1, block.len), &block);
+    try std.testing.expectError(error.InvalidCredit, client.receive(p.header(.output, 1, 1), "x"));
+    const grant = client.nextCreditGrant().?;
+    try std.testing.expectEqual(@as(u32, p.max_window), grant.amount);
+    while (client.poll()) |message| message.deinit();
+
+    // Invalid owner welcome window is rejected.
+    var bad: core.Client = .{ .allocator = a, .identity = "test" };
+    defer bad.deinit();
+    const too_small = "{\"ghostty\":\"test\",\"snapshot\":\"binary\",\"owner_pid\":1,\"window\":1024}";
+    try std.testing.expectError(error.InvalidWelcome, bad.receive(p.header(.welcome, 0, too_small.len), too_small));
+    const too_large = "{\"ghostty\":\"test\",\"snapshot\":\"binary\",\"owner_pid\":1,\"window\":1048576}";
+    try std.testing.expectError(error.InvalidWelcome, bad.receive(p.header(.welcome, 0, too_large.len), too_large));
+}
+
 pub fn waitMessage(connection: *transport.Connection, kind: p.Kind) !transport.Message {
     const deadline = io.nanoTimestamp() + 5 * std.time.ns_per_s;
     while (io.nanoTimestamp() < deadline) {

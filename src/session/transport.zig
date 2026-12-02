@@ -55,6 +55,7 @@ pub const Connection = struct {
     child: ?std.process.Child = null, // owner task only, borrowed by its tasks
     closing: bool = false,
     finished: bool = false,
+    read_blocked: bool = false,
     failure: ?anyerror = null,
     deploy_failure: deploy.Failure = .{},
     connect_deadline: i128 = 0,
@@ -189,7 +190,7 @@ pub const Connection = struct {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         const message = self.client.poll() orelse return null;
-        self.changed.broadcast(self.io); // receive queue may have been full
+        if (self.read_blocked) self.changed.broadcast(self.io);
         return message;
     }
 
@@ -201,7 +202,7 @@ pub const Connection = struct {
         defer self.mutex.unlock(self.io);
         while (true) {
             if (self.client.poll()) |message| {
-                self.changed.broadcast(self.io);
+                if (self.read_blocked) self.changed.broadcast(self.io);
                 return message;
             }
             if (self.finished or self.future == null or now(self.io) >= deadline_ns) return null;
@@ -327,7 +328,7 @@ pub const Connection = struct {
         defer self.mutex.unlock(self.io);
         if (self.closing) return;
         try self.client.consumedBytes(pane, generation, count);
-        self.changed.broadcast(self.io);
+        if (self.client.grants_pending > 0) self.changed.broadcast(self.io);
     }
 
     pub fn consumed(self: *Connection, message: Message) !void {
@@ -335,7 +336,7 @@ pub const Connection = struct {
         defer self.mutex.unlock(self.io);
         if (self.closing) return;
         try self.client.consumed(message);
-        self.changed.broadcast(self.io);
+        if (self.client.grants_pending > 0) self.changed.broadcast(self.io);
     }
 
     fn run(self: *Connection) void {
@@ -469,35 +470,7 @@ pub const Connection = struct {
         return error.Timeout;
     }
 
-    fn writeLoop(self: *Connection) !void {
-        const hello = try self.client.hello();
-        defer self.allocator.free(hello);
-        try self.writeFrame(.hello, 0, hello);
-        while (true) {
-            try self.mutex.lock(self.io);
-            var locked = true;
-            defer if (locked) self.mutex.unlock(self.io);
-            var next: ?Message = null;
-            while (!self.closing and !self.client.ended) {
-                next = self.client.nextWrite();
-                if (next != null) break;
-                try self.changed.wait(self.io, &self.mutex);
-            }
-            const message = next orelse return error.Disconnected;
-            if (message.request_id) |id| {
-                self.client.submittedAt(id, now(self.io));
-                if (self.client.traceRequest(id)) std.log.info("session.request.submitted connection={s} request={d}", .{ self.trace_identity.wire().connection, id });
-                self.watch.signal(self.io);
-            }
-            self.mutex.unlock(self.io);
-            locked = false;
-            defer message.deinit();
-            try self.writeFrame(message.kind, message.pane, message.payload);
-        }
-    }
-
-    fn writeFrame(self: *Connection, kind: p.Kind, pane: u32, bytes: []const u8) !void {
-        try self.mutex.lock(self.io);
+    fn beginWriteLocked(self: *Connection) void {
         self.writing_since = now(self.io);
         // Do not wake the watchdog per output-credit frame. An already armed
         // earlier deadline covers new writes too; wake only to arm/advance it.
@@ -506,41 +479,149 @@ pub const Connection = struct {
             self.write_probe_until = if (self.write_probe_until) |previous| @min(previous, deadline) else deadline;
             self.watch.signal(self.io);
         }
-        self.mutex.unlock(self.io);
-        defer {
-            self.mutex.lockUncancelable(self.io);
-            self.writing_since = null;
-            self.mutex.unlock(self.io);
-        }
-        const file = self.child.?.stdin.?;
-        try file.writeStreamingAll(self.io, &p.header(kind, pane, bytes.len).encode());
-        try file.writeStreamingAll(self.io, bytes);
+    }
+
+    fn finishWrite(self: *Connection, sent: bool) void {
         self.mutex.lockUncancelable(self.io);
-        self.last_send_ms = diagnostics.utcMillis();
+        self.writing_since = null;
+        if (sent) self.last_send_ms = diagnostics.utcMillis();
         self.mutex.unlock(self.io);
+    }
+
+    fn writeLoop(self: *Connection) !void {
+        const hello = try self.client.hello();
+        defer self.allocator.free(hello);
+        try self.writeFrame(.hello, 0, hello);
+        var batch: [4096]u8 = undefined;
+        while (true) {
+            var batch_len: usize = 0;
+            var large: ?Message = null;
+            {
+                try self.mutex.lock(self.io);
+                defer self.mutex.unlock(self.io);
+                while (!self.closing and !self.client.ended) {
+                    while (batch_len + p.header_len + 4 <= batch.len) {
+                        const grant = self.client.nextCreditGrant() orelse break;
+                        const header = p.header(.credit, grant.pane, 4).encode();
+                        @memcpy(batch[batch_len..][0..p.header_len], &header);
+                        std.mem.writeInt(u32, batch[batch_len + p.header_len ..][0..4], grant.amount, .little);
+                        batch_len += p.header_len + 4;
+                    }
+                    while (batch_len == 0 or self.client.nextOutgoingFits(batch.len - batch_len)) {
+                        const message = self.client.nextWrite() orelse break;
+                        if (message.request_id) |id| {
+                            self.client.submittedAt(id, now(self.io));
+                            if (self.client.traceRequest(id)) std.log.info("session.request.submitted connection={s} request={d}", .{ self.trace_identity.wire().connection, id });
+                            self.watch.signal(self.io);
+                        }
+                        if (p.header_len + message.payload.len <= batch.len - batch_len) {
+                            const header = p.header(message.kind, message.pane, message.payload.len).encode();
+                            @memcpy(batch[batch_len..][0..p.header_len], &header);
+                            @memcpy(batch[batch_len + p.header_len ..][0..message.payload.len], message.payload);
+                            batch_len += p.header_len + message.payload.len;
+                            message.deinit();
+                            continue;
+                        }
+                        large = message;
+                        break;
+                    }
+                    if (batch_len > 0 or large != null) break;
+                    try self.changed.wait(self.io, &self.mutex);
+                }
+                if (batch_len == 0 and large == null) return error.Disconnected;
+                self.beginWriteLocked();
+            }
+            defer if (large) |message| message.deinit();
+            var sent = false;
+            defer self.finishWrite(sent);
+            const file = self.child.?.stdin.?;
+            if (batch_len > 0) try file.writeStreamingAll(self.io, batch[0..batch_len]);
+            if (large) |message| {
+                const header = p.header(message.kind, message.pane, message.payload.len).encode();
+                try file.writeStreamingAll(self.io, &header);
+                try file.writeStreamingAll(self.io, message.payload);
+            }
+            sent = true;
+        }
+    }
+
+    fn writeFrame(self: *Connection, kind: p.Kind, pane: u32, bytes: []const u8) !void {
+        try self.mutex.lock(self.io);
+        self.beginWriteLocked();
+        self.mutex.unlock(self.io);
+        var sent = false;
+        defer self.finishWrite(sent);
+        const file = self.child.?.stdin.?;
+        const header = p.header(kind, pane, bytes.len).encode();
+        if (bytes.len <= 256) {
+            var combined: [p.header_len + 256]u8 = undefined;
+            @memcpy(combined[0..p.header_len], &header);
+            @memcpy(combined[p.header_len..][0..bytes.len], bytes);
+            try file.writeStreamingAll(self.io, combined[0 .. p.header_len + bytes.len]);
+        } else {
+            try file.writeStreamingAll(self.io, &header);
+            try file.writeStreamingAll(self.io, bytes);
+        }
+        sent = true;
     }
 
     fn readLoop(self: *Connection) !void {
         const file = self.child.?.stdout.?;
+        var frames: p.Reader = .{};
+        defer frames.deinit(self.allocator);
+        var buf: [128 * 1024]u8 = undefined;
         while (true) {
-            var header_bytes: [p.header_len]u8 = undefined;
-            try readExact(self.io, file, &header_bytes);
-            const header = try p.Header.decode(&header_bytes);
-            _ = try p.validate(header, .to_client); // before payload allocation
-            const body = try self.allocator.alloc(u8, header.len);
-            defer self.allocator.free(body);
-            try readExact(self.io, file, body);
-            try self.mutex.lock(self.io);
-            defer self.mutex.unlock(self.io);
-            while (!self.closing and !self.client.incoming.fits(body.len)) try self.changed.wait(self.io, &self.mutex);
-            if (self.closing) return error.Disconnected;
-            try self.client.receive(header, body);
-            self.last_receive_ms = diagnostics.utcMillis();
-            self.changed.broadcast(self.io);
-            const kind = try p.validate(header, .to_client);
-            self.traceReceived(kind, body);
-            if (kind == .welcome or kind == .reply) self.watch.signal(self.io);
-            self.options.wake.signal();
+            const count = try file.readStreaming(self.io, &.{&buf});
+            if (count == 0) return error.EndOfStream;
+            try frames.push(self.allocator, buf[0..count]);
+            var wake_needed = false;
+            {
+                try self.mutex.lock(self.io);
+                defer self.mutex.unlock(self.io);
+                var batch_received = false;
+                var watch_needed = false;
+                while (true) {
+                    const available = frames.buffer.items[frames.start..];
+                    if (available.len >= p.header_len) {
+                        const pending_header = try p.Header.decode(available[0..p.header_len]);
+                        _ = try p.validate(pending_header, .to_client);
+                    }
+                    const frame = (try frames.next()) orelse break;
+                    const kind = try p.validate(frame.header, .to_client);
+                    while (!self.closing and !self.client.incoming.fits(frame.payload.len)) {
+                        if (batch_received) {
+                            self.last_receive_ms = diagnostics.utcMillis();
+                            self.changed.broadcast(self.io);
+                            if (watch_needed) {
+                                self.watch.signal(self.io);
+                                watch_needed = false;
+                            }
+                            batch_received = false;
+                        }
+                        if (wake_needed) {
+                            self.options.wake.signal();
+                            wake_needed = false;
+                        }
+                        self.read_blocked = true;
+                        defer self.read_blocked = false;
+                        try self.changed.wait(self.io, &self.mutex);
+                    }
+                    if (self.closing) return error.Disconnected;
+                    try self.client.receive(frame.header, frame.payload);
+                    if (kind == .welcome or kind == .reply) {
+                        self.traceReceived(kind, frame.payload);
+                        watch_needed = true;
+                    }
+                    batch_received = true;
+                    wake_needed = true;
+                }
+                if (batch_received) {
+                    self.last_receive_ms = diagnostics.utcMillis();
+                    self.changed.broadcast(self.io);
+                    if (watch_needed) self.watch.signal(self.io);
+                }
+            }
+            if (wake_needed) self.options.wake.signal();
         }
     }
 
@@ -591,13 +672,4 @@ pub const Connection = struct {
 
 fn now(io: std.Io) i128 {
     return std.Io.Clock.awake.now(io).toNanoseconds();
-}
-
-fn readExact(io: std.Io, file: std.Io.File, bytes: []u8) !void {
-    var offset: usize = 0;
-    while (offset < bytes.len) {
-        const count = try file.readStreaming(io, &.{bytes[offset..]});
-        if (count == 0) return error.EndOfStream;
-        offset += count;
-    }
 }

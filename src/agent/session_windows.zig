@@ -267,6 +267,7 @@ const Owner = struct {
                 slot.greeted = !hello.value.owner_probe;
                 slot.client.binary = std.mem.eql(u8, hello.value.ghostty, vt.buildIdentity());
                 slot.client.foreground_events = hello.value.foreground_events;
+                slot.client.window = p.negotiatedWindow(hello.value.window);
                 slot.client.trace_identity = @import("session_trace.zig").Identity.capture(hello.value.trace);
                 const client_trace = slot.client.trace_identity.wire();
                 std.log.info("session.client.hello instance={s} build={s} connection={s} role={s} pid={d} probe={any}", .{ client_trace.instance, client_trace.build, client_trace.connection, client_trace.role, client_trace.pid, hello.value.owner_probe });
@@ -278,6 +279,7 @@ const Owner = struct {
                     .features = &p.windows_owner_features,
                     .owner_build = self.upgrade.identity(),
                     .retiring = self.upgrade.ready(self.empty()),
+                    .window = if (hello.value.window != 0) slot.client.window else 0,
                 });
             },
             .request => {

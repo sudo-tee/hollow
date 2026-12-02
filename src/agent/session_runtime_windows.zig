@@ -26,6 +26,7 @@ pub const Client = struct {
     session: ?*Session = null,
     binary: bool = false,
     foreground_events: bool = false,
+    window: u32 = p.window,
     dead: bool = false,
     context: *anyopaque,
     send_fn: *const fn (*anyopaque, p.Kind, u32, []const u8) anyerror!void,
@@ -222,7 +223,7 @@ pub const Owner = struct {
                 // From publication onward, failed control admission is uncertain,
                 // never a rejection that could cause command replay.
                 self.control(client, .reply, p.Reply{ .id = req.id, .pane = pane.id, .revision = s.meta.revision, .close_on_exit = pane.close_on_exit });
-                pane.stream.attach();
+                pane.stream.attachWindow(client.window);
             },
             .close => {
                 const s = try attached(client);
@@ -262,7 +263,7 @@ pub const Owner = struct {
             };
             pane.id = mapping.to;
             pane.resetDelivery(self.a);
-            pane.stream.attach();
+            pane.stream.attachWindow(client.window);
             destination.panes[destination.count] = pane;
             destination.count += 1;
         }
@@ -397,7 +398,7 @@ pub const Owner = struct {
             trace.logTakeover(&s.meta.id, value);
             self.control(old, .event, p.Event{ .event = .taken, .session = &s.meta.id, .takeover = value });
         }
-        for (s.panes[0..s.count]) |pane| pane.stream.attach();
+        for (s.panes[0..s.count]) |pane| pane.stream.attachWindow(client.window);
         if (!client.send(.reply, 0, reply)) client.dead = true;
     }
 
@@ -410,7 +411,7 @@ pub const Owner = struct {
                 const size = try p.decodeResize(bytes);
                 try validSize(size.cols, size.rows);
             },
-            .credit => _ = try p.decodeCredit(bytes),
+            .credit => _ = try p.decodeCreditLimit(bytes, client.window),
             else => return error.InvalidKind,
         }
         const session = attached(client) catch return;
@@ -430,7 +431,7 @@ pub const Owner = struct {
                 s.cols = size.cols;
                 s.rows = size.rows;
             },
-            .credit => s.stream.grant(try p.decodeCredit(bytes)),
+            .credit => s.stream.grant(try p.decodeCreditLimit(bytes, client.window)),
             else => return error.InvalidKind,
         }
         self.wake.signal();
@@ -598,7 +599,7 @@ pub const Owner = struct {
         }
         if (send_budget == 0 and s.stream.nextOutput().len > 0) more = true;
         // A stale backlog produced while delivering a snapshot can now resync.
-        if (s.stream.stale and s.stream.credit == p.window) more = true;
+        if (s.stream.stale and s.stream.credit == s.stream.window) more = true;
         if (s.stream.snapshot_pending) more = true;
         if (s.status) |status| if (s.stream.exitReady(s.drained)) {
             if (client.send(.exit, s.id, &p.encodeExit(status))) s.stream.exit_sent = true;

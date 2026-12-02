@@ -52,6 +52,7 @@ pub const ByteQueue = struct {
 
 pub const Stream = struct {
     unsent: ByteQueue = .{},
+    window: u32 = p.window,
     credit: u32 = p.window,
     stale: bool = false,
     snapshot_pending: bool = false,
@@ -62,11 +63,21 @@ pub const Stream = struct {
     }
 
     pub fn attach(self: *Stream) void {
+        self.attachWindow(p.window);
+    }
+
+    pub fn attachWindow(self: *Stream, win: u32) void {
         self.unsent.clear();
-        self.credit = p.window;
+        self.window = win;
+        self.credit = win;
         self.stale = false;
         self.exit_sent = false;
         self.snapshot_pending = true;
+    }
+
+    pub fn setWindow(self: *Stream, win: u32) void {
+        self.window = win;
+        self.credit = win;
     }
 
     pub fn detach(self: *Stream) void {
@@ -84,12 +95,12 @@ pub const Stream = struct {
     }
 
     pub fn grant(self: *Stream, amount: u32) void {
-        self.credit += @min(amount, p.window - self.credit);
+        self.credit += @min(amount, self.window - self.credit);
     }
 
     /// Old frames must be acknowledged before replacing their screen.
     pub fn requestResync(self: *Stream) bool {
-        if (!self.stale or self.snapshot_pending or self.credit != p.window) return false;
+        if (!self.stale or self.snapshot_pending or self.credit != self.window) return false;
         self.stale = false;
         self.snapshot_pending = true;
         return true;

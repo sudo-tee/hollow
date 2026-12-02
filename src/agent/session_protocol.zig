@@ -20,9 +20,17 @@ pub const max_data = 16 * 1024;
 pub const control_limit = 512 * 1024;
 /// Per-pane output credit, as in mux.
 pub const window = 64 * 1024;
+/// Maximum negotiated per-pane output window; bounded well inside client
+/// receive-ahead (`pane_receive_ahead = 4 MiB`).
+pub const max_window = 512 * 1024;
 /// Unsent output per pane beyond which the owner drops the backlog and
 /// resyncs the client with a fresh snapshot.
 pub const resync_limit = 4 * 1024 * 1024;
+
+pub fn negotiatedWindow(offered: u32) u32 {
+    if (offered == 0) return window;
+    return std.math.clamp(offered, window, max_window);
+}
 
 pub const Kind = enum(u8) {
     // client -> owner
@@ -75,6 +83,9 @@ pub const Hello = struct {
     trace: ClientTrace = .{},
     /// Client understands the pane-bound HTP foreground sync after snapshots.
     foreground_events: bool = false,
+    /// Optional per-pane output credit window requested by the client. Zero
+    /// uses the v1 default (`window`).
+    window: u32 = 0,
     /// Connector-only preflight, before any application request. New owners
     /// allow a normal GUI hello on this same connection after the probe.
     owner_probe: bool = false,
@@ -109,6 +120,8 @@ pub const Welcome = struct {
     /// Sent for `handoff_notice_ms` after an in-place handoff, so the GUI that
     /// triggered it can tell the user. Absent from older owners.
     handoff: ?HandoffNotice = null,
+    /// Negotiated per-pane output credit window; zero means `window`.
+    window: u32 = 0,
 };
 
 /// `from` and `to` are owner builds; when `ok` is false, `from` kept serving.
@@ -365,11 +378,15 @@ pub fn decodeExit(payload: []const u8) !i32 {
     return std.mem.readInt(i32, payload[0..4], .little);
 }
 
-pub fn decodeCredit(payload: []const u8) !u32 {
+pub fn decodeCreditLimit(payload: []const u8, limit: u32) !u32 {
     if (payload.len != 4) return error.InvalidCredit;
     const value = std.mem.readInt(u32, payload[0..4], .little);
-    if (value == 0 or value > window) return error.InvalidCredit;
+    if (value == 0 or value > limit) return error.InvalidCredit;
     return value;
+}
+
+pub fn decodeCredit(payload: []const u8) !u32 {
+    return decodeCreditLimit(payload, window);
 }
 
 pub const encodeResize = pty.encodeResize;
@@ -445,4 +462,11 @@ test "credit rejects zero and oversized grants" {
     try std.testing.expectError(error.InvalidCredit, decodeCredit(&bytes));
     std.mem.writeInt(u32, &bytes, window + 1, .little);
     try std.testing.expectError(error.InvalidCredit, decodeCredit(&bytes));
+    try std.testing.expectEqual(@as(u32, window + 1), try decodeCreditLimit(&bytes, max_window));
+    std.mem.writeInt(u32, &bytes, max_window + 1, .little);
+    try std.testing.expectError(error.InvalidCredit, decodeCreditLimit(&bytes, max_window));
+    try std.testing.expectEqual(@as(u32, window), negotiatedWindow(0));
+    try std.testing.expectEqual(@as(u32, window), negotiatedWindow(1024));
+    try std.testing.expectEqual(@as(u32, 256 * 1024), negotiatedWindow(256 * 1024));
+    try std.testing.expectEqual(@as(u32, max_window), negotiatedWindow(max_window * 2));
 }
