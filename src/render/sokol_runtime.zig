@@ -20,6 +20,7 @@ const SplitDirection = @import("../mux.zig").SplitDirection;
 const PaneBounds = @import("../mux.zig").PaneBounds;
 const FtRenderer = @import("ft_renderer.zig").FtRenderer;
 const terminal_render_app = @import("terminal_render_app.zig");
+const terminal_render = @import("terminal_render.zig");
 const FtRendererConfig = @import("font_config.zig").FtRendererConfig;
 const Config = @import("../config.zig").Config;
 const pane_cache = @import("pane_cache.zig");
@@ -73,8 +74,7 @@ fn rgbUniform(color: ghostty.ColorRgb) [3]f32 {
 
 /// Feed the focused pane's cursor and colours to the custom shader chain.
 /// `ox`/`oy` place the pane in the framebuffer.
-fn notePostShaderPane(app: *App, renderer: *FtRenderer, runtime: *ghostty.Runtime, pane: *Pane, ox: f32, oy: f32, fb_h: f32, now_ns: i128) void {
-    if (!g_post_chain.anyActive()) return;
+fn notePostShaderPane(app: *App, renderer: *FtRenderer, runtime: *ghostty.Runtime, pane: *Pane, ox: f32, oy: f32, fb_h: f32, now_ns: i128, owns_cursor: bool) void {
     const term = readyTerminal(pane) orelse return;
     const cfg = &app.config;
     const pad = if (term.active_screen == @backingInt(ghostty.TerminalScreen.alternate)) cfg.alternate_screen_padding else cfg.terminal_padding;
@@ -85,24 +85,14 @@ fn notePostShaderPane(app: *App, renderer: *FtRenderer, runtime: *ghostty.Runtim
     const u = &g_post_chain.uniforms;
     u.background = rgbUniform(state.background);
     u.foreground = rgbUniform(state.foreground);
-    u.cursor_color = rgbUniform(state.cursor);
-    u.cursor_trail_decay = @as(f32, @floatFromInt(cfg.cursor.trail.decay)) / 1000;
-    u.cursor_trail_min_distance = cfg.cursor.trail.min_distance;
-    u.cursor_trail_color = if (cfg.cursor.trail.color) |color| rgbUniform(color) else u.cursor_color;
-    u.cursor_text = rgbUniform(state.cursor_text);
     u.selection_background = rgbUniform(state.selection_bg);
     u.selection_foreground = rgbUniform(state.selection_fg);
     for (&u.palette, state.palette) |*dst, src| dst.* = rgbUniform(src);
 
-    if (state.cursor_rect) |r| {
-        const left = ox + r[0];
-        const top = oy + r[1];
-        // Like Ghostty, the rect origin is the cursor's left +Y edge in the
-        // backend's native fragment coordinates.
-        const rect: [4]f32 = if (post_shader.y_is_down) .{ left, top + r[3], r[2], r[3] } else .{ left, fb_h - top, r[2], r[3] };
-        const rgb = u.cursor_color;
-        g_post_chain.noteCursor(now_ns, rect, .{ rgb[0], rgb[1], rgb[2], 1 });
-    }
+    if (!owns_cursor) return;
+    u.cursor_color = rgbUniform(state.cursor);
+    u.cursor_text = rgbUniform(state.cursor_text);
+    if (state.cursor_rect) |r| notePostShaderCursor(.{ ox + r[0], oy + r[1], r[2], r[3] }, fb_h, now_ns);
     const style: post_shader.CursorStyle = if (state.cursor_style) |s| switch (s) {
         .block => .block,
         .block_hollow => .block_hollow,
@@ -110,6 +100,29 @@ fn notePostShaderPane(app: *App, renderer: *FtRenderer, runtime: *ghostty.Runtim
         .underline => .underline,
     } else u.current_cursor_style;
     g_post_chain.noteCursorStyle(style, state.cursor_visible);
+}
+
+fn notePostShaderCursor(r: [4]f32, fb_h: f32, now_ns: i128) void {
+    // Ghostty's shader origin is the cursor's left +Y edge in fragment coordinates.
+    const y = if (post_shader.y_is_down) r[1] + r[3] else fb_h - r[1];
+    const rgb = g_post_chain.uniforms.cursor_color;
+    g_post_chain.noteCursor(now_ns, .{ r[0], y, r[2], r[3] }, .{ rgb[0], rgb[1], rgb[2], 1 });
+}
+
+fn notePostShaderUiCaret(surface: ?*ClaySurface, fb_h: f32, now_ns: i128) void {
+    if (surface) |tree| {
+        for (tree.nodes[0..tree.len], 0..) |node, index| {
+            if (!node.caret_focused or node.bg.a == 0) continue;
+            const b = clay_paint.snap(tree.visibleBounds(index) orelse continue);
+            if (b.width <= 0 or b.height <= 0) continue;
+            g_post_chain.uniforms.cursor_color = .{ node.bg.r / 255, node.bg.g / 255, node.bg.b / 255 };
+            g_post_chain.uniforms.cursor_text = .{ node.fg.r / 255, node.fg.g / 255, node.fg.b / 255 };
+            notePostShaderCursor(.{ b.x, b.y, b.width, b.height }, fb_h, now_ns);
+            g_post_chain.noteCursorStyle(.block, true);
+            return;
+        }
+    }
+    g_post_chain.uniforms.cursor_visible = false;
 }
 
 fn prepareLuaPane(runtime: *lua_mod.Runtime) void {
@@ -124,7 +137,7 @@ fn reportLuaPaneGeometry(runtime: *lua_mod.Runtime) void {
 
 /// Lua content always uses the pane's existing retained texture, including
 /// when terminals use a diagnostic direct path. No Ghostty handles are needed.
-fn renderLuaPaneToCache(app: *App, renderer: *FtRenderer, pane: *Pane, bounds: PaneBounds) void {
+fn renderLuaPaneToCache(app: *App, renderer: *FtRenderer, pane: *Pane, bounds: PaneBounds, focused: bool) void {
     const surface = pane.asLua() orelse return;
     if (surface.ref < 0) surface.dirty = false;
     const pw: f32 = @floatFromInt(@max(1, bounds.width));
@@ -133,7 +146,7 @@ fn renderLuaPaneToCache(app: *App, renderer: *FtRenderer, pane: *Pane, bounds: P
         .app = app,
         .renderer = renderer,
         .surface = surface,
-        .viewport = .{ .pane_id = pane.id, .width = pw, .height = ph, .cols = pane.cols, .rows = pane.rows, .focused = pane == app.activePane() and app.window_focused, .keyboard_focus = app.keyboard_navigation, .cell_w = renderer.cell_w, .cell_h = renderer.cell_h },
+        .viewport = .{ .pane_id = pane.id, .width = pw, .height = ph, .cols = pane.cols, .rows = pane.rows, .focused = focused and app.window_focused, .keyboard_focus = app.keyboard_navigation, .cell_w = renderer.cell_w, .cell_h = renderer.cell_h },
     };
     if (app.lua) |*runtime| {
         if (surface.needsPrepare(runtime.generation, ctx.viewport)) {
@@ -175,7 +188,7 @@ fn renderLuaPaneToCache(app: *App, renderer: *FtRenderer, pane: *Pane, bounds: P
     if (surface.clayState()) |tree| {
         tree.mouse_x = surface.pointer_x;
         tree.mouse_y = surface.pointer_y;
-        drawClaySurface(tree, renderer, pw, ph, 0, 0, false, pressed, app.config.terminal_theme.foreground);
+        drawClaySurface(tree, renderer, pw, ph, 0, 0, false, pressed, &app.config);
         tree.painted_press = pressed;
         tree.area.x = @floatFromInt(bounds.x);
         tree.area.y = @floatFromInt(bounds.y);
@@ -639,7 +652,7 @@ test "sidebar semantic ids drop the layout surface namespace" {
     try std.testing.expectEqualStrings("plain", layoutLocalId("plain"));
 }
 
-fn drawClaySurface(surface: *ClaySurface, renderer: *FtRenderer, width: f32, height: f32, offset_x: f32, offset_y: f32, sidebar: bool, pressed: ?usize, press_ink: ghostty.ColorRgb) void {
+fn drawClaySurface(surface: *ClaySurface, renderer: *FtRenderer, width: f32, height: f32, offset_x: f32, offset_y: f32, sidebar: bool, pressed: ?usize, cfg: *const Config) void {
     if (!surface.active) return;
     surface.area = .{ .x = offset_x, .y = offset_y, .width = width, .height = height };
     const interactive = surface.owner_index > 0 or sidebar;
@@ -648,6 +661,7 @@ fn drawClaySurface(surface: *ClaySurface, renderer: *FtRenderer, width: f32, hei
         surface.mouse_y = if (g_mouse_over_window) g_mouse_y - offset_y else -1;
     }
     for (surface.nodes[0..surface.len]) |*node| {
+        if (node.caret) node.radius = if (cfg.cursor.rounded) terminal_render.block_cursor_corner_radius else 0;
         if (!node.button_label) continue;
         node.center_ink = false;
         if (node.text.length <= 0 or node.wrap != clay.CLAY_TEXT_WRAP_NONE) continue;
@@ -662,6 +676,7 @@ fn drawClaySurface(surface: *ClaySurface, renderer: *FtRenderer, width: f32, hei
         node.ink_extra = @intFromFloat(extra);
         node.ink_offset = barLabelOffset(cells + extra, ink);
     }
+    const press_ink = cfg.terminal_theme.foreground;
     clay.hollow_clay_set_pressed(surface.context, if (pressed) |index| @intCast(index) else -1, .{
         .r = @floatFromInt(press_ink.r),
         .g = @floatFromInt(press_ink.g),
@@ -2904,6 +2919,20 @@ fn hitTestOverlay(mouse_x: f32, mouse_y: f32) ?OverlayHit {
     return null;
 }
 
+fn hitTestOverlayBackdrop(x: f32, y: f32) ?*ClaySurface {
+    var i = g_overlay_surface_count;
+    while (i > 0) {
+        i -= 1;
+        const surface = g_overlay_surfaces[i];
+        // A higher panel covers the backdrop beneath it, including blank space.
+        if (overlayHit(surface, .scroll, x, y) != null) return null;
+        if (surface.overlay_backdrop == .none) continue;
+        const area = surface.area;
+        if (boundsContain(.{ .x = area.x, .y = area.y, .width = area.width, .height = area.height }, x, y)) return surface;
+    }
+    return null;
+}
+
 /// Clickable rows are the most specific wheel target within an overlay, then
 /// its scroll viewports and panel. A higher overlay wins over lower rows.
 fn hitTestOverlayWheel(mouse_x: f32, mouse_y: f32) ?OverlayHit {
@@ -3258,6 +3287,14 @@ test "overlay input queries painted Clay surfaces from the top of the stack" {
     try std.testing.expectEqualStrings("layout:1:row", hitTestOverlayWheel(5, 30).?.id);
     try std.testing.expectEqualStrings("layout:1:root", hitTestOverlayWheel(5, 60).?.id);
     try std.testing.expect(hitTestOverlayWheel(150, 150) == null);
+
+    lower.overlay_backdrop = .dismiss;
+    try std.testing.expect(hitTestOverlayBackdrop(70, 30) == null); // Blank upper panel.
+    try std.testing.expect(hitTestOverlayBackdrop(150, 150) == &lower);
+    upper.overlay_backdrop = .keep;
+    try std.testing.expect(hitTestOverlayBackdrop(70, 60) == &upper); // Disabled upper backdrop covers lower panel.
+    try std.testing.expect(hitTestOverlayBackdrop(5, 60) == null); // Inside lower panel, outside upper backdrop.
+    try std.testing.expect(hitTestOverlayBackdrop(250, 250) == null);
 
     const scrollbar = hitTestRoutableOverlayScrollbar(95, 60).?;
     try std.testing.expectEqualStrings("layout:1:bar", scrollbar.id);
@@ -4166,7 +4203,7 @@ fn renderLuaWidgets(runtime: *lua_mod.Runtime) void {
         if (g_sidebar_clay.active and panel_h > 0) {
             // Clay owns background, segments, clipping and scrolling.
             const pressed = pressedClayNode(&g_sidebar_clay, .{ .clay = g_sidebar_clay.surface_id }, .clickable);
-            drawClaySurface(&g_sidebar_clay, ctx.renderer, sidebar_width, panel_h, panel_x, panel_y, true, pressed, ctx.app.config.terminal_theme.foreground);
+            drawClaySurface(&g_sidebar_clay, ctx.renderer, sidebar_width, panel_h, panel_x, panel_y, true, pressed, &ctx.app.config);
         }
     }
     pop(api, state, 1);
@@ -4202,6 +4239,7 @@ fn renderLuaWidgets(runtime: *lua_mod.Runtime) void {
                 api.get_field(state, overlay_idx, "backdrop");
                 var backdrop_color: ?ghostty.ColorRgb = null;
                 var backdrop_alpha: u8 = 0;
+                var dismiss_on_click = true;
                 if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, -1)))) == .table) {
                     api.get_field(state, -1, "color");
                     if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, -1)))) == .string) {
@@ -4218,6 +4256,12 @@ fn renderLuaWidgets(runtime: *lua_mod.Runtime) void {
                         backdrop_alpha = @intCast(std.math.clamp(@as(i32, @intFromFloat(value)), 0, 255));
                     }
                     pop(api, state, 1);
+
+                    api.get_field(state, -1, "dismiss_on_click");
+                    if (api.value_type(state, -1) == @backingInt(LuaType.boolean)) {
+                        dismiss_on_click = api.to_boolean(state, -1) != 0;
+                    }
+                    pop(api, state, 1);
                 }
                 pop(api, state, 1);
 
@@ -4229,6 +4273,7 @@ fn renderLuaWidgets(runtime: *lua_mod.Runtime) void {
                 else
                     null;
                 if (surface != null and surface.?.active and surface.?.owner_index == overlay_index) {
+                    surface.?.overlay_backdrop = if (backdrop_color == null) .none else if (dismiss_on_click) .dismiss else .keep;
                     const content_x = if (reserved_sidebar_width > 0 and !reserved_sidebar_side_right) reserved_sidebar_width else 0;
                     const content_w = @max(1, ctx.width - reserved_sidebar_width);
                     const content_h = @max(1, ctx.height - top_h - bottom_h);
@@ -4236,7 +4281,7 @@ fn renderLuaWidgets(runtime: *lua_mod.Runtime) void {
                         if (backdrop_alpha > 0) drawBorderRect(content_x, top_h, content_w, content_h, bg.r, bg.g, bg.b, backdrop_alpha);
                     }
                     const pressed = pressedClayNode(surface.?, .{ .clay = surface.?.surface_id }, .clickable);
-                    drawClaySurface(surface.?, ctx.renderer, content_w, content_h, content_x, top_h, false, pressed, ctx.app.config.terminal_theme.foreground);
+                    drawClaySurface(surface.?, ctx.renderer, content_w, content_h, content_x, top_h, false, pressed, &ctx.app.config);
                     if (g_overlay_surface_count < g_overlay_surfaces.len) {
                         g_overlay_surfaces[g_overlay_surface_count] = surface.?;
                         g_overlay_surface_count += 1;
@@ -5063,13 +5108,25 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     // The atlas is flushed once per frame (inside the first dirty pane's
     // renderToCache call via queueInViewport → flushAtlas).
 
+    var overlay_keyboard_owner: usize = 0;
+    if (g_ft_renderer) |*renderer| {
+        renderer.beginFrame();
+        if (app.lua) |*lua| {
+            g_widget_pre_raster_ctx = .{ .app = app, .renderer = renderer, .menu_area = app.contentBounds() };
+            lua.withLockedState(void, prepareClaySurface);
+            g_widget_pre_raster_ctx = null;
+            overlay_keyboard_owner = g_clay_surface.keyboard_owner;
+        }
+    }
+    app.setOverlayKeyboardFocus(overlay_keyboard_owner != 0);
+    const keyboard_pane = if (overlay_keyboard_owner == 0) app.activePane() else null;
+
     // Compute layout once (used in both phases).
     var layout_buf: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
     const leaves = app.computeActiveLayout(&layout_buf);
     var offscreen_terminal_ns: i128 = 0;
     var offscreen_bar_preraster_ns: i128 = 0;
 
-    if (g_ft_renderer) |*renderer| renderer.beginFrame();
     const notice_value = app.session_notices.currentNative();
     var notice_text: session_notice.Text = .{};
     if (notice_value) |value| {
@@ -5182,9 +5239,9 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         g_frame_pass2_decoration_ns = 0;
         const offscreen_terminal_start_ns = if (app.config.debug_overlay) io.nanoTimestamp() else 0;
 
-        for (leaves) |leaf| renderLuaPaneToCache(app, renderer, leaf.pane, leaf.bounds);
+        for (leaves) |leaf| renderLuaPaneToCache(app, renderer, leaf.pane, leaf.bounds, leaf.pane == keyboard_pane);
         if (leaves.len == 0) {
-            if (app.activePane()) |pane| renderLuaPaneToCache(app, renderer, pane, .{ .x = 0, .y = 0, .width = @intFromFloat(width), .height = @intFromFloat(height) });
+            if (app.activePane()) |pane| renderLuaPaneToCache(app, renderer, pane, .{ .x = 0, .y = 0, .width = @intFromFloat(width), .height = @intFromFloat(height) }, pane == keyboard_pane);
         }
 
         if (app.ghostty) |*runtime| {
@@ -5544,7 +5601,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                     const oy: f32 = @floatFromInt(leaf.bounds.y);
                     const pw: f32 = @floatFromInt(leaf.bounds.width);
                     const ph: f32 = @floatFromInt(leaf.bounds.height);
-                    const focused = leaf.pane == app.activePane();
+                    const focused = leaf.pane == keyboard_pane;
                     switch (renderPane(renderer, runtime, &app.config, app, copy_mode.copyModeSelectionRange(app, leaf.pane) orelse selection_mod.selectionRange(app, leaf.pane), app.hovered_hyperlink, leaf.pane, ox, oy, pw, ph, width, height, focused, app.currentLayoutGeneration())) {
                         .cached_dirty => {
                             g_phase_accum_dirty_frames += 1;
@@ -5575,7 +5632,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                     g_phase_accum_direct_frames += 1;
                 } else {
                     // Use cached RT path
-                    switch (renderPane(renderer, runtime, &app.config, app, copy_mode.copyModeSelectionRange(app, pane) orelse selection_mod.selectionRange(app, pane), app.hovered_hyperlink, pane, 0, 0, width, height, width, height, true, app.currentLayoutGeneration())) {
+                    switch (renderPane(renderer, runtime, &app.config, app, copy_mode.copyModeSelectionRange(app, pane) orelse selection_mod.selectionRange(app, pane), app.hovered_hyperlink, pane, 0, 0, width, height, width, height, pane == keyboard_pane, app.currentLayoutGeneration())) {
                         .cached_dirty => {
                             g_phase_accum_dirty_frames += 1;
                         },
@@ -5591,7 +5648,6 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         if (use_safe_render or use_direct_multi_pane) {
             if (app.ghostty) |*runtime| {
                 if (leaves.len > 0) {
-                    const active = app.activePane();
                     for (leaves) |leaf| {
                         if (leaf.pane.asLua() != null) {
                             blitLuaPaneCache(renderer, leaf.pane, leaf.bounds, width, height);
@@ -5632,7 +5688,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                             ph,
                             width,
                             height,
-                            leaf.pane == active,
+                            leaf.pane == keyboard_pane,
                             true,
                             null,
                             null,
@@ -5687,7 +5743,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                             height,
                             width,
                             height,
-                            true,
+                            pane == keyboard_pane,
                             true,
                             null,
                             null,
@@ -5716,9 +5772,6 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
 
         if (app.lua) |*lua| {
             const now_ns = io.nanoTimestamp();
-            g_widget_pre_raster_ctx = .{ .app = app, .renderer = renderer, .menu_area = app.contentBounds() };
-            lua.withLockedState(void, prepareClaySurface);
-            g_widget_pre_raster_ctx = null;
             const needs_topbar = app.barCacheNeedsRefresh(.topbar, now_ns);
             const needs_bottombar = app.barCacheNeedsRefresh(.bottombar, now_ns);
             const offscreen_bar_preraster_start_ns = if (app.config.debug_overlay) io.nanoTimestamp() else 0;
@@ -5752,7 +5805,9 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     g_post_chain.sync(app.allocator, app.config.custom_shader.paths.items, app.config.background, app.config.custom_shader.generation, &shader_notice);
     const shader_bg = (g_post_chain.background_options orelse app.config.background).forWindowFocus(app.window_focused);
     const shader_now_ns = io.nanoTimestamp();
-    if (g_post_chain.anyActive()) {
+    const shader_active = g_post_chain.anyActive();
+    defer if (shader_active) g_post_chain.endFrame();
+    if (shader_active) {
         g_post_chain.noteFocus(shader_now_ns, app.window_focused);
         if (g_ft_renderer) |*renderer| if (app.ghostty) |*runtime| if (app.activePane()) |active_pane| {
             var ox: f32 = 0;
@@ -5761,8 +5816,21 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                 ox = @floatFromInt(leaf.bounds.x);
                 oy = @floatFromInt(leaf.bounds.y);
             };
-            notePostShaderPane(app, renderer, runtime, active_pane, ox, oy, height, shader_now_ns);
+            notePostShaderPane(app, renderer, runtime, active_pane, ox, oy, height, shader_now_ns, active_pane == keyboard_pane);
         };
+        if (keyboard_pane) |pane| {
+            if (pane.asLua()) |surface| {
+                notePostShaderUiCaret(if (app.window_focused) surface.clayState() else null, height, shader_now_ns);
+            } else if (readyTerminal(pane) == null) {
+                g_post_chain.uniforms.cursor_visible = false;
+            }
+        } else if (overlay_keyboard_owner == 0) {
+            g_post_chain.uniforms.cursor_visible = false;
+        }
+        const u = &g_post_chain.uniforms;
+        u.cursor_trail_decay = @as(f32, @floatFromInt(app.config.cursor.trail.decay)) / 1000;
+        u.cursor_trail_min_distance = app.config.cursor.trail.min_distance;
+        u.cursor_trail_color = if (app.config.cursor.trail.color) |color| rgbUniform(color) else u.cursor_color;
         g_post_chain.beginFrame(shader_now_ns, width, height);
     }
 
@@ -5886,7 +5954,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                             height,
                             width,
                             height,
-                            true,
+                            pane == keyboard_pane,
                             pane.render_dirty == .full or term.pty_wrote_this_frame or renderer.atlas_dirty,
                             copy_mode.copyModeSelectionRange(app, pane) orelse selection_mod.selectionRange(app, pane),
                             null,
@@ -6179,7 +6247,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         c.sgl_layer(0);
         if (g_clay_surface.owner_index == 0) {
             const pressed = pressedClayNode(&g_clay_surface, .{ .clay = g_clay_surface.surface_id }, .clickable_root);
-            drawClaySurface(&g_clay_surface, renderer, width, height, 0, 0, false, pressed, app.config.terminal_theme.foreground);
+            drawClaySurface(&g_clay_surface, renderer, width, height, 0, 0, false, pressed, &app.config);
         }
         drawGridDebug(app, renderer, width, height);
     }
@@ -6237,6 +6305,28 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     }
     c.sgl_draw_layer(1);
     c.sg_end_pass();
+    if (shader_active and overlay_keyboard_owner != 0) {
+        // Overlay geometry is known after Clay paints, including the scroll
+        // offsets and clipping. Submit it before the scene's post passes.
+        var surface: ?*ClaySurface = null;
+        if (app.window_focused) {
+            for (g_overlay_surfaces[0..g_overlay_surface_count]) |overlay| {
+                if (overlay.owner_index != overlay_keyboard_owner) continue;
+                surface = overlay;
+                break;
+            }
+        }
+        const u = &g_post_chain.uniforms;
+        const previous_rect = u.current_cursor;
+        const previous_visible = u.cursor_visible;
+        notePostShaderUiCaret(surface, height, shader_now_ns);
+        if (app.config.cursor.trail.color == null) u.cursor_trail_color = u.cursor_color;
+        if (g_post_chain.backgroundActive() and
+            (!std.meta.eql(previous_rect, u.current_cursor) or previous_visible != u.cursor_visible))
+        {
+            app.requestRedraw();
+        }
+    }
     if (shader_scene != null) g_post_chain.run();
     if (cmd_ipc.hasPendingScreenshot(app)) {
         const frame_width: usize = @intFromFloat(width);
@@ -7846,6 +7936,21 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
             }
         }
         return;
+    }
+
+    if (action == .press and event.mouse_button == c.SAPP_MOUSEBUTTON_LEFT) {
+        if (hitTestOverlayBackdrop(event.mouse_x, event.mouse_y)) |surface| {
+            // The release belongs to the backdrop even if the press closes it.
+            g_block_left_mouse_until_up = true;
+            g_mouse_button_down = null;
+            if (surface.overlay_backdrop == .dismiss) {
+                if (app.lua) |*runtime| {
+                    if (runtime.generation == surface.runtime_generation) runtime.dismissOverlayBackdrop(surface.surface_id);
+                }
+            }
+            c.sapp_consume_event();
+            return;
+        }
     }
 
     updateOverlayHover(app, event.mouse_x, event.mouse_y);

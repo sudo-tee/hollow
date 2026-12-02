@@ -27,6 +27,7 @@ typedef struct HollowClayNode {
     bool border_width_set;
     bool bold, scroll, scroll_x, clickable, reveal_start, list_item, measure;
     bool text_cursor; // Hovering shows the text (I-beam) cursor; for focusable inputs.
+    bool caret, caret_focused; // Both shapes follow cursor rounding; only focused carets drive shaders.
     bool button_label;
     bool center_ink;
     uint16_t ink_extra; // Extra measured pixels, encoded in the Clay font ID.

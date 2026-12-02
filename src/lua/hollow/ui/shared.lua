@@ -1062,7 +1062,11 @@ function M.normalize_overlay_backdrop(value)
       alpha = DEFAULT_BACKDROP.alpha
     end
     alpha = math.max(0, math.min(255, math.floor(alpha)))
-    return { color = c, alpha = alpha }
+    local backdrop = { color = c, alpha = alpha }
+    if value.dismiss_on_click == false then
+      backdrop.dismiss_on_click = false
+    end
+    return backdrop
   end
 
   return nil

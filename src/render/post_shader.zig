@@ -342,7 +342,6 @@ pub const Chain = struct {
     background_refresh: BackgroundRefresh = .{},
     background_frame: u32 = 0,
     empty_texture: ?EmptyTexture = null,
-    packed_uniforms: Packed = undefined,
     targets: [2]?Target = .{ null, null },
     target_size: [2]u32 = .{ 0, 0 },
     sampler: c.sg_sampler = .{ .id = 0 },
@@ -672,8 +671,16 @@ pub const Chain = struct {
         u.frame_rate = if (u.time_delta > 0) 1.0 / u.time_delta else 0;
         u.date = date(now_ns);
         self.last_frame_ns = now_ns;
-        if (target == .hlsl) u.packStd140(&self.packed_uniforms) else u.packNative(&self.packed_uniforms);
-        u.frame +%= 1;
+    }
+
+    pub fn endFrame(self: *Chain) void {
+        self.uniforms.frame +%= 1;
+    }
+
+    fn packFrame(self: *const Chain) Packed {
+        var packed_uniforms: Packed = undefined;
+        if (target == .hlsl) self.uniforms.packStd140(&packed_uniforms) else self.uniforms.packNative(&packed_uniforms);
+        return packed_uniforms;
     }
 
     /// Draw the background shader inside the scene pass. It replaces
@@ -681,7 +688,7 @@ pub const Chain = struct {
     pub fn drawBackground(self: *const Chain, opacity: f32, brightness: f32, window_alpha: f32) void {
         const pass = self.background orelse return;
         if (opacity <= 0) return;
-        var packed_uniforms = self.packed_uniforms;
+        var packed_uniforms = self.packFrame();
         if (self.background_target) |cache| {
             // The copy shader must not apply the Shadertoy layer wrapper again.
             setLayerUniforms(&packed_uniforms, 0, 1, 1);
@@ -712,6 +719,7 @@ pub const Chain = struct {
     /// swapchain.
     pub fn run(self: *Chain) void {
         if (!self.active() or self.targets[0] == null) return;
+        const packed_uniforms = self.packFrame();
         for (self.passes[0..self.pass_count], 0..) |pass, i| {
             const src = self.targets[i % 2].?;
             const last = i + 1 == self.pass_count;
@@ -729,7 +737,7 @@ pub const Chain = struct {
             bindings.views[0] = src.texture;
             bindings.samplers[0] = self.sampler;
             c.sg_apply_bindings(&bindings);
-            c.sg_apply_uniforms(0, &.{ .ptr = &self.packed_uniforms, .size = @sizeOf(Packed) });
+            c.sg_apply_uniforms(0, &.{ .ptr = &packed_uniforms, .size = @sizeOf(Packed) });
             c.sg_draw(0, 3, 1);
             c.sg_end_pass();
         }

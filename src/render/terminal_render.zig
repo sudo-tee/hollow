@@ -1287,9 +1287,11 @@ fn emitRoundedBar(x: f32, y: f32, w: f32, h: f32, color: ghostty.ColorRgb) void 
     }
 }
 
+pub const block_cursor_corner_radius: f32 = 3;
+
 fn emitBlockCursor(x: f32, y: f32, w: f32, h: f32, color: ghostty.ColorRgb, outline: f32, rounded: bool, round_left: bool, round_right: bool) void {
     const half_size = @min(w, h) * 0.5;
-    const radius = if (rounded) @min(3, half_size) else 0;
+    const radius = if (rounded) @min(block_cursor_corner_radius, half_size) else 0;
     const hollow = outline > 0;
     const border = @min(outline, half_size);
     const cap = @min(@ceil(@max(radius, border)), h * 0.5);

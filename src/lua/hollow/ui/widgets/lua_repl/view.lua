@@ -114,7 +114,7 @@ local function candidate_rows(menu, theme, h, muted, controller, id_prefix)
 end
 
 -- One draft line; the line holding the cursor draws it as a highlighted cell.
-local function input_line(line, theme, h, input, id_prefix, prompt)
+local function input_line(line, theme, h, input, id_prefix, prompt, focused)
   local editor = input or editor
   id_prefix = id_prefix or "repl"
   local value, offset = line.text, line.offset
@@ -126,11 +126,21 @@ local function input_line(line, theme, h, input, id_prefix, prompt)
       local col = editor.cursor - offset
       local next_col = editor.next(editor.cursor) - offset
       local under = value:sub(col + 1, next_col)
+      local caret = c.column({
+        text(
+          ui.when(under ~= "", under, " "),
+          focused == false and plain or { fg = theme.cursor_fg }
+        ),
+      }, {
+        id = id_prefix .. ":caret",
+        style = focused == false and { border = theme.cursor_bg }
+          or { bg = theme.cursor_bg, fg = theme.cursor_fg },
+        height = h,
+      })
+      caret._caret = focused ~= false
       return {
         text(value:sub(1, col), plain),
-        c.column({
-          text(ui.when(under ~= "", under, " "), { fg = theme.cursor_fg }),
-        }, { id = id_prefix .. ":caret", style = { bg = theme.cursor_bg }, height = h }),
+        caret,
         text(value:sub(next_col + 1), plain),
       }
     end, function()
@@ -215,7 +225,7 @@ function M.render(theme, ctx, opts)
     end),
     c.column(
       ui.each(lines, function(line)
-        return input_line(line, theme, h)
+        return input_line(line, theme, h, nil, nil, nil, ctx.focused)
       end),
       {
         id = "repl:input",

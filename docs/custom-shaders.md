@@ -181,7 +181,9 @@ Do not declare uniforms yourself; Hollow provides them.
 
 The cursor style constants are `CURSORSTYLE_BLOCK`, `CURSORSTYLE_BLOCK_HOLLOW`, `CURSORSTYLE_BAR`, `CURSORSTYLE_UNDERLINE` and `CURSORSTYLE_LOCK`.
 
-Cursor uniforms follow the focused pane and update only while the cursor is drawn, so a blinking cursor keeps its last position.
+Cursor uniforms follow the focused terminal or Lua text input, including inputs in overlays and Lua panes.
+A keyboard-focused overlay makes the pane behind it unfocused until keyboard focus returns to the pane.
+Cursor geometry stays available during blink-off frames; `iCursorVisible` tells the shader whether the cursor is drawn.
 
 ### Coordinates
 

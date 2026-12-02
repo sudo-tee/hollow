@@ -152,7 +152,7 @@ open = function()
     title = "Session active in another window",
     theme = shared.widget_theme("confirm"),
     width = 64,
-    backdrop = true,
+    backdrop = { dismiss_on_click = false },
     exclusive = false,
     pass_unhandled_keys = true,
     render = render,

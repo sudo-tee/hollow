@@ -47,6 +47,7 @@ const Field = enum {
     button_label,
     clickable,
     text_cursor,
+    caret,
     padding,
 };
 const fields = std.StaticStringMap(Field).initComptime(blk: {
@@ -62,6 +63,8 @@ pub const Surface = struct {
     nodes: [c.HOLLOW_CLAY_MAX_NODES]c.HollowClayNode = undefined,
     len: usize = 0,
     active: bool = false,
+    keyboard_owner: usize = 0,
+    overlay_backdrop: enum { none, keep, dismiss } = .none,
     debug: bool = false,
     mouse_x: f32 = -1,
     mouse_y: f32 = -1,
@@ -220,6 +223,10 @@ pub const Surface = struct {
                 .measure => node.measure = api.to_boolean(state, -1) != 0,
                 .clickable => node.clickable = api.to_boolean(state, -1) != 0,
                 .text_cursor => node.text_cursor = api.to_boolean(state, -1) != 0,
+                .caret => {
+                    node.caret = true;
+                    node.caret_focused = api.to_boolean(state, -1) != 0;
+                },
                 .align_y => node.align_y = @intFromFloat(std.math.clamp(numberAt(api, state, -1), 0, 2)),
                 .wrap => node.wrap = @intFromFloat(std.math.clamp(numberAt(api, state, -1), 0, 2)),
                 .text_align => node.text_align = @intFromFloat(std.math.clamp(numberAt(api, state, -1), 0, 2)),
@@ -277,11 +284,13 @@ pub const Surface = struct {
         api.push_number(state, renderer.cell_h);
         if (api.pcall(state, if (overlay_index != null) 5 else 4, 0, 0) != 0) {
             self.active = false;
+            self.keyboard_owner = 0;
             var error_len: usize = 0;
             if (api.to_lstring(state, -1, &error_len)) |ptr| std.log.err("Clay snapshot: {s}", .{ptr[0..error_len]});
             return;
         }
         self.owner_index = @intFromFloat(@max(0, number(api, state, ui_idx, "_layout_owner")));
+        self.keyboard_owner = @intFromFloat(@max(0, number(api, state, ui_idx, "_layout_keyboard_owner")));
         if (self.debug_closed) {
             self.debug_closed = false;
             api.push_boolean(state, 0);

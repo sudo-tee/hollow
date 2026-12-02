@@ -276,6 +276,30 @@ describe("Clay text-input overlay", function()
     assert.is_nil(ui._overlay_state()[1].backdrop)
   end)
 
+  it("cancels only the clicked dialog unless its backdrop opts out", function()
+    local cancelled = 0
+    local function cancel()
+      cancelled = cancelled + 1
+    end
+    ui.input.open({ prompt = "Name", backdrop = { dismiss_on_click = false }, on_cancel = cancel })
+    local first = stack[1]._layout_surface.id
+    assert.is_false(ui._overlay_state()[1].backdrop.dismiss_on_click)
+    ui._dismiss_overlay_backdrop(first)
+    assert.equals(1, #stack)
+    assert.equals(0, cancelled)
+    ui.input.close()
+
+    ui.input.open({ prompt = "Name", backdrop = true, on_cancel = cancel })
+    ui.notify.show("Above the dialog")
+    local second = stack[1]._layout_surface.id
+    ui._dismiss_overlay_backdrop(first)
+    assert.equals(2, #stack)
+    ui._dismiss_overlay_backdrop(second)
+    assert.equals(1, cancelled)
+    assert.equals(1, #stack)
+    assert.is_true(stack[1]._notify)
+  end)
+
   it("always uses Clay without serialized overlay rows", function()
     ui.input.open({ prompt = "Name", default = "world" })
     assert.is_true(ui._overlay_state()[1].clay)

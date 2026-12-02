@@ -13,6 +13,7 @@
 ---@class HollowUiThemeBackdrop
 ---@field color? HollowColor
 ---@field alpha? integer
+---@field dismiss_on_click? boolean Close the overlay on a backdrop click. Defaults to true.
 
 ---@class HollowPalette
 ---@field foreground HollowColor
@@ -2688,6 +2689,7 @@ local workspace = {}
 ---@field children? table
 ---@field text? string
 ---@field value? number Progress value.
+---@field private _caret? boolean Internal insertion cursor marker: true for filled, false for hollow.
 
 ---@class HollowUiComponentProps: HollowUiLayoutOptions
 ---@field theme? HollowUiTheme Override the render-scope palette.

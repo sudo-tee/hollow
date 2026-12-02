@@ -44,17 +44,22 @@ return function(value)
   -- a hollow caret otherwise; widget-routed fields pass `focused = true`.
   local focused = options.focused
   if focused == nil then
-    focused = options.focusable == false or (ctx.focus_id == prefix and ctx.focused ~= false)
+    focused = options.focusable == false or ctx.focus_id == prefix
   end
+  focused = focused and ctx.focused ~= false
   options.focused = nil
   local runs = {}
   local function add_run(index, span)
     local style = explicit and shared.resolve_tokens(span.style, theme) or span.style
-    runs[#runs + 1] = c.column({ c.text(span.text, style, { wrap = "none" }) }, {
+    local run = c.column({ c.text(span.text, style, { wrap = "none" }) }, {
       id = index == 2 and (prefix .. ":caret") or nil,
       height = cell_h,
       style = style,
     })
+    if index == 2 then
+      run._caret = focused
+    end
+    runs[#runs + 1] = run
   end
   local placeholder = options.placeholder
   assert(placeholder == nil or type(placeholder) == "string", "input placeholder must be a string")

@@ -157,6 +157,7 @@ return function(root, palette, namespace, ctx, focus)
       text_align = nonzero(text_align or 0),
       clickable = (clickable or text_cursor) or nil,
       text_cursor = text_cursor or nil,
+      caret = node._caret,
       measure = node.measure == true or nil,
     }
     local id
@@ -179,6 +180,9 @@ return function(root, palette, namespace, ctx, focus)
     else
       local entry = container_style(node.style)
       local style, paint = entry.style, entry.paint
+      if serialized.caret then
+        serialized.fg = text_style(node.style).fg
+      end
       local padding_value = node.padding
       if padding_value == nil then
         padding_value = style.padding

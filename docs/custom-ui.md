@@ -244,6 +244,10 @@ hollow.ui.sidebar.mount(ui.sidebar.new({
 A modal stack. Overlays receive `on_key(key, mods)` before normal
 keymaps, so they can swallow keys.
 
+Clicking an overlay's backdrop closes that overlay without passing the click to the pane below.
+Set `backdrop = { dismiss_on_click = false }` on the overlay or in its widget theme to keep the backdrop without closing on click.
+Use `backdrop = false` to remove the backdrop entirely.
+
 ```lua
 hollow.ui.overlay.push(hollow.ui.overlay.new({
   align = "center",

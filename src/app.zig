@@ -443,6 +443,7 @@ pub const App = struct {
     topbar_cache_visible: bool = false,
     topbar_cache_dirty: bool = true,
     window_focused: bool = true,
+    overlay_keyboard_focused: bool = false,
     /// Input source used when entering a Lua pane.
     keyboard_navigation: bool = false,
     topbar_cache_expires_at_ns: i128 = 0,
@@ -1784,12 +1785,12 @@ pub const App = struct {
                 pane.program_status.setFocused(false);
                 // Pane switches are focus changes for child terminals even when
                 // Hollow's OS window remains focused.
-                if (self.window_focused) self.sendFocusToPane(pane, false);
+                if (self.window_focused and !self.overlay_keyboard_focused) self.sendFocusToPane(pane, false);
             }
         }
         if (current) |pane| {
             pane.program_status.setFocused(true);
-            if (self.window_focused and previous != current) self.sendFocusToPane(pane, true);
+            if (self.window_focused and !self.overlay_keyboard_focused and previous != current) self.sendFocusToPane(pane, true);
         }
         self.invalidateFocusedPaneCache(previous, current);
         if (self.ghostty) |*runtime| {
@@ -1818,7 +1819,7 @@ pub const App = struct {
     pub fn refreshActivePaneBinding(self: *App) void {
         if (self.activePane()) |pane| {
             pane.invalidate();
-            if (pane.asLua() != null) @import("app/lua_panes.zig").focus(self, pane, self.window_focused);
+            if (pane.asLua() != null) @import("app/lua_panes.zig").focus(self, pane, self.window_focused and !self.overlay_keyboard_focused);
             if (self.ghostty) |*runtime| {
                 registerTerminalCallbacks(runtime, pane);
             }
@@ -2000,9 +2001,19 @@ pub const App = struct {
 
     pub fn sendFocus(self: *App, gained: bool) !void {
         self.window_focused = gained;
+        if (self.overlay_keyboard_focused) return;
         const pane = self.activePane() orelse return;
         if (!gained) if (pane.asTerminal()) |term| term.clipboard_read.revoke(self.allocator);
         self.sendFocusToPane(pane, gained);
+    }
+
+    pub fn setOverlayKeyboardFocus(self: *App, focused: bool) void {
+        if (self.overlay_keyboard_focused == focused) return;
+        self.overlay_keyboard_focused = focused;
+        const pane = self.activePane() orelse return;
+        pane.invalidate();
+        if (focused) if (pane.asTerminal()) |term| term.clipboard_read.revoke(self.allocator);
+        if (self.window_focused) self.sendFocusToPane(pane, !focused);
     }
 
     pub fn sendKey(self: *App, key: ghostty.Key, mods: u32, action: ghostty.KeyAction, text: ?[]const u8, altgr: bool) !bool {
@@ -2710,7 +2721,8 @@ pub const App = struct {
                 const pane_is_active = active_pane == pane;
                 pane.program_status.setFocused(pane_is_active);
                 const term = pane.asTerminal() orelse continue;
-                if (!pane_is_active or !self.window_focused) term.clipboard_read.revoke(self.allocator);
+                const pane_has_keyboard_focus = pane_is_active and self.window_focused and !self.overlay_keyboard_focused;
+                if (!pane_has_keyboard_focus) term.clipboard_read.revoke(self.allocator);
                 term.clipboard_read.expire(self.allocator, io.nanoTimestamp());
                 const active_screen_before = term.active_screen;
                 const pane_is_visible = for (visible) |leaf| {
@@ -2752,7 +2764,7 @@ pub const App = struct {
                 }
                 const sync_now_ns = io.nanoTimestamp();
                 if (term.clipboard_read.takePrompt()) |generation| {
-                    if (pane_is_active and self.window_focused and self.lua != null) {
+                    if (pane_has_keyboard_focus and self.lua != null) {
                         self.emitLuaBuiltInEvent("term:clipboard_read_requested", .{ .clipboard_read_request = .{
                             .pane_id = pane.id,
                             .generation = generation,
@@ -2975,7 +2987,7 @@ pub const App = struct {
                         next_idle_render_poll_ns = pane_idle_deadline_ns;
                     }
                 }
-                if (is_active) {
+                if (is_active and !self.overlay_keyboard_focused) {
                     next_cursor_blink_ns = terminal_render_app.nextCursorBlinkNs(runtime, term.render_state, pane, self, now_ns) orelse 0;
                 }
                 if (term.pending_alt_screen_nudge) {

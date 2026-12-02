@@ -375,6 +375,7 @@ function ui._layout_prepare(width, height, cell_w, cell_h)
     ui._expire_overlays()
   end
   local stack = require("hollow.state").get().ui.overlay_stack
+  ui._layout_keyboard_owner = 0
   local ctx = { width = width, height = height, cell_w = cell_w, cell_h = cell_h }
   for _, widget in ipairs(stack) do
     local surface = widget._layout_surface
@@ -394,6 +395,24 @@ function ui._layout_prepare(width, height, cell_w, cell_h)
         surface_id = surface.id,
         frame = surface.frame,
       }
+    end
+  end
+  -- A passive overlay can paint above the widget that owns keyboard input.
+  for index = #stack, 1, -1 do
+    local widget = stack[index]
+    local surface = widget._layout_surface
+    if
+      (
+        not widget._pass_keys
+        and (
+          widget._modal
+          or shared.normalize_overlay_backdrop(widget.backdrop)
+          or (widget._layout_snapshot and not widget._notify and type(widget.on_key) == "function")
+        )
+      ) or (widget._layout_snapshot and surface:focused_id())
+    then
+      ui._layout_keyboard_owner = index
+      break
     end
   end
   for index = #stack, 1, -1 do

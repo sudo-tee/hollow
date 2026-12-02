@@ -35,6 +35,27 @@ describe("compact command line", function()
     assert.is_truthy(text():find(value, 1, true), text())
   end
 
+  it("publishes its caret under passive overlays and gives focus back on close", function()
+    ui.command_line.open({ text = "split" })
+    ui.notify.show("Passive overlay")
+    ui._layout_prepare(1000, 700, 8, 19)
+    assert.equals(2, ui._layout_owner)
+    assert.equals(1, ui._layout_keyboard_owner)
+    assert.is_true(ui._layout_prepare_overlay(1, 1000, 700, 8, 19))
+    local caret
+    for _, node in ipairs(ui._layout_tree) do
+      if node.caret then
+        caret = node
+        break
+      end
+    end
+    assert.is_truthy(caret and caret.fg and caret.bg)
+    key("escape") -- Dismiss the notification before closing the editor.
+    key("escape")
+    ui._layout_prepare(1000, 700, 8, 19)
+    assert.equals(0, ui._layout_keyboard_owner)
+  end)
+
   it("opens via action and default shortcut and preserves draft on Escape", function()
     env.hollow.action.command_line()
     assert.equals(1, #stack)

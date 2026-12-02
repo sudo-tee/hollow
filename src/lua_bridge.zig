@@ -1517,6 +1517,22 @@ pub const Runtime = struct {
         return active;
     }
 
+    pub fn dismissOverlayBackdrop(self: *Runtime, surface_id: f64) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        const api = self.context.api;
+        const top = api.get_top(self.state);
+        defer api.set_top(self.state, top);
+        api.get_field(self.state, LUA_GLOBALSINDEX, "hollow");
+        if (api.value_type(self.state, -1) != @backingInt(LuaType.table)) return;
+        api.get_field(self.state, -1, "ui");
+        if (api.value_type(self.state, -1) != @backingInt(LuaType.table)) return;
+        api.get_field(self.state, -1, "_dismiss_overlay_backdrop");
+        if (api.value_type(self.state, -1) != @backingInt(LuaType.function)) return;
+        api.push_number(self.state, surface_id);
+        if (api.pcall(self.state, 1, 0, 0) != 0) logLuaError(api, self.state, "ui._dismiss_overlay_backdrop");
+    }
+
     pub fn emitBuiltInEvent(self: *Runtime, name: []const u8, payload: BuiltInPayload) void {
         _ = self.emitBuiltInEventChecked(name, payload);
     }

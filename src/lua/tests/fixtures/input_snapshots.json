@@ -79,7 +79,9 @@
     },
     {
       "bg": "#d8dee9",
+      "caret": true,
       "children": 1,
+      "fg": "#1f2430",
       "height": 20,
       "id": "test:input:caret"
     },
@@ -163,7 +165,9 @@
     },
     {
       "bg": "#d8dee9",
+      "caret": true,
       "children": 1,
+      "fg": "#1f2430",
       "height": 20,
       "id": "test:input:caret"
     },

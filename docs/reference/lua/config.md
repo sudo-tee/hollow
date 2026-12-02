@@ -131,6 +131,7 @@ Cursor thicknesses are in framebuffer pixels, limited to `1–16` and to the cel
 `bar_thickness = false` uses the automatic width (usually 2–3 px); underline and hollow outline thicknesses default to `4` and `2`.
 Only the focused pane can blink, and the cursor stays steady while the window is unfocused.
 `rounded` controls rounding on bars, filled blocks, and hollow blocks, and defaults to `true`.
+Lua input carets follow the same rounding setting.
 `busy` selects the steady cursor shown during a foreground command reported by shell integration.
 It defaults to `"block"`; use `false` to keep the normal cursor behavior while a command runs.
 Alternate-screen programs retain control of their cursor style.

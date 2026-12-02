@@ -13,20 +13,44 @@ local overlay_stack = state.ui.overlay_stack
 
 ui.overlay = ui.overlay or {}
 
+local function backdrop_for(widget)
+  local palette = widget._palette or shared.palette(widget._kind or "all")
+  if widget._theme_backdrop then
+    return shared.normalize_overlay_backdrop(palette.backdrop)
+  end
+  return shared.normalize_overlay_backdrop(widget.backdrop)
+end
+
 ---@param widget HollowUiWidget
 ---@return HollowUiOverlaySerializedWidget
 local function serialize_overlay_widget(widget)
-  local palette = widget._palette or shared.palette(widget._kind or "all")
-  local backdrop = widget.backdrop
-  if widget._theme_backdrop then
-    backdrop = palette.backdrop
-  end
   return {
     clay = true,
     layout = widget._layout_snapshot,
     stack_context = widget._notify and "notification" or (widget._modal and "modal" or "overlay"),
-    backdrop = shared.normalize_overlay_backdrop(backdrop),
+    backdrop = backdrop_for(widget),
   }
+end
+
+function ui._dismiss_overlay_backdrop(surface_id)
+  for _, widget in ipairs(overlay_stack) do
+    local surface = widget._layout_surface
+    if surface and surface.id == surface_id then
+      local backdrop = backdrop_for(widget)
+      if backdrop and backdrop.dismiss_on_click ~= false then
+        -- Use the built-in cancellation path so callbacks and notification
+        -- state are updated just as they are on Escape.
+        if (widget._modal or widget._notify) and widget.on_key then
+          widget.on_key("escape", "")
+        end
+        ui.close_overlay_widget(widget)
+        if type(state.host_api.request_redraw) == "function" then
+          state.host_api.request_redraw()
+        end
+      end
+      return
+    end
+  end
 end
 
 function ui._expire_overlays()

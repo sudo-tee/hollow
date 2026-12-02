@@ -402,6 +402,7 @@ function M.resolve_widget(kind, theme)
       result.backdrop = { color = resolved.backdrop, alpha = DEFAULT_WIDGET_THEME.backdrop.alpha }
     elseif type(resolved.backdrop) == "table" then
       result.backdrop = {
+        dismiss_on_click = resolved.backdrop.dismiss_on_click,
         color = color_or(
           resolved.backdrop.color or resolved.backdrop.bg,
           DEFAULT_WIDGET_THEME.backdrop.color
