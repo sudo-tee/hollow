@@ -295,68 +295,89 @@
       "wrap": 2
     },
     {
-      "children": 12,
+      "children": 3,
       "height": 19,
-      "id": "test:auto:35",
+      "id": "test:activity:hints",
       "kind": 1,
       "scroll_x": true,
       "width": -1
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "children": 4,
+      "kind": 1
+    },
+    {
+      "fg": "#d8dee9",
       "kind": 2,
-      "text": "Enter",
+      "text": "Details ",
       "wrap": 2
     },
     {
-      "fg": "#81a1c1",
-      "kind": 2,
-      "text": " open   ",
-      "wrap": 2
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "fg": "#9297a2",
       "kind": 2,
       "text": "v",
       "wrap": 2
     },
     {
-      "fg": "#81a1c1",
+      "fg": "#d8dee9",
       "kind": 2,
-      "text": " details   ",
+      "text": "   Copy ",
       "wrap": 2
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
       "kind": 2,
       "text": "y",
       "wrap": 2
     },
     {
-      "fg": "#81a1c1",
-      "kind": 2,
-      "text": " copy   ",
-      "wrap": 2
+      "width": -1
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
-      "kind": 2,
-      "text": "d",
-      "wrap": 2
+      "children": 4,
+      "kind": 1
     },
     {
       "fg": "#81a1c1",
       "kind": 2,
-      "text": " dismiss   ",
+      "text": "Search ",
       "wrap": 2
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
       "kind": 2,
       "text": "/",
       "wrap": 2
@@ -364,20 +385,24 @@
     {
       "fg": "#81a1c1",
       "kind": 2,
-      "text": " search   ",
+      "text": "   Views ",
       "wrap": 2
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
       "kind": 2,
       "text": "Tab",
-      "wrap": 2
-    },
-    {
-      "fg": "#81a1c1",
-      "kind": 2,
-      "text": " views   ",
       "wrap": 2
     }
   ],
@@ -502,63 +527,114 @@
       "wrap": 2
     },
     {
-      "children": 8,
+      "children": 3,
       "height": 19,
-      "id": "test:auto:15",
+      "id": "test:activity:hints",
       "kind": 1,
       "scroll_x": true,
       "width": -1
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "children": 6,
+      "kind": 1
+    },
+    {
+      "fg": "#d8dee9",
+      "kind": 2,
+      "text": "Scroll ",
+      "wrap": 2
+    },
+    {
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
       "kind": 2,
       "text": "↑/↓",
       "wrap": 2
     },
     {
-      "fg": "#81a1c1",
+      "fg": "#d8dee9",
       "kind": 2,
-      "text": " scroll   ",
+      "text": "   Page ",
       "wrap": 2
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
       "kind": 2,
       "text": "PgUp/PgDn",
       "wrap": 2
     },
     {
+      "fg": "#d8dee9",
+      "kind": 2,
+      "text": "   Copy ",
+      "wrap": 2
+    },
+    {
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
+      "kind": 2,
+      "text": "y/Ctrl+c",
+      "wrap": 2
+    },
+    {
+      "width": -1
+    },
+    {
+      "children": 2,
+      "kind": 1
+    },
+    {
       "fg": "#81a1c1",
       "kind": 2,
-      "text": " page   ",
+      "text": "Back ",
       "wrap": 2
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
-      "kind": 2,
-      "text": "y/Ctrl-C",
-      "wrap": 2
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
     },
     {
-      "fg": "#81a1c1",
-      "kind": 2,
-      "text": " copy   ",
-      "wrap": 2
-    },
-    {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "fg": "#9297a2",
       "kind": 2,
       "text": "Esc",
-      "wrap": 2
-    },
-    {
-      "fg": "#81a1c1",
-      "kind": 2,
-      "text": " back   ",
       "wrap": 2
     }
   ]

@@ -428,9 +428,20 @@ local function is_load_row(item)
   return type(item) == "table" and (item.source == "session_load" or item.source == "project_load")
 end
 
-local function is_session_row(item)
-  return is_load_row(item)
-    or (type(item) == "table" and (item.source == "session" or item.source == "domain_header"))
+local function can_rename(item)
+  return type(item) == "table" and item.is_open == true
+end
+
+local function can_close(item)
+  if type(item) ~= "table" or is_load_row(item) or item.source == "domain_header" then
+    return false
+  end
+  return item.is_open == true
+    or (
+      item.source == "session"
+      and type(item.session_id) == "string"
+      and not item.session_restore_all
+    )
 end
 
 local function load_domain(domain)
@@ -446,7 +457,26 @@ local function switcher_actions()
   local list = {
     {
       name = "select",
-      desc = "switch",
+      scope = "row",
+      desc = function(item)
+        if type(item) ~= "table" then
+          return "switch"
+        elseif item.source == "domain_header" then
+          return "toggle"
+        elseif is_load_row(item) then
+          return "load"
+        elseif item.source == "session" then
+          if item.session_restore_all then
+            return "restore all"
+          elseif item.session_remembered then
+            return "reconnect"
+          elseif item.session_attached then
+            return "take over"
+          end
+          return "attach"
+        end
+        return item.is_open and "switch" or "open"
+      end,
       fn = function(item)
         if item and item.source == "domain_header" then
           return
@@ -465,24 +495,24 @@ local function switcher_actions()
     },
     {
       name = "rename",
+      scope = "row",
       key = switcher.rename_key or DEFAULT_RENAME_KEY,
       desc = switcher.rename_desc or "rename",
+      when = can_rename,
       fn = function(item)
-        if is_session_row(item) then
-          return
-        end
         ui.select.close()
         actions.open_rename_input(item)
       end,
     },
     {
       name = "close",
+      scope = "row",
       key = switcher.close_key or DEFAULT_CLOSE_KEY,
-      desc = switcher.close_desc or "close",
+      desc = function(item)
+        return switcher.close_desc or (item and item.source == "session" and "kill" or "close")
+      end,
+      when = can_close,
       fn = function(item)
-        if not item or is_load_row(item) or item.source == "domain_header" then
-          return
-        end
         if item.source == "session" then
           ui.select.close()
           sessions.kill(item)

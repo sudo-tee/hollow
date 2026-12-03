@@ -172,7 +172,7 @@ local function key_hints(muted, h, scrolled, docked)
     hints[#hints + 1] = { "PgUp/PgDn", "scroll" }
   end
   hints.id, hints.height, hints.width, hints.scroll_x = "repl:footer", h, "grow", true
-  hints.plain, hints.separator, hints.description_style = true, " · ", muted
+  hints.description_style = muted
   return c.hints(hints)
 end
 

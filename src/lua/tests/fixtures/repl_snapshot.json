@@ -93,16 +93,80 @@
       "wrap": 2
     },
     {
-      "children": 1,
+      "children": 6,
       "height": 19,
       "id": "test:repl:footer",
+      "kind": 1,
       "scroll_x": true,
       "width": -1
     },
     {
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "Enter run · Tab complete · Esc close",
+      "text": "Run ",
+      "wrap": 2
+    },
+    {
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
+      "kind": 2,
+      "text": "Enter",
+      "wrap": 2
+    },
+    {
+      "fg": "#81a1c1",
+      "kind": 2,
+      "text": "   Complete ",
+      "wrap": 2
+    },
+    {
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
+      "kind": 2,
+      "text": "Tab",
+      "wrap": 2
+    },
+    {
+      "fg": "#81a1c1",
+      "kind": 2,
+      "text": "   Close ",
+      "wrap": 2
+    },
+    {
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
+      "kind": 2,
+      "text": "Esc",
       "wrap": 2
     }
   ],
@@ -401,16 +465,80 @@
       "wrap": 2
     },
     {
-      "children": 1,
+      "children": 6,
       "height": 19,
       "id": "test:repl:footer",
+      "kind": 1,
       "scroll_x": true,
       "width": -1
     },
     {
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "Tab/↑/↓ select · Enter insert · Esc dismiss",
+      "text": "Select ",
+      "wrap": 2
+    },
+    {
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
+      "kind": 2,
+      "text": "Tab/↑/↓",
+      "wrap": 2
+    },
+    {
+      "fg": "#81a1c1",
+      "kind": 2,
+      "text": "   Insert ",
+      "wrap": 2
+    },
+    {
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
+      "kind": 2,
+      "text": "Enter",
+      "wrap": 2
+    },
+    {
+      "fg": "#81a1c1",
+      "kind": 2,
+      "text": "   Dismiss ",
+      "wrap": 2
+    },
+    {
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
+      "kind": 2,
+      "text": "Esc",
       "wrap": 2
     }
   ]

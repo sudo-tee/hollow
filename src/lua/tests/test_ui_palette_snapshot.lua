@@ -13,7 +13,7 @@ describe("command palette snapshot", function()
           desc = "Open item",
           category = "general",
           category_label = "General",
-          chords = {},
+          chords = { "<C-o>" },
         },
         {
           name = "close",

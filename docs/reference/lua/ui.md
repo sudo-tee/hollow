@@ -389,7 +389,7 @@ into private node styles. Automatic IDs no longer mutate the source style table.
 | `title` | `fg = "title"`, bold |
 | `pill` | Radius 4, horizontal padding 4 |
 | `badge` | `fg = "panel_bg"`, bold, radius 4, padding x=5/y=1 |
-| `kbd` | `fg = "fg"`, `bg = "input_bg"`, radius 3, horizontal padding 4 |
+| `kbd` | `fg = "kbd_fg|fg"`, `bg = "hover_bg"`, radius 3, horizontal padding 4 |
 
 ### Compatibility notes
 
@@ -970,8 +970,20 @@ hollow.ui.select.open({
   chrome = ...,
   theme = ...,
   actions = {
-    { name = "open",  desc = "open",  fn = function(item) end, key = "<Enter>" },
-    { name = "rename", desc = "rename", fn = function(item) end, key = "<C-r>" },
+    {
+      name = "open",
+      desc = function(item) return item.is_open and "switch" or "open" end,
+      fn = function(item) end,
+      key = "<Enter>",
+    },
+    {
+      name = "rename",
+      desc = "rename",
+      scope = "row",
+      when = function(item) return item.is_open end,
+      fn = function(item) end,
+      key = "<C-r>",
+    },
   },
   on_cancel = function() end,
 })
@@ -1002,6 +1014,10 @@ processes from them.
 
 The first action is the primary action bound to `Enter` (or whatever
 key you put in `actions[1].key`).
+`when(item)` hides unsupported action hints and disables those keys.
+`desc(item)` may return a row-specific footer label.
+Set `scope = "row"` on actions that act on the selected row.
+Their hints lead the footer with brighter labels, and global hints stay pinned to the right.
 
 Optional `group_by(item)` returns a category key, ordered lexically; filtering remains global and ranks matches within each category.
 `group_label(key)` supplies its heading, and `group_item(key)` supplies the payload passed to actions when that heading is focused.

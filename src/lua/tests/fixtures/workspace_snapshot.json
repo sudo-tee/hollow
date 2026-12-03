@@ -288,7 +288,7 @@
     "wrap": 2
   },
   {
-    "children": 11,
+    "children": 3,
     "height": 20,
     "id": "test:select:hints",
     "kind": 1,
@@ -296,73 +296,108 @@
     "width": -1
   },
   {
-    "bold": true,
-    "fg": "#b48ead",
+    "children": 6,
+    "id": "test:select:hints:row",
+    "kind": 1
+  },
+  {
+    "fg": "#d8dee9",
     "kind": 2,
-    "text": "<CR>",
+    "text": "Switch ",
     "wrap": 2
+  },
+  {
+    "bg": "#2a2d38",
+    "children": 1,
+    "padding": {
+      "bottom": 0,
+      "left": 4,
+      "right": 4,
+      "top": 0
+    },
+    "radius": 3
+  },
+  {
+    "fg": "#9297a2",
+    "kind": 2,
+    "text": "Enter",
+    "wrap": 2
+  },
+  {
+    "fg": "#d8dee9",
+    "kind": 2,
+    "text": "   Rename ",
+    "wrap": 2
+  },
+  {
+    "bg": "#2a2d38",
+    "children": 1,
+    "padding": {
+      "bottom": 0,
+      "left": 4,
+      "right": 4,
+      "top": 0
+    },
+    "radius": 3
+  },
+  {
+    "fg": "#9297a2",
+    "kind": 2,
+    "text": "Ctrl+r",
+    "wrap": 2
+  },
+  {
+    "fg": "#d8dee9",
+    "kind": 2,
+    "text": "   Close ",
+    "wrap": 2
+  },
+  {
+    "bg": "#2a2d38",
+    "children": 1,
+    "padding": {
+      "bottom": 0,
+      "left": 4,
+      "right": 4,
+      "top": 0
+    },
+    "radius": 3
+  },
+  {
+    "fg": "#9297a2",
+    "kind": 2,
+    "text": "Ctrl+x",
+    "wrap": 2
+  },
+  {
+    "width": -1
+  },
+  {
+    "children": 2,
+    "id": "test:select:hints:global",
+    "kind": 1
   },
   {
     "fg": "#81a1c1",
     "kind": 2,
-    "text": " switch",
+    "text": "New ",
     "wrap": 2
   },
   {
-    "fg": "#4c566a",
-    "kind": 2,
-    "text": "  ",
-    "wrap": 2
+    "bg": "#2a2d38",
+    "children": 1,
+    "padding": {
+      "bottom": 0,
+      "left": 4,
+      "right": 4,
+      "top": 0
+    },
+    "radius": 3
   },
   {
-    "bold": true,
-    "fg": "#b48ead",
+    "fg": "#9297a2",
     "kind": 2,
-    "text": "<C-r>",
-    "wrap": 2
-  },
-  {
-    "fg": "#81a1c1",
-    "kind": 2,
-    "text": " rename",
-    "wrap": 2
-  },
-  {
-    "fg": "#4c566a",
-    "kind": 2,
-    "text": "  ",
-    "wrap": 2
-  },
-  {
-    "bold": true,
-    "fg": "#b48ead",
-    "kind": 2,
-    "text": "<C-x>",
-    "wrap": 2
-  },
-  {
-    "fg": "#81a1c1",
-    "kind": 2,
-    "text": " close",
-    "wrap": 2
-  },
-  {
-    "fg": "#4c566a",
-    "kind": 2,
-    "text": "  ",
-    "wrap": 2
-  },
-  {
-    "bold": true,
-    "fg": "#b48ead",
-    "kind": 2,
-    "text": "<C-n>",
-    "wrap": 2
-  },
-  {
-    "fg": "#81a1c1",
-    "kind": 2,
-    "text": " new",
+    "text": "Ctrl+n",
     "wrap": 2
   }
 ]

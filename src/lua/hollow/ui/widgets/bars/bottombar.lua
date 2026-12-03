@@ -1,4 +1,5 @@
 local color = require("hollow.color")
+local keycap = require("hollow.ui.keycap")
 local shared = require("hollow.ui.shared")
 local styles = require("hollow.ui.recipes.bottombar")
 local hollow = _G.hollow
@@ -67,13 +68,13 @@ local function special_mode_chip(text, theme, kind)
 end
 
 local function special_mode_key(text, theme)
-  return ui.span(text, styles(theme).key)
+  return ui.span(keycap.label(text), styles(theme).key)
 end
 
 local function special_mode_hint(key, label, theme)
   return {
     special_mode_key(key, theme),
-    ui.span(" " .. label .. " ", styles(theme).label),
+    ui.span(" " .. keycap.description(label) .. " ", styles(theme).label),
   }
 end
 
@@ -106,7 +107,7 @@ local function special_mode_legend(copy_mode, quick_select, theme)
         special_mode_hint("h/j/k/l", "move", theme),
         special_mode_hint("gg/G", "ends", theme),
         special_mode_hint("v", "sel", theme),
-        special_mode_hint("C-v", "blk", theme),
+        special_mode_hint("<C-v>", "blk", theme),
         special_mode_hint("n/N", "match", theme),
         special_mode_hint("y", "copy", theme),
         special_mode_hint("q", "exit", theme),

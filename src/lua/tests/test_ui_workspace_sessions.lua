@@ -27,13 +27,17 @@ describe("workspace switcher sessions", function()
     return out
   end
 
-  local function action(name)
+  local function action_entry(name)
     for _, entry in ipairs(select_opts.actions) do
       if entry.name == name then
-        return entry.fn
+        return entry
       end
     end
     error("missing action " .. name)
+  end
+
+  local function action(name)
+    return action_entry(name).fn
   end
 
   local function list_calls(domain)
@@ -134,6 +138,20 @@ describe("workspace switcher sessions", function()
     local loads = rows("session_load")
     harness.assert_equal(#loads, 1, "SSH domain should get a load row")
     harness.assert_equal(loads[1].domain, "remote", "load row should target the SSH domain")
+  end)
+
+  it("offers rename and close only for rows that support them", function()
+    open_switcher()
+    local rename = action_entry("rename")
+    local close = action_entry("close")
+
+    assert.is_true(rename.when({ is_open = true }))
+    assert.is_false(rename.when({ source = "host", is_open = false }))
+    assert.is_true(close.when({ is_open = true }))
+    assert.is_false(close.when({ source = "host", is_open = false }))
+    assert.is_true(close.when({ source = "session", session_id = "s1" }))
+    assert.is_false(close.when({ source = "session", session_restore_all = true }))
+    assert.equals("kill", close.desc({ source = "session", session_id = "s1" }))
   end)
 
   it("loads an SSH host only when its row is activated", function()

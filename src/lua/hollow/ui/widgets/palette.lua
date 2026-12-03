@@ -1,6 +1,7 @@
 local c = require("hollow.ui.components")
 local categories = require("hollow.ui.behaviors.categories")
 local category_row = require("hollow.ui.components.category")
+local keycap = require("hollow.ui.keycap")
 local list_item = require("hollow.ui.components.list_item")
 local list_row = require("hollow.ui.recipes.list_row")
 local props = require("hollow.ui.components.props")
@@ -241,9 +242,13 @@ end
 ---@param is_hovered boolean
 ---@param theme HollowUiTheme
 ---@param query string
+---@param plain boolean Show chords as text instead of key chips.
 ---@return HollowUiRenderableNode[]
-local function entry_nodes(entry, is_selected, is_hovered, theme, query)
-  local chord_text = #entry.chords > 0 and ("  " .. table.concat(entry.chords, " ")) or ""
+local function entry_nodes(entry, is_selected, is_hovered, theme, query, plain)
+  local chord_text = plain
+      and #entry.chords > 0
+      and ("  " .. hollow.tbl(entry.chords):map(keycap.label):join(" "))
+    or ""
   local right_text = entry.domain_name and entry.desc or chord_text
   local label_text = (entry.mode_label ~= "" and (entry.mode_label .. " ") or "")
     .. (
@@ -394,16 +399,19 @@ function ui.command_palette.open(opts)
           meta_style = s.counter,
         }),
         filter = filter,
-        hints = {
-          id = "select:hints",
-          width = "grow",
-          height = cell_h,
-          scroll_x = true,
-          key_style = s.key_hint,
-          description_style = s.muted,
-          { "<CR>", "execute" },
-          { "<Esc>", "dismiss" },
-        },
+        hints = c.row({
+          c.hints({
+            theme = render_theme,
+            description_style = s.label,
+            { "<CR>", "execute" },
+          }),
+          c.spacer(),
+          c.hints({
+            theme = render_theme,
+            description_style = s.muted,
+            { "<Esc>", "dismiss" },
+          }),
+        }, { id = "select:hints", width = "grow", height = cell_h, scroll_x = true }),
         list = {
           id = "select:viewport",
           axis = "both",
@@ -445,13 +453,25 @@ function ui.command_palette.open(opts)
               theme = render_theme,
               selected = selected,
               hovered = hovered,
+              align_y = "center",
               on_activate = on_activate,
               c.rich({
                 width = "grow",
                 prefix = id,
                 plain = view.plain,
-                entry_nodes(entry.item, selected, hovered, render_theme, filter.value),
+                entry_nodes(entry.item, selected, hovered, render_theme, filter.value, view.plain),
               }),
+              c.when(
+                not view.plain and not entry.item.domain_name and #entry.item.chords > 0,
+                function()
+                  return c.row(
+                    c.each(entry.item.chords, function(chord)
+                      return c.kbd({ key = chord, theme = render_theme })
+                    end),
+                    { gap = props.cell_w(ctx), padding = { right = props.cell_w(ctx) } }
+                  )
+                end
+              ),
             })
           end,
           empty = c.empty({ text = "No matches", style = s.empty, wrap = "words" }),

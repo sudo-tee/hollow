@@ -857,6 +857,8 @@ describe("activity center", function()
     env.get_key_handler()("d", 0)
     assert.equals(0, hollow.activity.summary().count)
     assert.is_nil(text():find("needle", 1, true))
+    notify("unrelated", "other")
+    hollow.activity.dismiss_all()
     env.get_key_handler()("tab", 0)
     assert.is_truthy(text():find("needle", 1, true))
     env.get_key_handler()("slash", 0)
@@ -864,6 +866,19 @@ describe("activity center", function()
     assert.is_nil(text():find("needle", 1, true))
     env.get_key_handler()("escape", 0)
     assert.is_truthy(text():find("needle", 1, true))
+
+    -- A layout can type slash from a different physical key.
+    host.clipboard_read = function()
+      return "NEEDLE"
+    end
+    env.get_key_handler()("digit_7", 1, "/")
+    assert.is_not_nil(clay.text_node(hollow.ui, "/ "))
+    env.get_key_handler()("v", 2)
+    assert.is_not_nil(clay.text_node(hollow.ui, "NEEDLE"))
+    assert.is_truthy(text():find("needle", 1, true))
+    assert.is_nil(text():find("unrelated", 1, true))
+    env.get_key_handler()("enter", 0)
+    assert.equals(101, env.recorded.focus_pane_by_id)
   end)
 
   it("highlights only the active view with a filled pill across key and mouse switches", function()

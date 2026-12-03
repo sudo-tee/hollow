@@ -4264,14 +4264,19 @@ fn renderTopbarTooltip(api: Api, state: *State, ui_idx: c_int, renderer: *FtRend
     const bg = parseHexColor(field(api, state, tooltip_idx, "bg") orelse "") orelse ghostty.ColorRgb{ .r = 35, .g = 39, .b = 47 };
     const fg = parseHexColor(field(api, state, tooltip_idx, "fg") orelse "") orelse ghostty.ColorRgb{ .r = 235, .g = 235, .b = 235 };
     const shortcut_fg = parseHexColor(field(api, state, tooltip_idx, "shortcut_fg") orelse "") orelse fg;
+    const shortcut_bg = parseHexColor(field(api, state, tooltip_idx, "shortcut_bg") orelse "");
+    const shortcut_border = parseHexColor(field(api, state, tooltip_idx, "shortcut_border") orelse "");
     const padding = 7.0;
     const gap = 4.0;
     const shortcut_gap = 8.0;
+    const chip_padding = 4.0;
     const label_width = renderer.measureUiLabel(label, false);
     var width = label_width + 2 * padding;
     var show_shortcut = false;
+    var shortcut_width: f32 = 0;
     if (shortcut) |text| {
-        const extra = shortcut_gap + renderer.measureUiLabel(text, true);
+        shortcut_width = renderer.measureUiLabel(text, true) + 2 * chip_padding;
+        const extra = shortcut_gap + shortcut_width;
         if (width + extra + 2 * gap <= viewport.?[0]) {
             show_shortcut = true;
             width += extra;
@@ -4286,7 +4291,10 @@ fn renderTopbarTooltip(api: Api, state: *State, ui_idx: c_int, renderer: *FtRend
     renderer.drawUiLabel(x + padding, y + 4, label, fg.r, fg.g, fg.b, false);
     c.sgl_load_default_pipeline();
     if (show_shortcut) {
-        renderer.drawUiLabel(x + padding + label_width + shortcut_gap, y + 4, shortcut.?, shortcut_fg.r, shortcut_fg.g, shortcut_fg.b, true);
+        const chip_x = x + padding + label_width + shortcut_gap;
+        if (shortcut_bg) |chip| drawRoundedRect(chip_x, y + 3, shortcut_width, height - 6, 3, chip.r, chip.g, chip.b, 255);
+        if (shortcut_border) |line| drawRoundedRectOutline(chip_x, y + 3, shortcut_width, height - 6, 3, 1, line.r, line.g, line.b, 255);
+        renderer.drawUiLabel(chip_x + chip_padding, y + 4, shortcut.?, shortcut_fg.r, shortcut_fg.g, shortcut_fg.b, true);
         c.sgl_load_default_pipeline();
     }
 }

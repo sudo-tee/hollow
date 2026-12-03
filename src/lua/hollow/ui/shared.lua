@@ -48,6 +48,11 @@ local function build_widget_palette(spec)
     palette.button_emphasis_bg =
       color.brighten_hex_color(palette.selected_bg, 0.25, palette.panel_bg)
   end
+  if
+    spec.overrides.kbd_fg == nil and (spec.overrides.fg ~= nil or spec.overrides.hover_bg ~= nil)
+  then
+    palette.kbd_fg = color.blend_hex_color(palette.fg, palette.hover_bg, 0.4, palette.fg)
+  end
   return palette
 end
 

@@ -237,7 +237,7 @@
     "wrap": 2
   },
   {
-    "children": 5,
+    "children": 4,
     "height": 19,
     "id": "test:select:hints",
     "kind": 1,
@@ -245,35 +245,49 @@
     "width": -1
   },
   {
-    "bold": true,
-    "fg": "#b48ead",
+    "fg": "#81a1c1",
     "kind": 2,
-    "text": "<CR>",
+    "text": "Open ",
+    "wrap": 2
+  },
+  {
+    "bg": "#2a2d38",
+    "children": 1,
+    "padding": {
+      "bottom": 0,
+      "left": 4,
+      "right": 4,
+      "top": 0
+    },
+    "radius": 3
+  },
+  {
+    "fg": "#9297a2",
+    "kind": 2,
+    "text": "Enter",
     "wrap": 2
   },
   {
     "fg": "#81a1c1",
     "kind": 2,
-    "text": " open",
+    "text": "   Remove ",
     "wrap": 2
   },
   {
-    "fg": "#4c566a",
-    "kind": 2,
-    "text": "  ",
-    "wrap": 2
+    "bg": "#2a2d38",
+    "children": 1,
+    "padding": {
+      "bottom": 0,
+      "left": 4,
+      "right": 4,
+      "top": 0
+    },
+    "radius": 3
   },
   {
-    "bold": true,
-    "fg": "#b48ead",
+    "fg": "#9297a2",
     "kind": 2,
-    "text": "<C-d>",
-    "wrap": 2
-  },
-  {
-    "fg": "#81a1c1",
-    "kind": 2,
-    "text": " remove",
+    "text": "Ctrl+d",
     "wrap": 2
   }
 ]

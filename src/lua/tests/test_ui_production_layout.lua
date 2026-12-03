@@ -90,7 +90,7 @@ describe("production Clay pickers", function()
       end,
     })
     assert.equals("#123456", text("Custom:").fg)
-    assert.is_not_nil(text("  <C-a>"))
+    assert.is_not_nil(text("Ctrl+a"))
     assert.is_nil(ui._overlay_state()[1].backdrop)
     local beta = find(":palette:item:entry:2")
     ui.dispatch_overlay_key("l", 0)
@@ -185,7 +185,13 @@ describe("production Clay pickers", function()
   it("preserves custom workspace formatters and rename/create keyboard flows", function()
     workspaces(1)
     require("hollow.ui.workspace.source").items = function()
-      return { { name = hollow.term.current_workspace().name, workspace_id = 1 } }
+      return {
+        {
+          name = hollow.term.current_workspace().name,
+          workspace_id = hollow.term.current_workspace().id,
+          is_open = true,
+        },
+      }
     end
     ui.workspace.open_switcher({
       format_item = function(item)

@@ -133,9 +133,9 @@
     "scroll": true,
     "scroll_x": true,
     "scrollbar_id": "test:select:scrollbar:1",
-    "scrollbar_thumb_color": "#f7d794",
+    "scrollbar_thumb_color": "#636873",
     "scrollbar_thumb_size": 0.066666666666666999,
-    "scrollbar_track_color": "#81a1c1",
+    "scrollbar_track_color": "#545964",
     "width": -1
   },
   {

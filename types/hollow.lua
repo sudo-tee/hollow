@@ -128,6 +128,7 @@
 ---@field parts? HollowUiPaintParts Native component paint defaults, separate from geometry.
 ---@field styles? HollowUiThemeStyles Built-in component slot overrides, e.g. `{ select = { label = { fg = "title" } } }`.
 ---@field button_emphasis_bg? HollowColor Default dialog-button emphasis, derived after widget overrides.
+---@field kbd_fg? HollowColor Default keycap foreground, blended toward the chip background.
 ---@field panel_bg? HollowColor
 ---@field panel_border? HollowColor
 ---@field divider? HollowColor
@@ -302,7 +303,7 @@
 ---| "input_bg"|"input_fg"|"cursor_bg"|"cursor_fg"
 ---| "selected_bg"|"selected_fg"|"selected_detail_bg"|"selected_muted"
 ---| "selection_bg"|"selection_fg"|"hover_bg"|"hover_fg"
----| "primary_bg"|"primary_fg"|"destructive_bg"|"destructive_fg"|"button_emphasis_bg"
+---| "primary_bg"|"primary_fg"|"destructive_bg"|"destructive_fg"|"button_emphasis_bg"|"kbd_fg"
 ---| "notify_fg"|"notify_levels.info"|"notify_levels.warn"|"notify_levels.error"|"notify_levels.success"
 ---| "counter"|"empty"|"scrollbar_track"|"scrollbar_thumb"
 ---| "bar_bg"|"bar_fg"|"status_bg"|"status_fg"|"tab_bar_bg"
@@ -1252,7 +1253,9 @@
 ---@field name string
 ---@field fn fun(item: any)
 ---@field key? string
----@field desc? string
+---@field desc? string|fun(item: any|nil): string
+---@field when? fun(item: any|nil): boolean Show and enable this action only when the selected item matches.
+---@field scope? "row" Marks an action that targets the selected row; its hint renders apart from global hints.
 
 ---@class HollowUiConfirmButton
 ---@field text string

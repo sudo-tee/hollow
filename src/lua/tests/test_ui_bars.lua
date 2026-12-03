@@ -266,15 +266,14 @@ describe("UI bars test suite", function()
         local tooltip = hollow.ui._topbar_tooltip()
         assert.equals("split-down-button", tooltip.id)
         assert.equals("Split down", tooltip.text)
-        assert.equals("<C-S-x>", tooltip.shortcut)
-        assert.equals(
-          require("hollow.ui.shared").palette("select").panel_border,
-          tooltip.shortcut_fg
-        )
+        assert.equals("Ctrl+Shift+x", tooltip.shortcut)
+        local palette = require("hollow.ui.shared").palette("overlay")
+        assert.equals(palette.muted, tooltip.shortcut_fg)
+        assert.equals(palette.hover_bg, tooltip.shortcut_bg)
 
         hollow.keymap.del("<C-S-x>")
         hollow.keymap.set("<A-x>", "split_horizontal")
-        assert.equals("<A-x>", hollow.ui._topbar_tooltip().shortcut)
+        assert.equals("Alt+x", hollow.ui._topbar_tooltip().shortcut)
         hollow.keymap.del("<A-x>")
         hollow._emit_builtin_event("topbar:leave", {})
         assert.is_nil(hollow.ui._topbar_tooltip())
@@ -314,7 +313,7 @@ describe("UI bars test suite", function()
     hollow._emit_builtin_event("topbar:hover", { id = "attention-button" })
     env.flush_deferred()
     assert.equals("Activity Center", hollow.ui._topbar_tooltip().text)
-    assert.equals("<leader>a", hollow.ui._topbar_tooltip().shortcut)
+    assert.equals("Leader a", hollow.ui._topbar_tooltip().shortcut)
     hollow._emit_builtin_event("topbar:leave", {})
 
     hollow.ui.topbar.mount(hollow.ui.topbar.new({
@@ -335,7 +334,7 @@ describe("UI bars test suite", function()
     assert.not_equals(normal.segments[2].fg, hovered.segments[2].fg)
     env.flush_deferred()
     assert.equals("Switch workspace", hollow.ui._topbar_tooltip().text)
-    assert.equals("<C-S-p>", hollow.ui._topbar_tooltip().shortcut)
+    assert.equals("Ctrl+Shift+p", hollow.ui._topbar_tooltip().shortcut)
     hollow._emit_builtin_event("topbar:leave", {})
     assert.equals(normal.segments[2].fg, hollow.ui._topbar_state().items[1].segments[2].fg)
     assert.is_nil(hollow.ui._topbar_tooltip())
@@ -528,7 +527,7 @@ describe("UI bars test suite", function()
         "copy mode should show search status"
       )
       harness.assert_true(
-        copy_bar.items[#copy_bar.items].text:find("move", 1, true) ~= nil,
+        copy_bar.items[#copy_bar.items].text:find("Move", 1, true) ~= nil,
         "copy mode should show key legend hints"
       )
     end)
@@ -557,7 +556,7 @@ describe("UI bars test suite", function()
         "quick select widget should identify mixed action"
       )
       harness.assert_true(
-        quick_select_bar.items[#quick_select_bar.items].text:find("choose", 1, true) ~= nil,
+        quick_select_bar.items[#quick_select_bar.items].text:find("Choose", 1, true) ~= nil,
         "quick select should show key legend hints"
       )
     end)

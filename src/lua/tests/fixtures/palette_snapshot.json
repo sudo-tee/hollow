@@ -181,12 +181,13 @@
     "wrap": 2
   },
   {
-    "children": 2,
+    "align_y": 1,
+    "children": 3,
     "clickable": true,
     "hover_bg": "#2a2d38",
     "id": "test:palette:item:entry:1",
     "kind": 1,
-    "label": "    Open item",
+    "label": "    Open itemCtrl+o",
     "list_item": true,
     "radius": 4,
     "width": -1
@@ -231,6 +232,35 @@
     "wrap": 2
   },
   {
+    "children": 1,
+    "gap": 8,
+    "kind": 1,
+    "padding": {
+      "bottom": 0,
+      "left": 8,
+      "right": 8,
+      "top": 0
+    }
+  },
+  {
+    "bg": "#2a2d38",
+    "children": 1,
+    "padding": {
+      "bottom": 0,
+      "left": 4,
+      "right": 4,
+      "top": 0
+    },
+    "radius": 3
+  },
+  {
+    "fg": "#9297a2",
+    "kind": 2,
+    "text": "Ctrl+o",
+    "wrap": 2
+  },
+  {
+    "align_y": 1,
     "children": 2,
     "clickable": true,
     "hover_bg": "#2a2d38",
@@ -281,7 +311,7 @@
     "wrap": 2
   },
   {
-    "children": 4,
+    "children": 3,
     "height": 19,
     "id": "test:select:hints",
     "kind": 1,
@@ -289,29 +319,60 @@
     "width": -1
   },
   {
-    "bold": true,
-    "fg": "#b48ead",
+    "children": 2,
+    "kind": 1
+  },
+  {
+    "fg": "#d8dee9",
     "kind": 2,
-    "text": "<CR>",
+    "text": "Execute ",
     "wrap": 2
+  },
+  {
+    "bg": "#2a2d38",
+    "children": 1,
+    "padding": {
+      "bottom": 0,
+      "left": 4,
+      "right": 4,
+      "top": 0
+    },
+    "radius": 3
+  },
+  {
+    "fg": "#9297a2",
+    "kind": 2,
+    "text": "Enter",
+    "wrap": 2
+  },
+  {
+    "width": -1
+  },
+  {
+    "children": 2,
+    "kind": 1
   },
   {
     "fg": "#81a1c1",
     "kind": 2,
-    "text": " execute  ",
+    "text": "Dismiss ",
     "wrap": 2
   },
   {
-    "bold": true,
-    "fg": "#b48ead",
-    "kind": 2,
-    "text": "<Esc>",
-    "wrap": 2
+    "bg": "#2a2d38",
+    "children": 1,
+    "padding": {
+      "bottom": 0,
+      "left": 4,
+      "right": 4,
+      "top": 0
+    },
+    "radius": 3
   },
   {
-    "fg": "#81a1c1",
+    "fg": "#9297a2",
     "kind": 2,
-    "text": " dismiss",
+    "text": "Esc",
     "wrap": 2
   }
 ]

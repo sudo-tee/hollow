@@ -92,11 +92,6 @@ end
 
 ---@param raw string
 ---@return string
-local function normalize_hint_chord(raw)
-  local ok, key, mods = pcall(hollow.keymap.parse_chord, raw)
-  return ok and hollow.keymap.format_chord(key, mods) or raw
-end
-
 ---@param opts HollowUiSelectOptions
 ---@param query string
 ---@param prepared HollowUiSelectEntry[]
@@ -181,34 +176,65 @@ local function clamp_index(index, entries)
   return index
 end
 
+local function action_enabled(action, item)
+  return type(action.when) ~= "function" or action.when(item) == true
+end
+
+---@param action HollowUiSelectAction
+---@param index integer
+---@param item any|nil
+---@return { [1]: string, [2]: string }|nil
+local function action_hint(action, index, item)
+  local key_hint = action.key or (index == 1 and "<CR>" or nil)
+  if not key_hint or not action_enabled(action, item) then
+    return nil
+  end
+  local desc = action.desc
+  if type(desc) == "function" then
+    desc = desc(item)
+  end
+  return { key_hint, desc or action.name or "action" }
+end
+
 ---@param actions HollowUiSelectAction[]
 ---@param theme HollowUiTheme
 ---@param ctx HollowUiLayoutContext
----@return HollowUiHintsProps|nil
-local function hint_props(actions, theme, ctx)
+---@param item any|nil
+---@return HollowUiHintsProps|HollowUiLayoutNode|nil
+local function hint_props(actions, theme, ctx, item)
   local s = styles(theme)
-  local hints = hollow
-    .tbl(actions)
-    :filter_map(function(action, index)
-      local key_hint = action.key or (index == 1 and "<CR>" or nil)
-      if not key_hint then
-        return
-      end
-      return { normalize_hint_chord(key_hint), action.desc or action.name or "action" }
-    end)
-    :get()
-
-  if #hints == 0 then
+  local row, global, scoped = {}, {}, false
+  for index, action in ipairs(actions) do
+    scoped = scoped or action.scope == "row"
+    local hint = action_hint(action, index, item)
+    if hint then
+      table.insert(action.scope == "row" and row or global, hint)
+    end
+  end
+  if #row + #global == 0 then
     return nil
   end
 
-  hints.id, hints.width, hints.height, hints.scroll_x =
-    "select:hints", "grow", props.cell_h(ctx), true
-  hints.key_style, hints.description_style, hints.separator_style =
-    s.key_hint, s.muted, s.hint_separator
   -- Three nodes per hint; long action lists collapse into one text node.
-  hints.plain = #hints * 3 - 1 > 32
-  return hints
+  local plain = (#row + #global) * 3 > 32
+  if not scoped then
+    global.id, global.width, global.height, global.scroll_x =
+      "select:hints", "grow", props.cell_h(ctx), true
+    global.description_style, global.plain = s.muted, plain
+    return global
+  end
+
+  -- Row actions lead with brighter labels; global actions stay pinned right.
+  local function zone(hints, id, description_style)
+    hints.id, hints.theme, hints.description_style, hints.plain =
+      id, theme, description_style, plain
+    return c.hints(hints)
+  end
+  return c.row({
+    zone(row, "select:hints:row", s.row_hint),
+    c.spacer(),
+    zone(global, "select:hints:global", s.global_hint),
+  }, { id = "select:hints", width = "grow", height = props.cell_h(ctx), scroll_x = true })
 end
 
 ---@param entry HollowUiSelectEntry
@@ -443,8 +469,9 @@ function ui.select.open(opts)
       return
     end
     local action = actions[action_index]
-    if action and type(action.fn) == "function" then
-      action.fn(entry and entry.item or nil)
+    local item = entry and entry.item or nil
+    if action and type(action.fn) == "function" and action_enabled(action, item) then
+      action.fn(item)
     end
   end
 
@@ -522,7 +549,8 @@ function ui.select.open(opts)
       clay_row_budget = math.max(1, math.min(MAX_LIST_ROWS, math.floor(measured.height / line_h)))
     end
 
-    local hints = hint_props(actions, render_theme, ctx)
+    local selected = entries[nav.index]
+    local hints = hint_props(actions, render_theme, ctx, selected and selected.item)
     local list_height = #entries == 0 and cell_h or visible_rows(entries, max_rows) * line_h
     local content_height = (4 + (hints and 2 or 0)) * cell_h + list_height
 

@@ -38,7 +38,7 @@ describe("select hints snapshot", function()
     for index, node in ipairs(nodes) do
       if node.id and node.id:match(":select:hints$") then
         assert.equals(1, node.children)
-        assert.matches("item12$", nodes[index + 1].text)
+        assert.matches("Item12 x$", nodes[index + 1].text)
         return
       end
     end

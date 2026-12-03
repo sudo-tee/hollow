@@ -56,7 +56,7 @@ describe("UI styles", function()
       key_hint = { fg = "panel_border", bold = true },
       pill = { radius = 4, padding = { x = 4 } },
       badge = { fg = "panel_bg", bold = true, radius = 4, padding = { x = 5, y = 1 } },
-      kbd = { fg = "fg", bg = "input_bg", radius = 3, padding = { x = 4 } },
+      kbd = { fg = "kbd_fg|fg", bg = "hover_bg", radius = 3, padding = { x = 4 } },
     }, hollow.ui.styles)
     for _, preset in pairs(hollow.ui.styles) do
       local segment = shared.style_to_segment("preset", hollow.ui.style(preset))

@@ -1,5 +1,6 @@
 local attention = require("hollow.ui.widgets.attention")
 local hidden_panes = require("hollow.ui.widgets.hidden_panes")
+local keycap = require("hollow.ui.keycap")
 local shared = require("hollow.ui.shared")
 local styles = require("hollow.ui.recipes.topbar")
 local hollow = _G.hollow
@@ -206,7 +207,7 @@ local function shortcut_hint(action)
   table.sort(bindings, function(a, b)
     return #a < #b or (#a == #b and a < b)
   end)
-  return bindings[1]
+  return bindings[1] and keycap.label(bindings[1])
 end
 
 function M.with_tooltip(node, options, label, action)
@@ -271,7 +272,8 @@ function ui._topbar_tooltip()
     shortcut = action and shortcut_hint(action) or nil,
     bg = palette.bg,
     fg = palette.fg,
-    shortcut_fg = shared.palette("select").panel_border,
+    shortcut_fg = palette.muted,
+    shortcut_bg = palette.hover_bg,
   }
 end
 

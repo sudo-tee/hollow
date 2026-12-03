@@ -15,18 +15,12 @@ local function placeholder_color(theme)
     fg = theme.input_fg or theme.fg,
     bg = theme.input_bg,
   }, theme)
-  local foreground = color.normalize_hex_color(resolved.fg, nil)
-  local background = color.normalize_hex_color(resolved.bg, nil)
-  if not foreground or not background then
-    return resolved.fg or theme.input_fg or theme.fg or theme.muted
-  end
-
-  local function channel(offset)
-    local from = tonumber(foreground:sub(offset, offset + 1), 16)
-    local to = tonumber(background:sub(offset, offset + 1), 16)
-    return math.floor(from + (to - from) * PLACEHOLDER_BACKGROUND_WEIGHT + 0.5)
-  end
-  return string.format("#%02x%02x%02x", channel(2), channel(4), channel(6))
+  return color.blend_hex_color(
+    resolved.fg,
+    resolved.bg,
+    PLACEHOLDER_BACKGROUND_WEIGHT,
+    resolved.fg or theme.input_fg or theme.fg or theme.muted
+  )
 end
 
 ---@param value HollowUiInputProps

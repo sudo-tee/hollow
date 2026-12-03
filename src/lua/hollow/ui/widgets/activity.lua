@@ -100,16 +100,7 @@ end
 local detail_hints = {
   { "↑/↓", "scroll" },
   { "PgUp/PgDn", "page" },
-  { "y/Ctrl-C", "copy" },
-  { "Esc", "back" },
-}
-local list_hints = {
-  { "Enter", "open" },
-  { "v", "details" },
-  { "y", "copy" },
-  { "d", "dismiss" },
-  { "/", "search" },
-  { "Tab", "views" },
+  { "y/<C-c>", "copy" },
 }
 
 local function marker(entry)
@@ -192,14 +183,7 @@ function ui.activity.open(opts)
   local detail_view = ui.text_view(detail_options)
   local rows = {}
   local row_group = {}
-  local filter = ui.text_input({
-    on_change = function()
-      search_expanded = {}
-      if list then
-        list.nav.index = 1
-      end
-    end,
-  })
+  local filter
 
   local function category_expanded(category)
     if filter.value ~= "" then
@@ -225,12 +209,13 @@ function ui.activity.open(opts)
         return entry.state ~= "blocked" or not blocked[entry.id]
       end)
       :get()
+    local fuzzy = view ~= "history"
     local function matching(items)
       local matches = {}
       for _, entry in ipairs(items) do
         local text =
           util.words(row_label(entry), title(entry), entry.message, location(entry), entry.state)
-        if filter.value == "" or shared.select_item_matches(filter.value, text, true) then
+        if filter.value == "" or shared.select_item_matches(filter.value, text, fuzzy) then
           matches[#matches + 1] = entry
         end
       end
@@ -291,6 +276,17 @@ function ui.activity.open(opts)
     end
   end
 
+  filter = ui.text_input({
+    on_change = function(value)
+      search_expanded = {}
+      list.nav.index = 1
+      refresh()
+      if value ~= "" then
+        skip_leading_header()
+      end
+    end,
+  })
+
   local function set_view(value)
     view = value
     list.nav.index = 1
@@ -313,16 +309,17 @@ function ui.activity.open(opts)
     refresh()
   end
 
+  local function can_open(entry)
+    return entry.pane_id and not entry.pane_closed and hollow.term.pane_by_id(entry.pane_id) ~= nil
+  end
+
   local function activate(index)
     local entry = rows[index]
     if entry and entry.header_category then
       toggle_category(entry.header_category)
       return
     end
-    if not entry or not entry.pane_id or entry.pane_closed then
-      return
-    end
-    if hollow.term.pane_by_id(entry.pane_id) == nil then
+    if not entry or not can_open(entry) then
       return
     end
     hollow.term.focus_pane_by_id(entry.pane_id)
@@ -384,86 +381,60 @@ function ui.activity.open(opts)
   })
   skip_leading_header()
 
-  local function command(fn)
-    return function(key, mods)
-      if searching then
-        return filter.handlers._else(key, mods)
-      end
-      fn()
-    end
-  end
-
-  local main_keys = ui.keys(list.nav, {
-    ["escape|<C-[>"] = function()
-      if searching then
-        searching = false
-        filter.set("")
-        refresh()
-      else
-        modal.close()
-      end
-    end,
+  local navigation_keys = {
     ["arrow_down|<C-j>"] = function()
       list.nav.index = util.cycle_index(list.nav.index, 1, #rows)
     end,
     ["arrow_up|<C-k>"] = function()
       list.nav.index = util.cycle_index(list.nav.index, -1, #rows)
     end,
-    j = command(function()
-      list.nav.index = util.cycle_index(list.nav.index, 1, #rows)
-    end),
-    k = command(function()
-      list.nav.index = util.cycle_index(list.nav.index, -1, #rows)
-    end),
     tab = function()
       set_view(view == "inbox" and "history" or "inbox")
     end,
-    h = command(function()
-      set_view("history")
-    end),
-    i = command(function()
-      set_view("inbox")
-    end),
-    ["r|t"] = command(function()
-      toggle_category("tasks")
-    end),
-    c = command(function()
-      toggle_category("commands")
-    end),
-    space = command(function()
-      local entry = rows[list.nav.index]
-      if entry and entry.header_category then
-        toggle_category(entry.header_category)
-      end
-    end),
-    d = command(dismiss),
+    enter = function()
+      activate(list.nav.index)
+    end,
     ["<C-d>"] = function()
       hollow.activity.dismiss_all()
       refresh()
     end,
-    v = command(inspect),
-    y = command(copy),
+  }
+  local search_keys = ui.keys(filter, list.nav, navigation_keys, {
+    ["escape|<C-[>"] = function()
+      searching = false
+      filter.set("")
+      refresh()
+    end,
     ["<C-c>"] = copy,
-    enter = function()
-      activate(list.nav.index)
+  })
+  local main_keys = ui.keys(list.nav, navigation_keys, {
+    ["escape|<C-[>"] = function()
+      modal.close()
     end,
-    slash = function(key, mods)
-      if searching then
-        return filter.handlers._else(key, mods)
+    j = navigation_keys["arrow_down|<C-j>"],
+    k = navigation_keys["arrow_up|<C-k>"],
+    h = function()
+      set_view("history")
+    end,
+    i = function()
+      set_view("inbox")
+    end,
+    ["r|t"] = function()
+      toggle_category("tasks")
+    end,
+    c = function()
+      toggle_category("commands")
+    end,
+    space = function()
+      local entry = rows[list.nav.index]
+      if entry and entry.header_category then
+        toggle_category(entry.header_category)
       end
-      searching = true
     end,
-    backspace = function()
-      if searching then
-        filter.handlers.backspace()
-      end
-    end,
-    _else = function(key, mods)
-      if searching then
-        return filter.handlers._else(key, mods)
-      end
-      return false
-    end,
+    d = dismiss,
+    v = inspect,
+    y = copy,
+    ["<C-c>"] = copy,
   })
 
   local function render_details_header()
@@ -630,20 +601,17 @@ function ui.activity.open(opts)
     local function line(prefix, nodes)
       return c.rich({ prefix = prefix, width = "grow", height = cell_h, scroll_x = true, nodes })
     end
-    local function hints(items)
-      local options = {
-        width = "grow",
-        height = cell_h,
-        scroll_x = true,
-        separator = "   ",
-        trailing_separator = true,
-        key_style = styles(theme).title,
-        description_style = styles(theme).muted,
-      }
-      for index, item in ipairs(items) do
-        options[index] = item
+    local function footer(row_hints, global_hints)
+      if row_hints.kind == nil then
+        row_hints.theme, row_hints.description_style = theme, { fg = theme.fg }
+        row_hints = c.hints(row_hints)
       end
-      return c.hints(options)
+      global_hints.theme, global_hints.description_style = theme, styles(theme).muted
+      return c.row({
+        row_hints,
+        c.spacer(),
+        c.hints(global_hints),
+      }, { id = "activity:hints", width = "grow", height = cell_h, scroll_x = true })
     end
     if details then
       local measured = ctx.metrics and ctx.metrics["activity:details"]
@@ -679,7 +647,7 @@ function ui.activity.open(opts)
           } or nil,
           body,
         }),
-        hints(detail_hints),
+        footer(util.clone_value(detail_hints), { { "Esc", "back" } }),
       }),
         height * cell_h
     end
@@ -766,9 +734,24 @@ function ui.activity.open(opts)
         wrap = "words",
       }),
     }
-    local hint_node = copy_feedback
-        and line("activity:hints", { ui.text(copy_feedback, styles(theme).success) })
-      or hints(list_hints)
+    local row_hints = {}
+    local selected = rows[list.nav.index]
+    if copy_feedback then
+      row_hints = c.text(copy_feedback, styles(theme).success, { wrap = "none" })
+    elseif selected and selected.header_category then
+      row_hints[1] = { "Enter", selected.expanded and "collapse" or "expand" }
+    elseif selected then
+      if can_open(selected) then
+        row_hints[#row_hints + 1] = { "Enter", "open" }
+      end
+      if not searching then
+        row_hints[#row_hints + 1] = { "v", "details" }
+      end
+      row_hints[#row_hints + 1] = { searching and "<C-c>" or "y", "copy" }
+      if not searching and selected.pending and type(selected.id) == "number" then
+        row_hints[#row_hints + 1] = { "d", "dismiss" }
+      end
+    end
     return c.picker({
       id = "activity:picker",
       theme = theme,
@@ -776,7 +759,10 @@ function ui.activity.open(opts)
       list = list_props,
       header = header,
       filter = filter_node,
-      hints = hint_node,
+      hints = footer(row_hints, {
+        searching and { "Esc", "clear search" } or { "/", "search" },
+        { "Tab", "views" },
+      }),
     }),
       height * cell_h
   end
@@ -858,6 +844,14 @@ function ui.activity.open(opts)
     keys = function(key, mods)
       if not details then
         reveal_start = false
+        copy_feedback = nil
+        if searching then
+          return search_keys(key, mods)
+        end
+        if shared.printable_char_for_key(key, mods) == "/" then
+          searching = true
+          return true
+        end
         return main_keys(key, mods)
       end
       if key == "escape" then
