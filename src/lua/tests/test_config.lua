@@ -13,6 +13,28 @@ describe("config test suite", function()
   end)
 
   describe("config.set", function()
+    it("forwards custom pane buttons and replaces the previous list", function()
+      local action = function() end
+      hollow.config.set({
+        pane_controls = {
+          "split_right",
+          {
+            icon = "◎",
+            label = "Focus",
+            action = action,
+          },
+        },
+      })
+      assert.equals(2, #recorded.config.pane_controls)
+      assert.equals(action, recorded.config.pane_controls[2].action)
+
+      hollow.config.set({ pane_controls = { "close" } })
+      assert.same({ "close" }, hollow.config.get("pane_controls"))
+      hollow.config.set({ pane_controls = false })
+      assert.is_false(recorded.config.pane_controls)
+      hollow.config.set({ pane_controls = true })
+    end)
+
     it("forwards config to the host", function()
       hollow.config.set({ theme = { ui = { accent = "#abcdef" } } })
       harness.assert_equal(

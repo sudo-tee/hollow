@@ -558,6 +558,7 @@
 ---@field paste_protection? boolean Ask before pastes that could run commands, e.g. multiline text without bracketed paste (default true)
 ---@field terminal_menu? boolean Enable terminal context menus (default true)
 ---@field terminal_menu_items? (HollowTerminalMenuID|HollowTerminalMenuCallback)[] Replace the default terminal menu
+---@field pane_controls? boolean|(HollowPaneControlID|HollowPaneControlButton)[] Enable defaults, disable, or replace the top-edge pane buttons
 ---@field hide_mouse_cursor_when_typing? boolean
 ---@field max_fps? integer
 ---@field command_timing? boolean
@@ -983,6 +984,15 @@
 ---@field label string
 ---@field icon? string Optional leading glyph
 ---@field action fun(pane: HollowPane)
+
+---@alias HollowPaneControlID "split_right"|"split_down"|"float"|"zoom"|"close"|"copy"|"paste"|"hide"
+
+---@class HollowPaneControlButton
+---@field action HollowPaneControlID|fun(pane: HollowPane)
+---@field label? string Tooltip label (required for callbacks)
+---@field icon? string Button glyph (required for callbacks)
+---@field alternate_label? string Tooltip label when a Float or Zoom button is active
+---@field shortcut_action? string Action whose current shortcut appears in the tooltip; empty hides the hint
 
 ---@class HollowUiMenuAnchor
 ---@field x number

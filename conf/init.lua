@@ -153,10 +153,17 @@ hollow.ui.topbar.configure({
           end)
       end
 
-      local prefix = (pane and pane.is_maximized) and "󰊓 " or ""
+      local zoomed = hollow.tbl(tab.panes or {}):find(function(p)
+        return p.is_maximized
+      end)
 
       local spans = {
-        hollow.ui.span(prefix),
+        zoomed and hollow.ui.span(require("hollow.ui.icons").window_zoom .. " ", {
+          on_click = function()
+            require("hollow.state").get().host_api.restore_pane_layout(zoomed.id)
+          end,
+          hover = { fg = ui.tab_bar.hover_tab.fg },
+        }) or hollow.ui.span(""),
         hollow.ui.span(tab_label(), {
           on_click = function()
             hollow.term.focus_tab(tab.id)

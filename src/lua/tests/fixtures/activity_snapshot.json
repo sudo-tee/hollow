@@ -278,7 +278,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:one",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -291,7 +291,7 @@
       "button_label": true,
       "fg": "#eceff4",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {

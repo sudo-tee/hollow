@@ -24,7 +24,7 @@ describe("activity center", function()
         local item = payload.id:match("^activity:dismiss:(.+)$")
         if item then
           for _, child in ipairs(clay.children(hollow.ui, ":activity:item:" .. item)) do
-            if child.label == "×" then
+            if child.label == require("hollow.ui.icons").close then
               node = child
             end
           end
@@ -1022,7 +1022,7 @@ describe("activity center", function()
     local id = "activity:dismiss:" .. hollow.activity.list()[1].id
     hollow.ui.activity.open({ theme = { hover_fg = "#abcdef", hover_bg = "#123456" } })
     local function button()
-      return assert(clay.label(hollow.ui, "×"))
+      return assert(clay.label(hollow.ui, require("hollow.ui.icons").close))
     end
     assert.same({ left = 4, right = 4, top = 0, bottom = 0 }, button().padding)
     assert.is_nil(button().bg)

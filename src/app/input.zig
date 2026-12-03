@@ -153,6 +153,7 @@ pub const PendingInputEvent = union(enum) {
         pane_id: usize,
         show_background: bool,
     },
+    restore_pane_layout: usize,
     set_pane_visible: struct { pane_id: usize, visible: bool },
     dock_pane: struct { pane_id: usize, edge: @import("../mux/types.zig").PaneEdge, scope: @import("../mux.zig").DockScope, ratio: f32 },
     undock_pane: usize,
@@ -577,6 +578,7 @@ pub fn processInputQueue(self: *App) void {
             .toggle_pane_maximized => |maximize| {
                 mux_ops.togglePaneMaximizedById(self, maximize.pane_id, maximize.show_background);
             },
+            .restore_pane_layout => |pane_id| mux_ops.restorePaneLayoutById(self, pane_id),
             .set_pane_visible => |visibility| {
                 mux_ops.setPaneVisibleById(self, visibility.pane_id, visibility.visible);
             },

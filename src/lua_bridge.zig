@@ -4,6 +4,7 @@ const host_lua = @import("host/lua.zig");
 const std = @import("std");
 const io = @import("io.zig");
 const config = @import("config.zig");
+const pane_controls = @import("ui/pane_controls.zig");
 const fastmem = @import("fastmem.zig");
 const platform = @import("platform.zig");
 const font_discovery = @import("render/font_discovery.zig");
@@ -175,6 +176,7 @@ pub const AppCallbacks = struct {
     refresh_live_config: *const fn (app: *anyopaque) void,
     split_pane: *const fn (app: *anyopaque, direction: []const u8, ratio: f32, domain_name: ?[]const u8, cwd: ?[]const u8, command: ?[]const u8, command_mode: []const u8, close_on_exit: bool, floating: bool, fullscreen: bool, x: f32, y: f32, width: f32, height: f32, has_bounds: bool, callback_ref: c_int, edge: ?[]const u8, dock: ?[]const u8) bool,
     toggle_pane_maximized: *const fn (app: *anyopaque, pane_id: usize, show_background: bool) void,
+    restore_pane_layout: ?*const fn (app: *anyopaque, pane_id: usize) void = null,
     set_pane_visible: *const fn (app: *anyopaque, pane_id: usize, visible: bool) void,
     dock_pane: ?*const fn (app: *anyopaque, pane_id: usize, edge: []const u8, scope: []const u8, ratio: f32) void = null,
     undock_pane: ?*const fn (app: *anyopaque, pane_id: usize) void = null,
@@ -584,46 +586,7 @@ pub const BarNode = struct {
     tab_id: ?usize = null,
 };
 
-pub const MenuAction = enum {
-    target,
-    copy,
-    paste,
-    split_right,
-    split_down,
-    float,
-    hide,
-    zoom,
-    dock,
-    dock_left,
-    dock_right,
-    dock_top,
-    dock_bottom,
-    move_left,
-    move_right,
-    move_top,
-    move_bottom,
-    close,
-
-    pub fn dockEdge(self: MenuAction) ?@import("mux/types.zig").PaneEdge {
-        return switch (self) {
-            .dock_left => .left,
-            .dock_right => .right,
-            .dock_top => .top,
-            .dock_bottom => .bottom,
-            else => null,
-        };
-    }
-
-    pub fn moveDirection(self: MenuAction) ?@import("mux/types.zig").FocusDirection {
-        return switch (self) {
-            .move_left => .left,
-            .move_right => .right,
-            .move_top => .up,
-            .move_bottom => .down,
-            else => null,
-        };
-    }
-};
+pub const MenuAction = @import("app/menu_action.zig").MenuAction;
 
 pub const BuiltInPayload = union(enum) {
     none,
@@ -1017,6 +980,7 @@ pub const Runtime = struct {
         if (self.context.quick_select_match_ref != LUA_NOREF) self.context.api.unref(self.state, LUA_REGISTRYINDEX, self.context.quick_select_match_ref);
         if (self.context.quick_select_action_ref != LUA_NOREF) self.context.api.unref(self.state, LUA_REGISTRYINDEX, self.context.quick_select_action_ref);
         if (self.context.link_route_ref != LUA_NOREF) self.context.api.unref(self.state, LUA_REGISTRYINDEX, self.context.link_route_ref);
+        if (self.context.pane_controls_ref != LUA_NOREF) self.context.api.unref(self.state, LUA_REGISTRYINDEX, self.context.pane_controls_ref);
         for (self.context.deferred_callback_refs.items) |callback_ref| {
             if (callback_ref != LUA_NOREF) self.context.api.unref(self.state, LUA_REGISTRYINDEX, callback_ref);
         }
@@ -1767,6 +1731,33 @@ pub const Runtime = struct {
         if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(self.state, -1)))) != .table) return error.MissingLuaStateNamespace;
         api.get_field(self.state, -1, name);
         if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(self.state, -1)))) != .function) return error.MissingLuaStateHandler;
+    }
+
+    pub fn clickPaneControl(self: *Runtime, index: u8, pane_id: usize) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (self.context.pane_controls_ref == LUA_NOREF) return;
+        const api = self.context.api;
+        const top = api.get_top(self.state);
+        defer api.set_top(self.state, top);
+        api.rawgeti(self.state, LUA_REGISTRYINDEX, self.context.pane_controls_ref);
+        api.rawgeti(self.state, -1, index);
+        if (api.value_type(self.state, -1) != @backingInt(LuaType.table)) return;
+        api.get_field(self.state, -1, "action");
+        if (api.value_type(self.state, -1) != @backingInt(LuaType.function)) return;
+        const action = absoluteIndex(api, self.state, -1);
+        self.pushStateHandler("term", "pane_by_id") catch return;
+        api.push_integer(self.state, @intCast(pane_id));
+        if (api.pcall(self.state, 1, 1, 0) != 0) {
+            logLuaError(api, self.state, "pane control target");
+            return;
+        }
+        if (api.value_type(self.state, -1) != @backingInt(LuaType.table)) return;
+        api.push_value(self.state, action);
+        api.push_value(self.state, -2);
+        if (api.pcall(self.state, 1, 0, 0) != 0) {
+            logLuaError(api, self.state, "pane control callback");
+        }
     }
 
     fn exportLuaState(self: *Runtime, namespace: [:0]const u8, handler: [:0]const u8) !std.json.Value {
@@ -2561,6 +2552,9 @@ pub const Runtime = struct {
         api.push_light_userdata(self.state, self.context);
         api.push_cclosure(self.state, l_toggle_pane_maximized, 1);
         api.set_field(self.state, -2, "toggle_pane_maximized");
+        api.push_light_userdata(self.state, self.context);
+        api.push_cclosure(self.state, l_restore_pane_layout, 1);
+        api.set_field(self.state, -2, "restore_pane_layout");
 
         api.push_light_userdata(self.state, self.context);
         api.push_cclosure(self.state, l_set_pane_visible, 1);
@@ -3140,6 +3134,7 @@ const BridgeContext = struct {
     key_queue: std.ArrayListUnmanaged(struct { key: [:0]const u8, mods: [:0]const u8 }) = .empty,
     key_queue_blocked: bool = false,
     on_key_ref: c_int = -1,
+    pane_controls_ref: c_int = LUA_NOREF,
     on_file_drop_ref: c_int = -1,
     top_bar_ref: c_int = -1,
     workspace_title_ref: c_int = -1,
@@ -4656,6 +4651,22 @@ fn l_set_config(state: *State) callconv(.c) c_int {
         const key = key_ptr[0..key_len];
         const value_type: LuaType = @fromBackingInt(@intCast(api.value_type(state, -1)));
 
+        if (std.mem.eql(u8, key, "pane_controls") and (value_type == .table or value_type == .boolean)) {
+            applyPaneControls(&ctx.cfg.pane_controls, api, state, absoluteIndex(api, state, -1), value_type);
+            if (ctx.pane_controls_ref != LUA_NOREF) {
+                api.unref(state, LUA_REGISTRYINDEX, ctx.pane_controls_ref);
+                ctx.pane_controls_ref = LUA_NOREF;
+            }
+            if (value_type == .table) {
+                api.push_value(state, -1);
+                ctx.pane_controls_ref = api.ref(state, LUA_REGISTRYINDEX);
+            }
+            if (ctx.app_callbacks) |callbacks| {
+                if (callbacks.request_redraw) |redraw| redraw(callbacks.app);
+            }
+            continue;
+        }
+
         if (std.mem.eql(u8, key, "fonts") and value_type == .table) {
             const fonts_idx = absoluteIndex(api, state, -1);
             applyFontsTable(ctx.cfg, api, state, fonts_idx) catch |err| std.log.err("config fonts field failed: {s}", .{@errorName(err)});
@@ -5891,6 +5902,52 @@ fn luaStringField(api: Api, state: *State, table_idx: c_int, field: [*:0]const u
     return ptr[0..len];
 }
 
+fn readPaneControl(api: Api, state: *State, index: c_int, kind: LuaType, entry: u8) ?pane_controls.Button {
+    if (kind == .string) {
+        var len: usize = 0;
+        const name = api.to_lstring(state, index, &len) orelse return null;
+        return pane_controls.builtin(name[0..len]);
+    }
+    if (kind != .table) return null;
+    api.get_field(state, index, "action");
+    defer pop(api, state, 1);
+    const action_type: LuaType = @fromBackingInt(@intCast(api.value_type(state, -1)));
+    var button = if (action_type == .function)
+        pane_controls.Button{ .action = .{ .callback = entry } }
+    else
+        readPaneControl(api, state, -1, if (action_type == .string) .string else return null, entry) orelse return null;
+
+    if (luaStringField(api, state, index, "icon")) |text| button.icon = pane_controls.Text.init(text) orelse return null;
+    if (luaStringField(api, state, index, "label")) |text| {
+        button.label = pane_controls.Text.init(text) orelse return null;
+        button.alternate = .{};
+    }
+    if (luaStringField(api, state, index, "alternate_label")) |text| button.alternate = pane_controls.Text.init(text) orelse return null;
+    if (luaStringField(api, state, index, "shortcut_action")) |text| button.shortcut_action = pane_controls.Text.init(text) orelse return null;
+    if (button.icon.len == 0 or button.label.len == 0) return null;
+    return button;
+}
+
+fn applyPaneControls(settings: *pane_controls.Settings, api: Api, state: *State, index: c_int, kind: LuaType) void {
+    settings.* = .{
+        .revision = settings.revision +% 1,
+        .use_defaults = kind == .boolean and api.to_boolean(state, index) != 0,
+    };
+    if (kind != .table) return;
+    for (1..pane_controls.Settings.max_buttons + 1) |entry| {
+        api.rawgeti(state, index, @intCast(entry));
+        defer pop(api, state, 1);
+        const entry_type: LuaType = @fromBackingInt(@intCast(api.value_type(state, -1)));
+        if (entry_type == .nil_type) break;
+        const button = readPaneControl(api, state, absoluteIndex(api, state, -1), entry_type, @intCast(entry)) orelse {
+            std.log.warn("config pane_controls: invalid button at index {d}", .{entry});
+            continue;
+        };
+        settings.buttons[settings.len] = button;
+        settings.len += 1;
+    }
+}
+
 fn applyFontsTable(cfg: *config.Config, api: Api, state: *State, table_idx: c_int) !void {
     api.push_nil(state);
     while (api.next(state, table_idx) != 0) {
@@ -6981,6 +7038,17 @@ fn l_toggle_pane_maximized(state: *State) callconv(.c) c_int {
     else
         false;
     cbs.toggle_pane_maximized(cbs.app, pane_id, show_background);
+    return 0;
+}
+
+fn l_restore_pane_layout(state: *State) callconv(.c) c_int {
+    const ctx = bridgeContext(state);
+    const cbs = ctx.app_callbacks orelse return 0;
+    const restore = cbs.restore_pane_layout orelse return 0;
+    const pane_id = ctx.api.to_number(state, 1);
+    if (pane_id > 0 and pane_id <= 9007199254740991 and pane_id == @trunc(pane_id)) {
+        restore(cbs.app, @intFromFloat(pane_id));
+    }
     return 0;
 }
 
@@ -9658,6 +9726,40 @@ test "set_config parses cursor defaults and preserves partial updates" {
     try std.testing.expectEqual(config.Config.Cursor{ .style = .bar, .blink = true, .blink_rate = 500 }, cfg.cursor);
     try runtime.runString("host_api.set_config({ cursor = { blink = false, blink_rate = 0 } })");
     try std.testing.expectEqual(config.Config.Cursor{ .style = .bar, .blink = false, .blink_rate = 500 }, cfg.cursor);
+}
+
+test "set_config replaces pane controls and retains original Lua callback indices" {
+    var cfg = config.Config.init(std.testing.allocator);
+    defer cfg.deinit();
+    var runtime = try Runtime.init(std.testing.allocator, &cfg);
+    defer runtime.deinit();
+    try std.testing.expectEqual(@as(usize, 5), cfg.pane_controls.items().len);
+    try runtime.runString(
+        \\hollow = { term = { pane_by_id = function(id) return { id = id } end } }
+        \\host_api.set_config({ pane_controls = {
+        \\  { action = "zoom", label = "Expand" },
+        \\  { action = function() end },
+        \\  { icon = "!", label = "Focus", action = function(pane) clicked = pane.id end },
+        \\  "close",
+        \\} })
+    );
+    const items = cfg.pane_controls.items();
+    try std.testing.expectEqual(@as(usize, 3), items.len);
+    try std.testing.expectEqual(MenuAction.zoom, items[0].action.builtin);
+    try std.testing.expectEqualStrings("Expand", items[0].label.slice());
+    try std.testing.expectEqualStrings("", items[0].icon.slice());
+    try std.testing.expectEqual(@as(u8, 3), items[1].action.callback);
+    try std.testing.expectEqual(MenuAction.close, items[2].action.builtin);
+    runtime.clickPaneControl(items[1].action.callback, 42);
+    try runtime.runString("assert(clicked == 42); clicked = nil");
+    const revision = cfg.pane_controls.revision;
+    try runtime.runString("host_api.set_config({ pane_controls = false })");
+    try std.testing.expect(cfg.pane_controls.revision != revision);
+    try std.testing.expectEqual(@as(usize, 0), cfg.pane_controls.items().len);
+    runtime.clickPaneControl(3, 42);
+    try runtime.runString("assert(clicked == nil)");
+    try runtime.runString("host_api.set_config({ pane_controls = true })");
+    try std.testing.expectEqual(@as(usize, 5), cfg.pane_controls.items().len);
 }
 
 test "set_config parses dock header items and keeps unset slots" {

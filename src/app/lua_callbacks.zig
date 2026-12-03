@@ -73,6 +73,11 @@ pub fn luaTogglePaneMaximizedCallback(app_ptr: *anyopaque, pane_id: usize, show_
     _ = app.enqueueMouse(.{ .toggle_pane_maximized = .{ .pane_id = pane_id, .show_background = show_background } });
 }
 
+pub fn luaRestorePaneLayoutCallback(app_ptr: *anyopaque, pane_id: usize) void {
+    const app: *App = @ptrCast(@alignCast(app_ptr));
+    _ = app.enqueueMouse(.{ .restore_pane_layout = pane_id });
+}
+
 pub fn luaSetPaneVisibleCallback(app_ptr: *anyopaque, pane_id: usize, visible: bool) void {
     const app: *App = @ptrCast(@alignCast(app_ptr));
     _ = app.enqueueMouse(.{ .set_pane_visible = .{ .pane_id = pane_id, .visible = visible } });

@@ -12,7 +12,7 @@ pub const Request = struct {
     expected: ?usize,
     workspace: ?usize,
     tab: ?usize,
-    generation: u64,
+    generation: ?u64,
 };
 
 fn target(app: *App, id: usize) ?*Pane {
@@ -27,7 +27,7 @@ fn target(app: *App, id: usize) ?*Pane {
     return pane;
 }
 
-fn query(app: *App, id: usize, action: Action) ?usize {
+pub fn query(app: *App, id: usize, action: Action) ?usize {
     const pane = target(app, id) orelse return null;
     const mux = &app.mux.?;
     const tab = mux.activeTab();
@@ -79,6 +79,11 @@ pub fn queryCallback(ptr: *anyopaque, id: usize, action: Action) ?usize {
 
 pub fn actionCallback(ptr: *anyopaque, id: usize, action: Action, expected: ?usize) bool {
     const app: *App = @ptrCast(@alignCast(ptr));
+    const generation = if (app.lua) |runtime| runtime.generation else return false;
+    return enqueue(app, id, action, expected, generation);
+}
+
+pub fn enqueue(app: *App, id: usize, action: Action, expected: ?usize, generation: ?u64) bool {
     const mux = if (app.mux) |*value| value else return false;
     return app.enqueueMouse(.{ .menu_action = .{
         .pane = id,
@@ -86,7 +91,7 @@ pub fn actionCallback(ptr: *anyopaque, id: usize, action: Action, expected: ?usi
         .expected = expected,
         .workspace = if (mux.activeWorkspace()) |ws| ws.id else null,
         .tab = if (mux.activeTab()) |tab| tab.id else null,
-        .generation = if (app.lua) |runtime| runtime.generation else return false,
+        .generation = generation,
     } });
 }
 
@@ -94,7 +99,9 @@ pub fn dispatch(app: *App, request: Request) void {
     const mux = if (app.mux) |*value| value else return;
     if ((if (mux.activeWorkspace()) |ws| @as(?usize, ws.id) else null) != request.workspace or
         (if (mux.activeTab()) |tab| @as(?usize, tab.id) else null) != request.tab) return;
-    if (app.lua == null or app.lua.?.generation != request.generation) return;
+    if (request.generation) |generation| {
+        if (app.lua == null or app.lua.?.generation != generation) return;
+    }
     const id = request.pane;
     const value = query(app, id, request.action) orelse return;
     if (request.expected) |expected| if (expected != value) return;
@@ -107,7 +114,7 @@ pub fn dispatch(app: *App, request: Request) void {
         .split_right, .split_down => mux_ops.splitPaneTarget(app, id, if (request.action == .split_right) .vertical else .horizontal, 0.5, null, null, null, .send, false, false, false, null, null, null, null, -2, null, null),
         .float => mux_ops.setPaneFloatingById(app, id, value == 1),
         .hide => mux_ops.setPaneVisibleById(app, id, false),
-        .zoom => mux_ops.togglePaneMaximizedById(app, id, false),
+        .zoom => if (value == 2) mux_ops.restorePaneLayoutById(app, id) else mux_ops.togglePaneMaximizedById(app, id, false),
         .dock => if (value == 2) mux_ops.undockPaneById(app, id),
         .dock_left, .dock_right, .dock_top, .dock_bottom => mux_ops.dockPaneById(app, id, request.action.dockEdge().?, .workspace, null),
         .move_left, .move_right, .move_top, .move_bottom => mux_ops.movePaneById(app, id, request.action.moveDirection().?, 0.08),

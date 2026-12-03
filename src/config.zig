@@ -559,6 +559,7 @@ pub const Config = struct {
     /// not enabled bracketed paste, or an embedded bracketed-paste terminator.
     paste_protection: bool = true,
     terminal_menu: bool = true,
+    pane_controls: @import("ui/pane_controls.zig").Settings = .{},
     /// Hold terminal content while DEC synchronized output is active. The
     /// terminal parser continues tracking mode 2026 when this is disabled.
     synchronized_output: bool = true,

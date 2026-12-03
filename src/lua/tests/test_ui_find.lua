@@ -123,7 +123,7 @@ describe("terminal Find bar", function()
     assert.is_falsy(rendered:find("Enter", 1, true))
     assert.is_falsy(rendered:find("0/0", 1, true))
     assert.is_falsy(rendered:find("copy mode", 1, true))
-    assert.is_truthy(rendered:find("×", 1, true))
+    assert.is_truthy(rendered:find(require("hollow.ui.icons").close, 1, true))
   end)
 
   it("hands the query to copy mode as a literal search on Tab", function()

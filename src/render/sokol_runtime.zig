@@ -1383,6 +1383,229 @@ fn setPaneDragHover(app: *App, hover: ?PaneDragHover) void {
     app.requestRedraw();
 }
 
+const pane_actions = @import("../app/context_menu.zig");
+const PaneControlButton = @import("../ui/pane_controls.zig").Button;
+const pane_control_hold_ns = 500 * std.time.ns_per_ms;
+const pane_control_tooltip_delay_ns = 500 * std.time.ns_per_ms;
+
+const PaneControlTarget = struct { pane: usize, button: usize, value: usize };
+const PaneControlHover = struct { pane: usize, revision: u64, button: ?usize, target: ?PaneControlTarget };
+const PaneControlPress = struct {
+    target: PaneControlTarget,
+    started: i128,
+    layout_generation: u32,
+    revision: u64,
+    lua_generation: ?u64,
+    canceled: bool = false,
+};
+
+var g_pane_control_hover: ?PaneControlHover = null;
+var g_pane_control_press: ?PaneControlPress = null;
+var g_pane_controls_hidden: ?usize = null;
+var g_pane_controls_shift = false;
+var g_pane_control_tooltip_at: ?i128 = null;
+
+const PaneControls = struct {
+    pane: usize,
+    rect: ui_semantics.Bounds,
+    size: f32,
+    first: usize,
+    buttons: []const PaneControlButton,
+    revision: u64,
+
+    fn buttonAt(self: PaneControls) ?usize {
+        if (!layout_drag.contains(self.rect, g_mouse_x, g_mouse_y)) return null;
+        return @min(self.buttons.len - 1, self.first + @as(usize, @intFromFloat((g_mouse_x - self.rect.x) / self.size)));
+    }
+
+    fn targetAt(self: PaneControls, app: *App) ?PaneControlTarget {
+        const button = self.buttonAt() orelse return null;
+        return .{ .pane = self.pane, .button = button, .value = paneControlValue(app, self.pane, self.buttons[button]) orelse return null };
+    }
+
+    fn hover(self: PaneControls, app: *App) PaneControlHover {
+        return .{ .pane = self.pane, .revision = self.revision, .button = self.buttonAt(), .target = self.targetAt(app) };
+    }
+};
+
+fn paneControlValue(app: *App, pane: usize, button: PaneControlButton) ?usize {
+    return switch (button.action) {
+        .builtin => |action| pane_actions.query(app, pane, action),
+        .callback => if (app.lua != null) pane_actions.query(app, pane, .target) else null,
+    };
+}
+
+fn paneControls(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) ?PaneControls {
+    const buttons = app.config.pane_controls.items();
+    if (buttons.len == 0) return null;
+    if (!g_mouse_over_window or !app.window_focused or g_mouse_cursor_hidden or
+        g_pane_controls_shift or g_layout_drag != null or g_floating_drag != null or
+        panePointerBlocked(app, g_mouse_x, g_mouse_y) or g_overlay_has_modal or
+        g_menu_gesture.held != 0 or g_app_right_pane != null) return null;
+    var i = leaves.len;
+    while (i > 0) {
+        i -= 1;
+        const leaf = leaves[i];
+        const bounds = layout_drag.rect(leaf.bounds);
+        if (!layout_drag.contains(bounds, g_mouse_x, g_mouse_y)) continue;
+        if (leaf.header > 0 or !leaf.pane.isTerminal() or leaf.pane.id == g_pane_controls_hidden) return null;
+        const scale = @max(1, c.sapp_dpi_scale());
+        const reveal = layout_drag.handleReveal(leaf.bounds, scale);
+        if (!layout_drag.contains(reveal, g_mouse_x, g_mouse_y)) return null;
+        const right_inset = @max(9 * scale, @as(f32, @floatFromInt(scroll.paneScrollbarGutter(app, leaf.pane))) + 2 * scale);
+        const handle = layout_drag.handle(leaf.bounds, scale);
+        const available = bounds.x + bounds.width - right_inset - (handle.x + handle.width + 2 * scale);
+        const size = @ceil(@max(22 * scale, renderer.ui_cell_h + 4 * scale));
+        const height = @min(reveal.height, size);
+        const count: usize = @intFromFloat(@min(@as(f32, @floatFromInt(buttons.len)), @max(0, @floor(available / size))));
+        if (count == 0 or height < renderer.ui_cell_h) return null;
+        const width = size * @as(f32, @floatFromInt(count));
+        const rect: ui_semantics.Bounds = .{
+            .x = bounds.x + bounds.width - right_inset - width,
+            .y = bounds.y,
+            .width = width,
+            .height = height,
+        };
+        for (leaves[i + 1 ..]) |above| {
+            const b = layout_drag.rect(above.bounds);
+            if (b.x < rect.x + rect.width and b.x + b.width > rect.x and
+                b.y < rect.y + rect.height and b.y + b.height > rect.y) return null;
+        }
+        return .{
+            .pane = leaf.pane.id,
+            .rect = rect,
+            .size = size,
+            .first = buttons.len - count,
+            .buttons = buttons,
+            .revision = app.config.pane_controls.revision,
+        };
+    }
+    return null;
+}
+
+fn probePaneControls(app: *App) ?PaneControls {
+    const renderer = if (g_ft_renderer) |*value| value else return null;
+    var buf: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
+    return paneControls(app, renderer, app.computeActiveLayout(&buf));
+}
+
+fn updatePaneControlHover(app: *App) void {
+    if (g_pane_controls_hidden != null) {
+        const hit = if (g_mouse_over_window) app.hitTestVisiblePane(g_mouse_x, g_mouse_y) else null;
+        if (hit == null or hit.?.pane.id != g_pane_controls_hidden) g_pane_controls_hidden = null;
+    }
+    const controls = if (g_mouse_button_down == null) probePaneControls(app) else null;
+    const hover = if (controls) |value| value.hover(app) else null;
+    if (g_pane_control_press) |*press| {
+        if (hover == null or hover.?.revision != press.revision or
+            !std.meta.eql(hover.?.target, @as(?PaneControlTarget, press.target))) press.canceled = true;
+    }
+    if (setPaneControlHover(hover, io.nanoTimestamp())) app.requestRedraw();
+}
+
+fn setPaneControlHover(hover: ?PaneControlHover, now: i128) bool {
+    if (std.meta.eql(g_pane_control_hover, hover)) return false;
+    g_pane_control_hover = hover;
+    g_pane_control_tooltip_at = if (hover != null and hover.?.button != null) now + pane_control_tooltip_delay_ns else null;
+    return true;
+}
+
+fn expirePaneControlPress(app: *App, now: i128) void {
+    const press = if (g_pane_control_press) |*value| value else return;
+    if (press.canceled or now - press.started < pane_control_hold_ns) return;
+    press.canceled = true;
+    g_pane_controls_hidden = press.target.pane;
+    updatePaneControlHover(app);
+    setTextSelectionCursor(.arrow);
+}
+
+fn renderPaneControls(app: *App, renderer: *FtRenderer, controls: PaneControls) void {
+    const theme = app.config.terminal_theme;
+    const rect = controls.rect;
+    const scale = @max(1, c.sapp_dpi_scale());
+    const hover = controls.buttonAt();
+    const bg = color_math.mixColor(theme.background, theme.palette[4], 0.10);
+    drawRoundedRect(rect.x, rect.y, rect.width, rect.height, 4 * scale, bg.r, bg.g, bg.b, 255);
+    drawBorderRect(rect.x, rect.y, rect.width, 4 * scale, bg.r, bg.g, bg.b, 255);
+    for (controls.buttons[controls.first..], controls.first..) |*button, i| {
+        const left = rect.x + controls.size * @as(f32, @floatFromInt(i - controls.first));
+        const enabled = paneControlValue(app, controls.pane, button.*) != null;
+        const fg = color_math.mixColor(bg, theme.foreground, if (!enabled) 0.35 else if (hover == i) 0.92 else 0.72);
+        if (enabled and hover == i) {
+            const pressed = if (g_pane_control_press) |press| !press.canceled else false;
+            drawRoundedRect(left + scale, rect.y + scale, controls.size - 2 * scale, rect.height - 2 * scale, 3 * scale, fg.r, fg.g, fg.b, if (pressed) 75 else 40);
+        }
+        var icon_buf: [64]u8 = undefined;
+        const icon = fitUiLabel(renderer, button.icon.slice(), false, @max(0, controls.size - 4 * scale), &icon_buf);
+        const ink = renderer.labelInkStyled(icon, false, false) orelse FtRenderer.LabelInk{ .left = 0, .right = renderer.ui_cell_w, .bottom = renderer.ui_cell_h };
+        const x = @round(left + controls.size / 2 - (ink.left + ink.right) / 2);
+        const y = @round(rect.y + rect.height / 2 - (ink.top + ink.bottom) / 2);
+        renderer.drawUiLabel(x, y, icon, fg.r, fg.g, fg.b, false);
+    }
+    c.sgl_load_default_pipeline();
+}
+
+const PaneTooltipCtx = struct {
+    renderer: *FtRenderer,
+    label: []const u8,
+    action: []const u8,
+    placement: ?ButtonTooltipPlacement,
+};
+
+var g_pane_tooltip_ctx: ?PaneTooltipCtx = null;
+
+fn renderPaneControlTooltip(app: *App, renderer: *FtRenderer, controls: PaneControls, viewport: ?[2]f32) void {
+    if (g_pane_control_tooltip_at != null or g_pane_control_press != null or
+        controls.revision != app.config.pane_controls.revision) return;
+    const runtime = if (app.lua) |*lua| lua else return;
+    const hover = g_pane_control_hover orelse return;
+    const index = hover.button orelse return;
+    const button = &controls.buttons[index];
+    const toggled = switch (button.action) {
+        .builtin => |action| (action == .float or action == .zoom) and hover.target != null and hover.target.?.value == 2,
+        .callback => false,
+    };
+    const label = if (toggled and button.alternate.len != 0)
+        button.alternate.slice()
+    else
+        button.label.slice();
+    g_pane_tooltip_ctx = .{
+        .renderer = renderer,
+        .label = label,
+        .action = button.shortcut_action.slice(),
+        .placement = if (viewport) |size| .{
+            .viewport = size,
+            .anchor = .{
+                .x = controls.rect.x + @as(f32, @floatFromInt(index - controls.first)) * controls.size,
+                .y = controls.rect.y,
+                .width = controls.size,
+                .height = controls.rect.height,
+            },
+            .allow_above = true,
+        } else null,
+    };
+    defer g_pane_tooltip_ctx = null;
+    runtime.withLockedState(void, paintPaneControlTooltip);
+}
+
+fn paintPaneControlTooltip(runtime: *lua_mod.Runtime) void {
+    const ctx = g_pane_tooltip_ctx orelse return;
+    const api = runtime.context.api;
+    const state = runtime.state;
+    const top = api.get_top(state);
+    defer api.set_top(state, top);
+    api.get_field(state, LUA_GLOBALSINDEX, "hollow");
+    if (api.value_type(state, -1) != @backingInt(LuaType.table)) return;
+    api.get_field(state, -1, "ui");
+    if (api.value_type(state, -1) != @backingInt(LuaType.table)) return;
+    api.get_field(state, -1, "_button_tooltip");
+    if (api.value_type(state, -1) != @backingInt(LuaType.function)) return;
+    api.push_lstring(state, ctx.label.ptr, ctx.label.len);
+    if (ctx.action.len == 0) api.push_nil(state) else api.push_lstring(state, ctx.action.ptr, ctx.action.len);
+    if (api.pcall(state, 2, 1, 0) != 0 or api.value_type(state, -1) != @backingInt(LuaType.table)) return;
+    renderButtonTooltip(api, state, absoluteIndex(api, state, -1), ctx.renderer, ctx.placement);
+}
+
 fn chipWidth(renderer: *FtRenderer, label: []const u8) f32 {
     return renderer.measureUiLabel(label, false) + renderer.ui_cell_w * 2;
 }
@@ -1821,6 +2044,7 @@ test "floating drag clamps movement and keeps opposite resize edges anchored" {
 }
 var g_drag_direction: SplitDirection = .vertical;
 var g_drag_bounds: PaneBounds = .{ .x = 0, .y = 0, .width = 1, .height = 1 };
+var g_drag_grab_offset: f32 = 0;
 var g_mouse_button_down: ?ghostty.MouseButton = null;
 var g_lua_pane_button: ?ghostty.MouseButton = null;
 var g_mouse_x: f32 = 0;
@@ -3149,13 +3373,16 @@ fn queueLuaPanePointer(app: *App, hit: LuaPaneHit, kind: @FieldType(LuaPanePoint
     } })) if (id) |value| app.allocator.free(value);
 }
 
-fn luaPanePointerBlocked(app: *App, x: f32, y: f32) bool {
+fn panePointerBlocked(app: *App, x: f32, y: f32) bool {
     return !g_mouse_over_window or g_block_all_mouse_until_up or g_block_left_mouse_until_up or
         g_drag_node != null or g_scrollbar_drag_pane != null or g_overlay_scrollbar_drag_id_len > 0 or
         g_selection_pointer_active or quick_select.inputActive(app) or sidebarContains(x, y) or
-        app.hitTestDividerAt(x, y, 6) != null or
         topBarHitTest(app, x, y, c.sapp_widthf()).inBar() or bottomBarHitTest(app, x, y, c.sapp_widthf()).inBar() or
         hitTestOverlayWheel(x, y) != null or (g_clay_surface.active and g_clay_surface.owner_index == 0);
+}
+
+fn luaPanePointerBlocked(app: *App, x: f32, y: f32) bool {
+    return panePointerBlocked(app, x, y) or app.hitTestDividerAt(x, y, 6) != null;
 }
 
 /// Queue only pointer transitions. Re-probing after layout/overlay rendering
@@ -4232,40 +4459,34 @@ fn pushBarCachedTable(api: Api, state: *State, ui_idx: c_int, dirty_field: [:0]c
     return false;
 }
 
-fn renderTopbarTooltip(api: Api, state: *State, ui_idx: c_int, renderer: *FtRenderer, viewport: ?[2]f32) void {
-    const saved_top = api.get_top(state);
-    defer api.set_top(state, saved_top);
-    api.get_field(state, ui_idx, "_topbar_tooltip");
-    if (api.value_type(state, -1) != @backingInt(LuaType.function) or
-        api.pcall(state, 0, 1, 0) != 0 or api.value_type(state, -1) != @backingInt(LuaType.table)) return;
-    const tooltip_idx = absoluteIndex(api, state, -1);
-    const field = struct {
-        fn text(a: Api, s: *State, idx: c_int, name: [:0]const u8) ?[]const u8 {
-            a.get_field(s, idx, name);
-            defer pop(a, s, 1);
-            var len: usize = 0;
-            const ptr = a.to_lstring(s, -1, &len) orelse return null;
-            if (len == 0 or len > 512) return null;
-            return ptr[0..len];
-        }
-    }.text;
-    const label = field(api, state, tooltip_idx, "text") orelse return;
-    const shortcut = field(api, state, tooltip_idx, "shortcut");
-    if (viewport == null) {
+const ButtonTooltipPlacement = struct {
+    viewport: [2]f32,
+    anchor: ui_semantics.Bounds,
+    allow_above: bool = false,
+};
+
+fn tooltipField(api: Api, state: *State, idx: c_int, name: [:0]const u8) ?[]const u8 {
+    api.get_field(state, idx, name);
+    defer pop(api, state, 1);
+    var len: usize = 0;
+    const ptr = api.to_lstring(state, -1, &len) orelse return null;
+    if (len == 0 or len > 512) return null;
+    return ptr[0..len];
+}
+
+fn renderButtonTooltip(api: Api, state: *State, tooltip_idx: c_int, renderer: *FtRenderer, placement: ?ButtonTooltipPlacement) void {
+    const label = tooltipField(api, state, tooltip_idx, "text") orelse return;
+    const shortcut = tooltipField(api, state, tooltip_idx, "shortcut");
+    const position = placement orelse {
         renderer.preRasterizeUiLabel(label, false);
         if (shortcut) |text| renderer.preRasterizeUiLabel(text, true);
         return;
-    }
-    const id = field(api, state, tooltip_idx, "id") orelse return;
-    if (!g_top_bar_cache.enabled) return;
-    const hit = for (g_top_bar_cache.hits[0..g_top_bar_cache.hit_count]) |region| {
-        if (region.node_id) |node_id| if (std.mem.eql(u8, id, node_id)) break region;
-    } else return;
-    const bg = parseHexColor(field(api, state, tooltip_idx, "bg") orelse "") orelse ghostty.ColorRgb{ .r = 35, .g = 39, .b = 47 };
-    const fg = parseHexColor(field(api, state, tooltip_idx, "fg") orelse "") orelse ghostty.ColorRgb{ .r = 235, .g = 235, .b = 235 };
-    const shortcut_fg = parseHexColor(field(api, state, tooltip_idx, "shortcut_fg") orelse "") orelse fg;
-    const shortcut_bg = parseHexColor(field(api, state, tooltip_idx, "shortcut_bg") orelse "");
-    const shortcut_border = parseHexColor(field(api, state, tooltip_idx, "shortcut_border") orelse "");
+    };
+    const bg = parseHexColor(tooltipField(api, state, tooltip_idx, "bg") orelse "") orelse ghostty.ColorRgb{ .r = 35, .g = 39, .b = 47 };
+    const fg = parseHexColor(tooltipField(api, state, tooltip_idx, "fg") orelse "") orelse ghostty.ColorRgb{ .r = 235, .g = 235, .b = 235 };
+    const shortcut_fg = parseHexColor(tooltipField(api, state, tooltip_idx, "shortcut_fg") orelse "") orelse fg;
+    const shortcut_bg = parseHexColor(tooltipField(api, state, tooltip_idx, "shortcut_bg") orelse "");
+    const shortcut_border = parseHexColor(tooltipField(api, state, tooltip_idx, "shortcut_border") orelse "");
     const padding = 7.0;
     const gap = 4.0;
     const shortcut_gap = 8.0;
@@ -4277,15 +4498,16 @@ fn renderTopbarTooltip(api: Api, state: *State, ui_idx: c_int, renderer: *FtRend
     if (shortcut) |text| {
         shortcut_width = renderer.measureUiLabel(text, true) + 2 * chip_padding;
         const extra = shortcut_gap + shortcut_width;
-        if (width + extra + 2 * gap <= viewport.?[0]) {
+        if (width + extra + 2 * gap <= position.viewport[0]) {
             show_shortcut = true;
             width += extra;
         }
     }
     const height = renderer.ui_cell_h + 8;
-    const y = g_top_bar_cache.y + g_top_bar_cache.height + gap;
-    if (width + 2 * gap > viewport.?[0] or y + height > viewport.?[1]) return;
-    const x = @round(std.math.clamp(hit.x + (hit.width - width) / 2, gap, viewport.?[0] - width - gap));
+    const below = position.anchor.y + position.anchor.height + gap;
+    const y = if (position.allow_above and below + height > position.viewport[1]) position.anchor.y - height - gap else below;
+    if (width + 2 * gap > position.viewport[0] or y < 0 or y + height > position.viewport[1]) return;
+    const x = @round(std.math.clamp(position.anchor.x + (position.anchor.width - width) / 2, gap, position.viewport[0] - width - gap));
     drawRoundedRect(x, y, width, height, 6, bg.r, bg.g, bg.b, 255);
     drawRoundedRectOutline(x, y, width, height, 6, 1, fg.r, fg.g, fg.b, 64);
     renderer.drawUiLabel(x + padding, y + 4, label, fg.r, fg.g, fg.b, false);
@@ -4297,6 +4519,25 @@ fn renderTopbarTooltip(api: Api, state: *State, ui_idx: c_int, renderer: *FtRend
         renderer.drawUiLabel(chip_x + chip_padding, y + 4, shortcut.?, shortcut_fg.r, shortcut_fg.g, shortcut_fg.b, true);
         c.sgl_load_default_pipeline();
     }
+}
+
+fn renderTopbarTooltip(api: Api, state: *State, ui_idx: c_int, renderer: *FtRenderer, viewport: ?[2]f32) void {
+    const saved_top = api.get_top(state);
+    defer api.set_top(state, saved_top);
+    api.get_field(state, ui_idx, "_topbar_tooltip");
+    if (api.value_type(state, -1) != @backingInt(LuaType.function) or
+        api.pcall(state, 0, 1, 0) != 0 or api.value_type(state, -1) != @backingInt(LuaType.table)) return;
+    const tooltip_idx = absoluteIndex(api, state, -1);
+    const size = viewport orelse return renderButtonTooltip(api, state, tooltip_idx, renderer, null);
+    const id = tooltipField(api, state, tooltip_idx, "id") orelse return;
+    if (!g_top_bar_cache.enabled) return;
+    const hit = for (g_top_bar_cache.hits[0..g_top_bar_cache.hit_count]) |region| {
+        if (region.node_id) |node_id| if (std.mem.eql(u8, id, node_id)) break region;
+    } else return;
+    renderButtonTooltip(api, state, tooltip_idx, renderer, .{
+        .viewport = size,
+        .anchor = .{ .x = hit.x, .y = g_top_bar_cache.y, .width = hit.width, .height = g_top_bar_cache.height },
+    });
 }
 
 fn renderLuaWidgets(runtime: *lua_mod.Runtime) void {
@@ -4905,6 +5146,11 @@ pub fn run(app: *App) !void {
     g_layout_drag_escape_up = false;
     g_pane_drag_hover = null;
     g_dock_header_hover = null;
+    g_pane_control_hover = null;
+    g_pane_control_press = null;
+    g_pane_controls_hidden = null;
+    g_pane_controls_shift = false;
+    g_pane_control_tooltip_at = null;
     g_mouse_button_down = null;
     g_lua_pane_button = null;
     g_transparent_surface = app.config.background.opacity < 1.0;
@@ -5198,6 +5444,13 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     // mux has already removed dead panes from its lists.
     if (app.mux != null) evictStalePaneCaches(app);
     const after_tick_ns = io.nanoTimestamp();
+    expirePaneControlPress(app, after_tick_ns);
+    if (g_pane_control_tooltip_at) |deadline| {
+        if (after_tick_ns >= deadline) {
+            g_pane_control_tooltip_at = null;
+            app.requestRedraw();
+        }
+    }
     if (g_button_press.expire(after_tick_ns)) app.requestRedraw();
     const quick_press = g_button_press.target != null and !g_button_press.held;
 
@@ -5242,6 +5495,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         const fps_deadline_ns = frame_start_ns + idle_frame_ns;
         const timed_wake_ns = app.nextIdleWakeNs();
         var idle_deadline_ns = if (timed_wake_ns != 0 and timed_wake_ns < fps_deadline_ns) timed_wake_ns else fps_deadline_ns;
+        if (g_pane_control_tooltip_at) |deadline| idle_deadline_ns = @min(idle_deadline_ns, deadline);
         if (g_post_chain.backgroundDeadline(current_shader_bg)) |shader_deadline_ns| {
             idle_deadline_ns = @min(idle_deadline_ns, shader_deadline_ns);
         }
@@ -5337,9 +5591,22 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
             for (notice_text.lines[0..notice_text.count]) |line| renderer.preRasterizeUiLabel(line, false);
         }
     }
+    const pane_controls = if (g_mouse_button_down == null and g_ft_renderer != null)
+        paneControls(app, &g_ft_renderer.?, leaves)
+    else
+        null;
+    // Layout changes can put a different pane under a stationary pointer.
+    _ = setPaneControlHover(if (pane_controls) |controls| controls.hover(app) else null, after_tick_ns);
     if (g_ft_renderer) |*renderer| {
         for (leaves) |leaf| if (leaf.header > 0) renderDockHeader(app, renderer, leaf, false);
         renderDockHeaderTooltip(app, renderer, leaves, false);
+        if (pane_controls) |controls| {
+            if (controls.revision == app.config.pane_controls.revision) {
+                for (controls.buttons[controls.first..]) |*button| renderer.preRasterizeUiLabel(button.icon.slice(), false);
+                renderer.preRasterizeUiLabel("…", false);
+                renderPaneControlTooltip(app, renderer, controls, null);
+            }
+        }
     }
     if (g_ft_renderer) |*renderer| if (app.ghostty) |*runtime| {
         if (leaves.len > 0) {
@@ -6419,7 +6686,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         const any_header = for (leaves) |leaf| {
             if (leaf.header > 0) break true;
         } else false;
-        const widget_base_layer: c_int = if (notice_value != null or any_dead or any_header) 1 else 0;
+        const widget_base_layer: c_int = if (notice_value != null or any_dead or any_header or pane_controls != null) 1 else 0;
         c.sgl_layer(widget_base_layer);
         defer c.sgl_layer(0);
         if (any_header) {
@@ -6432,6 +6699,12 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
             if (dead_pane.state(leaf.pane)) |value| drawDeadPaneFooter(app, renderer, leaf, value);
             if (takenGlobalDock(app, leaf.pane)) drawTakenDockBadge(app, renderer, leaf);
         };
+        if (pane_controls) |controls| {
+            if (controls.revision == app.config.pane_controls.revision) {
+                renderPaneControls(app, renderer, controls);
+                renderPaneControlTooltip(app, renderer, controls, .{ width, height });
+            }
+        }
         if (notice_value) |value| drawSessionNotice(app, renderer, value, &notice_text);
 
         if (app.lua) |*lua| {
@@ -7374,15 +7647,42 @@ fn eventCb(ev: [*c]const c.sapp_event, user_data: ?*anyopaque) callconv(.c) void
         }
     }
     if (event.type == c.SAPP_EVENTTYPE_UNFOCUSED or event.type == c.SAPP_EVENTTYPE_ICONIFIED or event.type == c.SAPP_EVENTTYPE_MOUSE_LEAVE) {
+        if (g_pane_control_press) |*press| press.canceled = true;
         if (g_button_press.target != null) {
             g_button_press.target = null;
             app.requestRedraw();
         }
     }
     if (event.type == c.SAPP_EVENTTYPE_UNFOCUSED or event.type == c.SAPP_EVENTTYPE_ICONIFIED) {
+        g_pane_controls_shift = false;
+        g_pane_controls_hidden = null;
         if (g_menu_gesture.held != 0 or g_app_right_pane != null) g_pending_mouse_move = null;
         clearMenuGestures();
         app.emitLuaBuiltInEvent("overlay:invalidate_menu", .none);
+    }
+    if (event.mouse_button == c.SAPP_MOUSEBUTTON_LEFT and event.type == c.SAPP_EVENTTYPE_MOUSE_UP and g_pane_control_press != null) {
+        expirePaneControlPress(app, io.nanoTimestamp());
+        const press = g_pane_control_press.?;
+        g_pane_control_press = null;
+        g_pane_controls_shift = ghosttyMods(event.modifiers) & ghostty.Mods.shift != 0;
+        updatePaneControlHover(app);
+        const lua_generation = if (app.lua) |runtime| runtime.generation else null;
+        if (!press.canceled and press.layout_generation == app.currentLayoutGeneration() and
+            press.revision == app.config.pane_controls.revision and press.lua_generation == lua_generation)
+        {
+            if (g_pane_control_hover) |hover| {
+                if (std.meta.eql(hover.target, @as(?PaneControlTarget, press.target))) {
+                    const target = press.target;
+                    switch (app.config.pane_controls.items()[target.button].action) {
+                        .builtin => |builtin_action| _ = pane_actions.enqueue(app, target.pane, builtin_action, target.value, null),
+                        .callback => |index| if (app.lua) |*runtime| runtime.clickPaneControl(index, target.pane),
+                    }
+                }
+            }
+        }
+        app.requestRedraw();
+        c.sapp_consume_event();
+        return;
     }
     if ((g_lua_pane_button != null or g_menu_gesture.held != 0 or g_app_right_pane != null) and event.type == c.SAPP_EVENTTYPE_MOUSE_UP) flushPendingMouseMove(app);
     if (event.type == c.SAPP_EVENTTYPE_MOUSE_UP and finishMenuGesture(app, event)) {
@@ -7391,6 +7691,7 @@ fn eventCb(ev: [*c]const c.sapp_event, user_data: ?*anyopaque) callconv(.c) void
     }
     if (event.type == c.SAPP_EVENTTYPE_MOUSE_DOWN) {
         const mask = menuButtonMask(event.mouse_button);
+        if (mask == c.SAPP_MODIFIER_LMB) g_pane_control_press = null;
         g_menu_gesture.newPress(mask);
         if (mask == c.SAPP_MODIFIER_RMB) g_app_right_pane = null;
     }
@@ -7419,6 +7720,7 @@ fn eventCb(ev: [*c]const c.sapp_event, user_data: ?*anyopaque) callconv(.c) void
     }
     if (event.type == c.SAPP_EVENTTYPE_MOUSE_LEAVE) {
         g_mouse_over_window = false;
+        updatePaneControlHover(app);
         if (g_overlay_surface_count != 0) app.requestRedraw();
         if (menuSurfaces(app) != null) app.emitLuaBuiltInEvent("overlay:leave", .none);
         setPaneDragHover(app, null);
@@ -7565,7 +7867,10 @@ fn handleKeyDown(app: *App, event: c.sapp_event) void {
     app.keyboard_navigation = true;
     const key = mapKey(event.key_code);
     const modifier = modifierBitForKey(key);
-    if (modifier == 0 and !g_selection_pointer_active and app.config.hide_mouse_cursor_when_typing and g_mouse_over_window) setMouseCursorHidden(true);
+    if (modifier == 0 and !g_selection_pointer_active and app.config.hide_mouse_cursor_when_typing and g_mouse_over_window) {
+        setMouseCursorHidden(true);
+        updatePaneControlHover(app);
+    }
     if (key == .alt_right) g_right_alt_down = true;
     // Physical key-down: this modifier is genuinely held, clear any stale
     // "released" flag so its OS bit is trusted again.
@@ -7579,6 +7884,9 @@ fn handleKeyDown(app: *App, event: c.sapp_event) void {
         updateTerminalPointerCursor(app);
     }
     if ((key == .shift_left or key == .shift_right) and g_mouse_over_window) {
+        g_pane_controls_shift = true;
+        if (g_pane_control_hover != null and g_pane_control_hover.?.target != null) setTextSelectionCursor(.arrow);
+        updatePaneControlHover(app);
         _ = updateBarHover(app, g_mouse_x, g_mouse_y, c.sapp_widthf(), event.modifiers);
     }
 
@@ -7723,6 +8031,9 @@ fn handleKeyUp(app: *App, event: c.sapp_event) void {
         updateTerminalPointerCursor(app);
     }
     if ((key == .shift_left or key == .shift_right) and g_mouse_over_window) {
+        g_pane_controls_shift = physicalShiftHeld() or ghosttyMods(event.modifiers) & ghostty.Mods.shift != 0;
+        updatePaneControlHover(app);
+        if (g_pane_control_hover != null and g_pane_control_hover.?.target != null) setTextSelectionCursor(.hand);
         var modifiers = event.modifiers;
         if (physicalShiftHeld()) {
             modifiers |= c.SAPP_MODIFIER_SHIFT;
@@ -7947,6 +8258,8 @@ test "right click routes on tracking and shift, independent of terminal selectio
 
 fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction) void {
     if (action == .press) app.keyboard_navigation = false;
+    g_pane_controls_shift = ghosttyMods(event.modifiers) & ghostty.Mods.shift != 0;
+    defer updatePaneControlHover(app);
     const button = switch (event.mouse_button) {
         c.SAPP_MOUSEBUTTON_LEFT => ghostty.MouseButton.left,
         c.SAPP_MOUSEBUTTON_RIGHT => ghostty.MouseButton.right,
@@ -8310,6 +8623,28 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
 
     // On left-button press, check for a divider hit before forwarding to the terminal.
     if (action == .press and event.mouse_button == c.SAPP_MOUSEBUTTON_LEFT) {
+        if (previous_button == null) {
+            if (g_pane_control_hover) |hover| controls: {
+                const controls = probePaneControls(app) orelse break :controls;
+                if (controls.pane != hover.pane or controls.revision != hover.revision) break :controls;
+                if (controls.buttonAt() == null) break :controls;
+                if (controls.targetAt(app)) |target| {
+                    g_pane_control_press = .{
+                        .target = target,
+                        .started = io.nanoTimestamp(),
+                        .layout_generation = app.currentLayoutGeneration(),
+                        .revision = controls.revision,
+                        .lua_generation = if (app.lua) |runtime| runtime.generation else null,
+                    };
+                } else {
+                    g_block_left_mouse_until_up = true;
+                }
+                g_mouse_button_down = null;
+                app.requestRedraw();
+                c.sapp_consume_event();
+                return;
+            }
+        }
         if (ghosttyMods(event.modifiers) == 0) {
             if (paneDragHoverAt(app, event.mouse_x, event.mouse_y)) |hit| {
                 if (hit.hot) {
@@ -8399,11 +8734,15 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
             return;
         }
 
-        // 6-pixel hit radius on each side of the 2px seam.
+        // Give the rendered seam a 6-pixel grab radius.
         if (app.hitTestDividerAt(event.mouse_x, event.mouse_y, 6.0)) |hit| {
             g_drag_node = hit.node;
             g_drag_direction = hit.node.direction;
             g_drag_bounds = hit.bounds;
+            g_drag_grab_offset = switch (g_drag_direction) {
+                .vertical => event.mouse_x - hit.seam,
+                .horizontal => event.mouse_y - hit.seam,
+            };
             if (builtin.os.tag == .windows) {
                 const hwnd_raw = c.sapp_win32_get_hwnd() orelse null;
                 if (hwnd_raw) |raw| {
@@ -8508,6 +8847,12 @@ fn handleMouseMove(app: *App, event: c.sapp_event) void {
     g_terminal_pointer_mods = null;
     defer updateLuaPaneHover(app);
     setMouseCursorHidden(false);
+    g_pane_controls_shift = ghosttyMods(event.modifiers) & ghostty.Mods.shift != 0;
+    updatePaneControlHover(app);
+    if (g_pane_control_press != null) {
+        setTextSelectionCursor(if (g_pane_control_hover != null and g_pane_control_hover.?.target != null) .hand else .arrow);
+        return;
+    }
     if (g_linux_window_resize_active) {
         c.hollow_linux_update_window_resize();
         return;
@@ -8643,32 +8988,17 @@ fn handleMouseMove(app: *App, event: c.sapp_event) void {
             std.log.info("divider drag cancelled: node={x} no longer in tree", .{@intFromPtr(node)});
             g_drag_node = null;
         } else {
-            const bw: f32 = @floatFromInt(@max(1, g_drag_bounds.width));
-            const bh: f32 = @floatFromInt(@max(1, g_drag_bounds.height));
-            const bx: f32 = @floatFromInt(g_drag_bounds.x);
-            const by: f32 = @floatFromInt(g_drag_bounds.y);
-            const new_ratio = switch (g_drag_direction) {
-                .vertical => blk: {
-                    const raw = (event.mouse_x - bx) / bw;
-                    const cell_w = @max(@as(u32, 1), app.cell_width_px);
-                    const usable = if (g_drag_bounds.width > 1) g_drag_bounds.width - 1 else g_drag_bounds.width;
-                    const total: u32 = @max(1, usable / cell_w);
-                    const first = @max(1, @min(total - 1, @as(u32, @intFromFloat(@round(raw * @as(f32, @floatFromInt(total)))))));
-                    break :blk @as(f32, @floatFromInt(first)) / @as(f32, @floatFromInt(total));
-                },
-                .horizontal => blk: {
-                    const raw = (event.mouse_y - by) / bh;
-                    const cell_h = @max(@as(u32, 1), app.cell_height_px);
-                    const usable = if (g_drag_bounds.height > 1) g_drag_bounds.height - 1 else g_drag_bounds.height;
-                    const total: u32 = @max(1, usable / cell_h);
-                    const first = @max(1, @min(total - 1, @as(u32, @intFromFloat(@round(raw * @as(f32, @floatFromInt(total)))))));
-                    break :blk @as(f32, @floatFromInt(first)) / @as(f32, @floatFromInt(total));
-                },
+            const cursor, const start, const span, const cell_px = switch (g_drag_direction) {
+                .vertical => .{ event.mouse_x, g_drag_bounds.x, g_drag_bounds.width, app.cell_width_px },
+                .horizontal => .{ event.mouse_y, g_drag_bounds.y, g_drag_bounds.height, app.cell_height_px },
             };
-            _ = app.enqueueMouse(.{ .divider_ratio = .{
-                .node = node,
-                .ratio = new_ratio,
-            } });
+            const cell = @max(1, cell_px);
+            const total = (span -| 1) / cell;
+            if (total > 1) {
+                const seam = cursor - g_drag_grab_offset - @as(f32, @floatFromInt(start)) - 0.5;
+                const first = std.math.clamp(@round(seam / @as(f32, @floatFromInt(cell))), 1, @as(f32, @floatFromInt(total - 1)));
+                _ = app.enqueueMouse(.{ .divider_ratio = .{ .node = node, .ratio = first / @as(f32, @floatFromInt(total)) } });
+            }
             // Keep the resize cursor active while dragging.
             setMouseCursor(switch (g_drag_direction) {
                 .vertical => c.SAPP_MOUSECURSOR_RESIZE_EW,
@@ -8713,6 +9043,12 @@ fn handleMouseMove(app: *App, event: c.sapp_event) void {
                 setMouseCursor(pane_drag_cursor);
                 return;
             };
+        }
+        if (g_pane_control_hover != null and g_pane_control_hover.?.button != null) {
+            g_scrollbar_hover_pane = null;
+            setDockHeaderHover(app, null);
+            setTextSelectionCursor(if (g_pane_control_hover.?.target != null) .hand else .arrow);
+            return;
         }
         if (floatingGrip(app, event.mouse_x, event.mouse_y)) |hit| {
             g_scrollbar_hover_pane = null;

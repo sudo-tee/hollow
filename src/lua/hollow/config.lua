@@ -116,10 +116,20 @@ function M.setup(hollow, host_api, state)
     if type(opts) ~= "table" then
       error("hollow.config.set(opts) expects a table")
     end
+    if
+      opts.pane_controls ~= nil
+      and type(opts.pane_controls) ~= "boolean"
+      and type(opts.pane_controls) ~= "table"
+    then
+      error("pane_controls expects a boolean or an ordered list of buttons")
+    end
 
     hollow.util.merge_tables(state.config.values, hollow.util.clone_value(opts))
     if opts.terminal_menu_items ~= nil then
       state.config.values.terminal_menu_items = hollow.util.clone_value(opts.terminal_menu_items)
+    end
+    if opts.pane_controls ~= nil then
+      state.config.values.pane_controls = hollow.util.clone_value(opts.pane_controls)
     end
     if type(opts.dock_header) == "table" then
       for _, slot in ipairs({ "left", "center", "right" }) do

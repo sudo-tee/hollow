@@ -58,6 +58,7 @@ in the shipped base config.
 | `paste_protection`                                                                | boolean                        | Confirm pastes that could run commands (default `true`)         |
 | `terminal_menu`                                                                   | boolean                        | Right-click terminal menu (default `true`)                      |
 | `terminal_menu_items`                                                             | table                          | Ordered terminal menu item IDs and callbacks                    |
+| `pane_controls`                                                                   | boolean or table              | [Top-edge pane buttons](../../pane-controls.md#customize-the-buttons) |
 | `backend`                                                                         | string                         | Primary renderer backend (`"sokol"`)                            |
 | `command_timing`                                                                  | boolean                        | On-screen command timing overlay                                |
 | `load_default_keymaps`                                                            | boolean                        | Register shipped keymaps (default `true`)                       |

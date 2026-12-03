@@ -165,16 +165,17 @@ pub const Docks = struct {
             const dock_bounds, const rest = splitFor(entry, edge, region, cell_w, cell_h);
             const seam: f32, const along: f32, const start: f32, const span: f32 = switch (edge) {
                 .left => .{ @floatFromInt(dock_bounds.x + dock_bounds.width), my, @floatFromInt(region.y), @floatFromInt(region.height) },
-                .right => .{ @floatFromInt(dock_bounds.x), my, @floatFromInt(region.y), @floatFromInt(region.height) },
+                .right => .{ @floatFromInt(rest.x + rest.width), my, @floatFromInt(region.y), @floatFromInt(region.height) },
                 .top => .{ @floatFromInt(dock_bounds.y + dock_bounds.height), mx, @floatFromInt(region.x), @floatFromInt(region.width) },
-                .bottom => .{ @floatFromInt(dock_bounds.y), mx, @floatFromInt(region.x), @floatFromInt(region.width) },
+                .bottom => .{ @floatFromInt(rest.y + rest.height), mx, @floatFromInt(region.x), @floatFromInt(region.width) },
             };
             const across = switch (edge) {
                 .left, .right => mx,
                 .top, .bottom => my,
             };
-            if (along >= start and along < start + span and @abs(across - seam) <= radius) {
-                return .{ .node = &entry.node, .bounds = region };
+            const center = seam + 0.5;
+            if (along >= start and along < start + span and @abs(across - center) <= radius) {
+                return .{ .node = &entry.node, .bounds = region, .seam = center };
             }
             bounds.* = rest;
         }

@@ -18,6 +18,7 @@ The is the main entry point for Hollow's documentation.
 - [Window size and position](window-placement.md) — restore Windows window placement on reopen
 - [Keybindings](keybindings.md) — default keymaps, modal bindings, the leader key
 - [Panes, tabs, workspaces](panes-tabs-workspaces.md) — the three layout primitives
+- [Pane controls](pane-controls.md) — split, float, zoom, and close from the mouse
 - [Drag panes and tabs](pane-drag-and-drop.md) — preview splits and swaps, move panes between tabs, and reorder tabs
 - [Context menus](context-menus.md) — pane, tab, workspace, and domain menus
 - [Workspace picker](workspace-picker.md) — domain categories, SSH project/session loading, and creation actions

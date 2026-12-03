@@ -1285,6 +1285,7 @@ pub const App = struct {
             .invalidate_lua_pane = @import("app/lua_panes.zig").invalidate,
             .title_lua_pane = @import("app/lua_panes.zig").title,
             .toggle_pane_maximized = lua_callbacks.luaTogglePaneMaximizedCallback,
+            .restore_pane_layout = lua_callbacks.luaRestorePaneLayoutCallback,
             .set_pane_visible = lua_callbacks.luaSetPaneVisibleCallback,
             .dock_pane = lua_callbacks.luaDockPaneCallback,
             .undock_pane = lua_callbacks.luaUndockPaneCallback,
@@ -2160,7 +2161,7 @@ pub const App = struct {
         const tab = mux.activeTab() orelse return null;
         const root = tab.root_split orelse return null;
         const bounds = self.activeLayoutBounds();
-        return hitTestDivider(root, bounds, x, y, radius);
+        return hitTestDivider(root, bounds, x, y, radius, self.cell_width_px, self.cell_height_px);
     }
 
     /// Returns true if `node` is still a valid node in the active tab's split

@@ -557,7 +557,7 @@ function ui.activity.open(opts)
     return ui.when(entry.pending, function()
       return ui.components.button({
         id = "activity:dismiss:" .. entry.id,
-        text = "×",
+        text = icons.close,
         theme = theme,
         style = styles(theme, { selected = row_state.selected }).dismiss,
         on_click = function()

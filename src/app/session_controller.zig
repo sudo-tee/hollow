@@ -1246,6 +1246,14 @@ pub fn togglePaneMaximizedById(self: *App, pane_id: usize, show_background: bool
     }
 }
 
+pub fn restorePaneLayoutById(self: *App, pane_id: usize) void {
+    const pane = self.findPaneById(pane_id) orelse return;
+    const mux = if (self.mux) |*value| value else return;
+    if (!mux.restorePaneLayout(pane)) return;
+    self.requestLayoutResize(false);
+    self.emitLuaBuiltInEvent("term:pane_layout_changed", .{ .pane_layout_changed = .{ .pane_id = pane_id } });
+}
+
 /// Hide/show a pane without closing its PTY or releasing its mux session.
 pub fn setPaneVisibleById(self: *App, pane_id: usize, visible: bool) void {
     const pane = self.findPaneById(pane_id) orelse return;

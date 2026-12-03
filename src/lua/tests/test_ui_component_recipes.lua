@@ -3,9 +3,10 @@ local clay = require("tests.clay_helpers")
 local harness = require("tests.harness")
 
 describe("unified component styling", function()
-  local hollow, ui, shared
+  local env, hollow, ui, shared
   before_each(function()
-    hollow = harness.boot().hollow
+    env = harness.boot()
+    hollow = env.hollow
     ui = hollow.ui
     shared = require("hollow.ui.shared")
   end)
@@ -365,6 +366,37 @@ describe("unified component styling", function()
     local style = ui._topbar_state().items[1].style
     assert.equals(shared.bar_palette().muted, style.close_fg)
     assert.equals(shared.bar_palette().tab_active_bg, style.close_hover_bg)
+  end)
+
+  it("restores the zoomed pane from its default tab icon", function()
+    local zoomed = true
+    local restored
+    env.host_api.pane_is_maximized = function(id)
+      return zoomed and id == 101
+    end
+    env.host_api.restore_pane_layout = function(id)
+      restored = id
+      zoomed = false
+    end
+    dofile("conf/init.lua")
+
+    local icon = require("hollow.ui.icons").window_zoom .. " "
+    local function zoom_segment()
+      for _, item in ipairs(ui._topbar_state().items) do
+        for _, tab in ipairs(item.tabs or {}) do
+          for _, segment in ipairs(tab.segments) do
+            if segment.text == icon then
+              return segment
+            end
+          end
+        end
+      end
+    end
+
+    hollow._emit_builtin_event("topbar:click", { id = assert(zoom_segment()).id })
+    assert.equals(101, restored)
+    hollow._emit_builtin_event("term:pane_layout_changed", { pane_id = 101 })
+    assert.is_nil(zoom_segment())
   end)
 
   it("refreshes open picker paint and chrome while retaining instance overrides", function()

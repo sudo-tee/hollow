@@ -1,5 +1,6 @@
 local attention = require("hollow.ui.widgets.attention")
 local hidden_panes = require("hollow.ui.widgets.hidden_panes")
+local icons = require("hollow.ui.icons")
 local keycap = require("hollow.ui.keycap")
 local shared = require("hollow.ui.shared")
 local styles = require("hollow.ui.recipes.topbar")
@@ -210,6 +211,18 @@ local function shortcut_hint(action)
   return bindings[1] and keycap.label(bindings[1])
 end
 
+function ui._button_tooltip(label, action)
+  local palette = shared.palette("overlay")
+  return {
+    text = label,
+    shortcut = action and shortcut_hint(action) or nil,
+    bg = palette.bg,
+    fg = palette.fg,
+    shortcut_fg = palette.muted,
+    shortcut_bg = palette.hover_bg,
+  }
+end
+
 function M.with_tooltip(node, options, label, action)
   local text = options.tooltip
   if text == nil or text == true then
@@ -265,16 +278,10 @@ function ui._topbar_tooltip()
   if type(action) == "function" then
     action = action()
   end
-  local palette = shared.palette("overlay")
-  return {
-    id = tooltip.id,
-    text = type(tooltip.text) == "function" and tooltip.text() or tooltip.text,
-    shortcut = action and shortcut_hint(action) or nil,
-    bg = palette.bg,
-    fg = palette.fg,
-    shortcut_fg = palette.muted,
-    shortcut_bg = palette.hover_bg,
-  }
+  local label = type(tooltip.text) == "function" and tooltip.text() or tooltip.text
+  local result = ui._button_tooltip(label, action)
+  result.id = tooltip.id
+  return result
 end
 
 local function configured_topbar_new_tab(value)
@@ -430,7 +437,7 @@ function M.widget()
       local close = configured_topbar_button(
         opts.close,
         "window-close-button",
-        "X",
+        icons.close,
         close_window,
         "close_button",
         "Close window"

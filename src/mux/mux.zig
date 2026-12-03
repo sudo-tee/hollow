@@ -968,6 +968,13 @@ pub const Mux = struct {
         return tab.isPaneMaximized(pane);
     }
 
+    pub fn restorePaneLayout(self: *Mux, pane: *Pane) bool {
+        const tab = self.tabContainingPane(pane) orelse return false;
+        if (!tab.isPaneMaximized(pane)) return false;
+        _ = tab.setPaneMaximized(pane, false, false);
+        return true;
+    }
+
     /// Does not detach or destroy the pane, PTY, or session transport.
     pub fn setPaneVisible(self: *Mux, pane: *Pane, visible: bool) bool {
         if (self.paneDock(pane) != null) {

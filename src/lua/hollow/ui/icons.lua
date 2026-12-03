@@ -16,7 +16,7 @@ return {
   split_right = "",
   split_down = "",
   window_float = "",
-  window_zoom = "",
+  window_zoom = "", -- Matches the native pane controls.
   pin = "",
   pin_off = "󰐄", -- Matches the native dock header's Undock glyph.
   move = "",
@@ -27,7 +27,7 @@ return {
   tab = "󰓩",
   folder = "",
   git_branch = "",
-  close = "",
+  close = "",
   search = "󰍉",
   workspace_active = "•",
 }

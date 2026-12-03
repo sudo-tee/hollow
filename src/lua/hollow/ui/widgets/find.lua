@@ -2,6 +2,7 @@
 local hollow = _G.hollow
 local ui, c = hollow.ui, hollow.ui.components
 local host = require("hollow.state").get().host_api
+local icons = require("hollow.ui.icons")
 local props = require("hollow.ui.components.props")
 local shared = require("hollow.ui.shared")
 local M = {}
@@ -112,7 +113,7 @@ function M.open(opts)
         end),
         c.button({
           id = "find:close",
-          text = "×",
+          text = icons.close,
           appearance = "quiet",
           on_click = M.close,
           theme = theme,

@@ -40,6 +40,8 @@ pub const DividerHit = struct {
     node: *SplitNode,
     /// Pixel rect that the split node occupies.
     bounds: PaneBounds,
+    /// Center of the visible seam on the resize axis.
+    seam: f32,
 };
 
 pub const SplitNode = struct {
