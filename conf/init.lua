@@ -49,6 +49,11 @@ hollow.config.set({
   restore_window_placement = true, -- Windows: remember window size, position, and maximized state
   top_bar_mode = "always",
   split_width = 1,
+  floating_pane = {
+    border_radius = 8,
+    shadow_size = 16,
+    shadow_opacity = 0.45,
+  },
   cursor = {
     unfocused = "block_hollow",
   },

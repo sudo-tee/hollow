@@ -449,6 +449,11 @@
 
 ---@alias HollowDockHeaderItem "hide"|"undock"|"title"|"scope"|"edge"
 
+---@class HollowFloatingPaneConfig
+---@field border_radius? number Corner radius in pixels (0–64, default 8; 0 makes square corners)
+---@field shadow_size? number Shadow spread in pixels (0–64, default 16; 0 hides the shadow)
+---@field shadow_opacity? number Shadow opacity (0–1, default 0.45; 0 hides the shadow)
+
 ---@class HollowDockHeaderConfig
 ---@field enabled? boolean Reserve a title strip above docked panes (default true)
 ---@field left? HollowDockHeaderItem[] Items from the left edge (default hide, undock; mirrored on left docks)
@@ -594,6 +599,7 @@
 ---@field quick_select? HollowQuickSelectConfig
 ---@field cursor? HollowCursorConfig
 ---@field unfocused_pane? HollowUnfocusedPaneConfig
+---@field floating_pane? HollowFloatingPaneConfig
 ---@field dock_header? HollowDockHeaderConfig|boolean Dock title strip; false hides it
 ---@field background? HollowBackgroundConfig
 ---@field widget_backdrop? HollowWidgetBackdropConfig

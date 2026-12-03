@@ -18,6 +18,7 @@ const c = @import("sokol_c");
 const ft = @import("ft_c");
 const fastmem = @import("../fastmem.zig");
 const box_draw = @import("box_draw.zig");
+const rounded_border = @import("rounded_border.zig");
 const ghostty = @import("../term/ghostty.zig");
 const fonts = @import("fonts");
 const glyph_shader = @import("shaders/glyph_shader.zig");
@@ -1348,6 +1349,7 @@ pub const FtRenderer = struct {
         ph: f32,
         fb_w: f32,
         fb_h: f32,
+        options: struct { radius: f32 = 0, dim: u8 = 0 },
     ) void {
         c.sgl_defaults();
         c.sgl_viewport(0, 0, @intFromFloat(fb_w), @intFromFloat(fb_h), true);
@@ -1364,11 +1366,51 @@ pub const FtRenderer = struct {
         // retain Ghostty's top-to-bottom order on Linux.
         const v_top: f32 = if (builtin.os.tag == .linux) 1.0 else 0.0;
         const v_bottom: f32 = 1.0 - v_top;
+        const shade = 255 - options.dim;
+        const radius = options.radius;
+        if (radius > 0.5) {
+            const mesh = rounded_border.Border.init(pw, ph, radius, 0);
+            const emit = struct {
+                fn vertex(point: rounded_border.Point, x: f32, y: f32, w: f32, h: f32, gray: u8, alpha: u8) void {
+                    c.sgl_c4b(gray, gray, gray, alpha);
+                    const v = if (builtin.os.tag == .linux) 1 - point.y / h else point.y / h;
+                    c.sgl_v2f_t2f(x + point.x, y + point.y, point.x / w, v);
+                }
+            }.vertex;
+            const center = rounded_border.Point{ .x = pw / 2, .y = ph / 2 };
+            var previous = mesh.point(mesh.count() - 1, 0.5);
+            c.sgl_begin_triangles();
+            for (0..mesh.count()) |index| {
+                const current = mesh.point(index, 0.5);
+                emit(center, ox, oy, pw, ph, shade, 255);
+                emit(previous, ox, oy, pw, ph, shade, 255);
+                emit(current, ox, oy, pw, ph, shade, 255);
+                previous = current;
+            }
+            c.sgl_end();
+
+            // Fade the texture at the same half-pixel contours as the border.
+            var previous_outer = mesh.point(mesh.count() - 1, -0.5);
+            c.sgl_begin_quads();
+            for (0..mesh.count()) |index| {
+                const current = mesh.point(index, 0.5);
+                const outer = mesh.point(index, -0.5);
+                emit(previous, ox, oy, pw, ph, shade, 255);
+                emit(previous_outer, ox, oy, pw, ph, 0, 0);
+                emit(outer, ox, oy, pw, ph, 0, 0);
+                emit(current, ox, oy, pw, ph, shade, 255);
+                previous = current;
+                previous_outer = outer;
+            }
+            c.sgl_end();
+            c.sgl_disable_texture();
+            return;
+        }
 
         // Draw a quad covering [ox, oy] → [ox+pw, oy+ph]. Vertex colour white
-        // (1,1,1,1) so the texture is sampled as-is.
+        // (1,1,1,1) samples the texture as-is when dimming is disabled.
         c.sgl_begin_quads();
-        c.sgl_c4b(255, 255, 255, 255);
+        c.sgl_c4b(shade, shade, shade, 255);
         c.sgl_v2f_t2f(ox, oy, 0.0, v_top);
         c.sgl_v2f_t2f(ox + pw, oy, 1.0, v_top);
         c.sgl_v2f_t2f(ox + pw, oy + ph, 1.0, v_bottom);

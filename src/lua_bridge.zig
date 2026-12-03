@@ -4714,6 +4714,14 @@ fn l_set_config(state: *State) callconv(.c) c_int {
             continue;
         }
 
+        if (std.mem.eql(u8, key, "floating_pane") and value_type == .table) {
+            applyFloatingPaneTable(&ctx.cfg.floating_pane, api, state, absoluteIndex(api, state, -1));
+            if (ctx.app_callbacks) |callbacks| {
+                if (callbacks.request_redraw) |redraw| redraw(callbacks.app);
+            }
+            continue;
+        }
+
         if (std.mem.eql(u8, key, "dock_header") and (value_type == .table or value_type == .boolean)) {
             if (value_type == .boolean) {
                 ctx.cfg.dock_header.enabled = api.to_boolean(state, -1) != 0;
@@ -5058,6 +5066,20 @@ fn applyCursorTrailTable(trail: *config.Config.Cursor.Trail, api: Api, state: *S
             if (!std.math.isFinite(value) or value < 0) continue;
             if (std.mem.eql(u8, key, "min_distance")) trail.min_distance = @floatCast(@min(65535, value));
             if (std.mem.eql(u8, key, "decay") and @trunc(value) == value) trail.decay = @intFromFloat(@min(10_000, value));
+        }
+    }
+}
+
+fn applyFloatingPaneTable(settings: *config.Config.FloatingPane, api: Api, state: *State, table_idx: c_int) void {
+    inline for (.{ "border_radius", "shadow_size", "shadow_opacity" }) |key| {
+        api.get_field(state, table_idx, key);
+        defer pop(api, state, 1);
+        if (api.value_type(state, -1) == @backingInt(LuaType.number)) {
+            const value = api.to_number(state, -1);
+            if (std.math.isFinite(value)) {
+                const limit = if (comptime std.mem.eql(u8, key, "shadow_opacity")) 1.0 else 64.0;
+                @field(settings, key) = @floatCast(std.math.clamp(value, 0, limit));
+            }
         }
     }
 }
@@ -9760,6 +9782,23 @@ test "set_config replaces pane controls and retains original Lua callback indice
     try runtime.runString("assert(clicked == nil)");
     try runtime.runString("host_api.set_config({ pane_controls = true })");
     try std.testing.expectEqual(@as(usize, 5), cfg.pane_controls.items().len);
+}
+
+test "set_config clamps floating pane decoration values and keeps unset fields" {
+    var cfg = config.Config.init(std.testing.allocator);
+    defer cfg.deinit();
+    var runtime = try Runtime.init(std.testing.allocator, &cfg);
+    defer runtime.deinit();
+
+    try runtime.runString("host_api.set_config({ floating_pane = { border_radius = -1, shadow_size = 100, shadow_opacity = 0.25 } })");
+    try std.testing.expectEqual(@as(f32, 0), cfg.floating_pane.border_radius);
+    try std.testing.expectEqual(@as(f32, 64), cfg.floating_pane.shadow_size);
+    try std.testing.expectEqual(@as(f32, 0.25), cfg.floating_pane.shadow_opacity);
+
+    try runtime.runString("host_api.set_config({ floating_pane = { border_radius = 12, shadow_size = math.huge } })");
+    try std.testing.expectEqual(@as(f32, 12), cfg.floating_pane.border_radius);
+    try std.testing.expectEqual(@as(f32, 64), cfg.floating_pane.shadow_size);
+    try std.testing.expectEqual(@as(f32, 0.25), cfg.floating_pane.shadow_opacity);
 }
 
 test "set_config parses dock header items and keeps unset slots" {

@@ -140,6 +140,27 @@ hollow.term.split_pane({
 hollow.term.set_floating_pane_bounds(pane_id, { x = 0.05, y = 0.1, width = 0.5, height = 0.6 })
 ```
 
+Floating terminal and Lua panes have rounded borders and a soft drop shadow.
+Set `floating_pane` in `hollow.config.set()` to customize them:
+
+```lua
+hollow.config.set({
+  floating_pane = {
+    border_radius = 8,
+    shadow_size = 16,
+    shadow_opacity = 0.45,
+  },
+})
+```
+
+The example shows the defaults.
+`border_radius` and `shadow_size` are in pixels and are clamped to 0–64.
+Set `border_radius = 0` for square corners.
+Set either shadow option to `0` to disable the shadow.
+`shadow_opacity` ranges from `0` to `1`.
+Border width follows `split_width`.
+Border colors follow the theme's `floating_active` and `floating_inactive`.
+
 A _maximized_ pane covers the tiled area; other tiled panes are hidden
 unless `show_background = true` is passed to `toggle_pane_maximized`.
 

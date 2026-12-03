@@ -138,9 +138,17 @@ pub fn paneScrollbarMetrics(self: *App, pane: *Pane, outer_bounds: PaneBounds) ?
     const margin_f: f32 = @floatFromInt(self.config.scrollbar.margin);
     const width_f: f32 = @floatFromInt(@max(@as(u32, 1), self.config.scrollbar.width));
     const gutter_f: f32 = @floatFromInt(gutter);
-    const track_x = @as(f32, @floatFromInt(outer_bounds.x)) + @as(f32, @floatFromInt(outer_bounds.width)) - gutter_f + margin_f;
-    const track_y = @as(f32, @floatFromInt(outer_bounds.y)) + margin_f;
-    const track_h = @max(@as(f32, 1.0), @as(f32, @floatFromInt(outer_bounds.height)) - margin_f * 2.0);
+    const pane_width: f32 = @floatFromInt(outer_bounds.width);
+    const pane_height: f32 = @floatFromInt(outer_bounds.height);
+    const radius = if (pane.is_floating and !(if (self.mux) |*mux| mux.paneIsMaximized(pane) else false))
+        self.config.floating_pane.radius(pane_width, pane_height)
+    else
+        0;
+    // Keep the drawn track and its hit area clear of the rounded corners.
+    const vertical_margin = @max(margin_f, @min(radius, @max(0, (pane_height - 1) * 0.5)));
+    const track_x = @as(f32, @floatFromInt(outer_bounds.x)) + pane_width - gutter_f + margin_f;
+    const track_y = @as(f32, @floatFromInt(outer_bounds.y)) + vertical_margin;
+    const track_h = @max(@as(f32, 1.0), pane_height - vertical_margin * 2.0);
     const min_thumb_h: f32 = @floatFromInt(@max(@as(u32, 1), self.config.scrollbar.min_thumb_size));
     const visible_ratio = @as(f32, @floatFromInt(track_len)) / @as(f32, @floatFromInt(total));
     const thumb_h = @min(track_h, @max(min_thumb_h, track_h * visible_ratio));

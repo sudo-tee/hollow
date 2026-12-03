@@ -39,7 +39,8 @@ pub const Border = struct {
         return 4 * (self.segments + 1);
     }
 
-    pub fn sample(self: Border, index: usize) Sample {
+    /// Positive offsets inset the contour; negative offsets expand it.
+    pub fn point(self: Border, index: usize, inset: f32) Point {
         const corner = index / (self.segments + 1);
         const direction = quarter[(index % (self.segments + 1)) * (32 / self.segments)];
         const normal: Point = switch (corner) {
@@ -48,18 +49,20 @@ pub const Border = struct {
             2 => .{ .x = direction.x, .y = direction.y },
             else => .{ .x = -direction.y, .y = direction.x },
         };
+        const offset = @min(inset, @min(self.width, self.height) * 0.5);
+        const radius = @max(0, self.radius - offset);
+        const cx = if (corner == 0 or corner == 3) offset + radius else self.width - offset - radius;
+        const cy = if (corner < 2) offset + radius else self.height - offset - radius;
+        return .{ .x = cx + normal.x * radius, .y = cy + normal.y * radius };
+    }
+
+    pub fn sample(self: Border, index: usize) Sample {
         // A subpixel stroke has a lower coverage plateau, not overlapping
         // fringes. Its integrated coverage still equals its thickness.
         const offsets = [4]f32{ -0.5, @min(0.5, self.thickness - 0.5), @max(0.5, self.thickness - 0.5), self.thickness + 0.5 };
         const peak = @min(1, self.thickness);
         var result: Sample = .{ .points = undefined, .coverage = .{ 0, peak, peak, 0 } };
-        for (offsets, &result.points) |raw_offset, *point| {
-            const offset = @min(raw_offset, @min(self.width, self.height) * 0.5);
-            const radius = @max(0, self.radius - offset);
-            const cx = if (corner == 0 or corner == 3) offset + radius else self.width - offset - radius;
-            const cy = if (corner < 2) offset + radius else self.height - offset - radius;
-            point.* = .{ .x = cx + normal.x * radius, .y = cy + normal.y * radius };
-        }
+        for (offsets, &result.points) |offset, *position| position.* = self.point(index, offset);
         return result;
     }
 };

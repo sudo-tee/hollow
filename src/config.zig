@@ -543,6 +543,7 @@ pub const Config = struct {
     bottom_bar_bg: ghostty.ColorRgb = .{ .r = 28, .g = 30, .b = 38 },
     bottom_bar_draw_status: bool = true,
     split_width: f32 = 2.0,
+    floating_pane: FloatingPane = .{},
     split_active_color: ghostty.ColorRgb = .{ .r = 120, .g = 150, .b = 220 },
     split_inactive_color: ghostty.ColorRgb = .{ .r = 60, .g = 65, .b = 75 },
     floating_active_color: ghostty.ColorRgb = .{ .r = 120, .g = 150, .b = 220 },
@@ -589,6 +590,16 @@ pub const Config = struct {
     scroll_multiplier: f32 = 1.0,
     terminal_theme: TerminalTheme = .{},
     watch_dirs: std.ArrayListUnmanaged([]u8) = .empty,
+
+    pub const FloatingPane = struct {
+        border_radius: f32 = 8,
+        shadow_size: f32 = 16,
+        shadow_opacity: f32 = 0.45,
+
+        pub fn radius(self: FloatingPane, width: f32, height: f32) f32 {
+            return @min(self.border_radius, @min(width, height) * 0.5);
+        }
+    };
 
     pub fn init(allocator: std.mem.Allocator) Config {
         return .{ .allocator = allocator };

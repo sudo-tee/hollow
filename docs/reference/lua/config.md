@@ -44,6 +44,7 @@ in the shipped base config.
 | `hyperlinks`                                                                      | table                          | OSC 8 hyperlink config                                          |
 | `cursor`                                                                          | table                          | Cursor style, blink                                             |
 | `unfocused_pane`                                                                  | table                          | Cursor and dim style for unfocused panes                        |
+| `floating_pane`                                                                   | table                          | Rounded border and drop shadow; see [Floating panes][floats]    |
 | `dock_header`                                                                     | table or boolean               | Dock title strip; see [Drag panes](../../pane-drag-and-drop.md) |
 | `shell`                                                                           | string or string[]             | Default shell (when no domain is set)                           |
 | `default_domain`                                                                  | string                         | Domain used for new tabs / panes                                |
@@ -64,6 +65,8 @@ in the shipped base config.
 | `load_default_keymaps`                                                            | boolean                        | Register shipped keymaps (default `true`)                       |
 | `debug_overlay`, `debug_terminal_trace`                                           | boolean                        | Debug overlays                                                  |
 | `bell`                                                                            | table                          | Visual bell config                                              |
+
+[floats]: ../../panes-tabs-workspaces.md#floating-and-maximized
 
 ### Fonts
 

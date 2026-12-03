@@ -216,7 +216,7 @@ fn renderLuaPaneToCache(app: *App, renderer: *FtRenderer, pane: *Pane, bounds: P
 
 fn blitLuaPaneCache(renderer: *FtRenderer, pane: *Pane, bounds: PaneBounds, width: f32, height: f32) void {
     if (getOrCreatePaneCacheEntry(pane, @max(1, bounds.width), @max(1, bounds.height))) |entry| {
-        renderer.blitCache(&entry.cache, @floatFromInt(bounds.x), @floatFromInt(bounds.y), @floatFromInt(bounds.width), @floatFromInt(bounds.height), width, height);
+        renderer.blitCache(&entry.cache, @floatFromInt(bounds.x), @floatFromInt(bounds.y), @floatFromInt(bounds.width), @floatFromInt(bounds.height), width, height, .{});
     }
 }
 const clay_paint = @import("../ui/clay_paint.zig");
@@ -2182,7 +2182,7 @@ var g_frame_pass2_decoration_ns: i128 = 0;
 // Per-pane render-to-texture caches.
 // Keyed by pane pointer (stable for the lifetime of the pane).
 // MAX_LAYOUT_LEAVES is the max concurrent panes we ever render.
-const MAX_PANE_CACHES = 32;
+const MAX_PANE_CACHES = MAX_LAYOUT_LEAVES;
 const MAX_CACHED_VISIBLE_PANES = 12;
 /// Open-addressing hash map capacity for per-row content caching.
 /// Keys are GhosttyRow raw values (u64); values are cell-content hashes (u64).
@@ -3711,6 +3711,43 @@ fn drawRoundedRectOutline(x: f32, y: f32, w: f32, h: f32, radius: f32, thickness
     }
     c.sgl_end();
     c.sgl_load_default_pipeline();
+}
+
+fn drawFloatingShadow(b: ui_semantics.Bounds, radius: f32, size: f32, opacity: f32) void {
+    if (size <= 0 or opacity <= 0) return;
+    // Subdivide for the outermost curve. Nested contours create a fade
+    // without stacking translucent quads over each other.
+    const mesh = rounded_border.Border.init(b.width + 2 * size, b.height + 2 * size, radius + size, 0);
+    const spread = [3]f32{ 0, size * 0.5, size };
+    const alpha = [3]f32{ opacity, opacity * 0.25, 0 };
+    if (g_rect_pip.id != 0) c.sgl_load_pipeline(g_rect_pip);
+    c.sgl_begin_quads();
+    var previous = mesh.count() - 1;
+    for (0..mesh.count()) |current| {
+        for (0..2) |band| {
+            for ([4]usize{ previous, current, current, previous }, [4]usize{ band, band, band + 1, band + 1 }) |index, ring| {
+                const point = mesh.point(index, size - spread[ring]);
+                c.sgl_c4f(0, 0, 0, alpha[ring]);
+                c.sgl_v2f(b.x + point.x - size, b.y + point.y - size + spread[ring] * 0.25);
+            }
+        }
+        previous = current;
+    }
+    c.sgl_end();
+    c.sgl_load_default_pipeline();
+}
+
+fn drawPaneBell(app: *App, leaf: LayoutLeaf, radius: f32, now_ns: i128) void {
+    if (!leaf.pane.bell_active) return;
+    const elapsed = now_ns - leaf.pane.bell_started_at_ns;
+    const duration_ns: i128 = @as(i128, @intCast(app.config.bell.visual_duration_ms)) * std.time.ns_per_ms;
+    if (elapsed < 0 or elapsed >= duration_ns) return;
+    const remaining = 1.0 - @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(duration_ns));
+    const alpha: u8 = @intFromFloat(remaining * @as(f32, @floatFromInt(app.config.bell.visual_alpha)));
+    if (alpha == 0) return;
+    const color = leaf.pane.bell_flash_color orelse app.config.bell.visual_color;
+    const b = layout_drag.rect(leaf.bounds);
+    drawRoundedRect(b.x, b.y, b.width, b.height, radius, color.r, color.g, color.b, alpha);
 }
 
 fn drawBarBackground(x: f32, y: f32, w: f32, h: f32, style: BarStyle) void {
@@ -5275,7 +5312,8 @@ fn initCb(user_data: ?*anyopaque) callconv(.c) void {
     // sokol_gl is required by sokol_fontstash for glyph rendering.
     var sgl_desc = std.mem.zeroes(c.sgl_desc_t);
     sgl_desc.logger.func = c.slog_func;
-    sgl_desc.max_vertices = 1 << 16;
+    // Floating layouts can queue several rounded contours per pane.
+    sgl_desc.max_vertices = 1 << 18;
     sgl_desc.max_commands = 1 << 14;
     // Each pane cache owns its own sokol_gl context, plus the default context
     // used for swapchain/UI rendering. The sokol_gl default context pool size is
@@ -5580,6 +5618,13 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     // Compute layout once (used in both phases).
     var layout_buf: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
     const leaves = app.computeActiveLayout(&layout_buf);
+    const maximized = if (app.mux) |*mux| if (mux.activeTab()) |tab| tab.maximized_pane else null else null;
+    // Layout appends floats in paint order, after docks and tiled/maximized panes.
+    const first_float = for (leaves, 0..) |leaf, index| {
+        if (leaf.pane.is_floating and leaf.pane != maximized) break index;
+    } else leaves.len;
+    const base_leaves = leaves[0..first_float];
+    const floating_leaves = leaves[first_float..];
     var offscreen_terminal_ns: i128 = 0;
     var offscreen_bar_preraster_ns: i128 = 0;
 
@@ -5635,9 +5680,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     // Direct rendering batches backgrounds and glyphs separately, so it
     // cannot reliably stack overlapping panes. Prefer composited surfaces
     // for floats whenever they fit in the cache table.
-    const composite_floats = leaves.len <= MAX_PANE_CACHES and for (leaves) |leaf| {
-        if (leaf.pane.is_floating) break true;
-    } else false;
+    const composite_floats = floating_leaves.len > 0;
     // A synchronized split needs retained per-pane surfaces so unrelated
     // panes can continue presenting. Fall back to the old whole-frame hold
     // only when the visible pane count exceeds the cache table.
@@ -6390,7 +6433,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                 // before the swapchain pass so we can upload glyph verts outside
                 // the pass. Nothing to blit here.
             } else if (do_leaves) {
-                for (leaves) |leaf| {
+                for (base_leaves) |leaf| {
                     if (leaf.pane.asTerminalConst()) |term| if (!term.render_state_ready) continue;
                     const ox: f32 = @floatFromInt(leaf.bounds.x);
                     const oy: f32 = @floatFromInt(leaf.bounds.y);
@@ -6399,7 +6442,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                     const pw_u: u32 = @max(1, @as(u32, @intFromFloat(pw)));
                     const ph_u: u32 = @max(1, @as(u32, @intFromFloat(ph)));
                     if (getOrCreatePaneCacheEntry(leaf.pane, pw_u, ph_u)) |entry| {
-                        renderer.blitCache(&entry.cache, ox, oy, pw, ph, width, height);
+                        renderer.blitCache(&entry.cache, ox, oy, pw, ph, width, height, .{});
                     }
                 }
             } else if (app.activePane()) |pane| {
@@ -6446,7 +6489,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                         const pw_u: u32 = @max(1, @as(u32, @intFromFloat(width)));
                         const ph_u: u32 = @max(1, @as(u32, @intFromFloat(height)));
                         if (getOrCreatePaneCacheEntry(pane, pw_u, ph_u)) |entry| {
-                            renderer.blitCache(&entry.cache, 0, 0, width, height, width, height);
+                            renderer.blitCache(&entry.cache, 0, 0, width, height, width, height, .{});
                         }
                     }
                 }
@@ -6455,10 +6498,10 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     }
     if (app.config.debug_overlay) swapchain_panes_ns += io.nanoTimestamp() - swapchain_panes_start_ns;
 
-    // Draw the inactive-pane dim overlay and split borders after pane content.
-    // Floating panes are modal overlays, so any seam covered by a floating pane
-    // is skipped here and the floating pane gets its own explicit outline below.
+    // Draw the tiled decorations beneath the floating stack, so seams remain
+    // visible through the rounded corners and under the shadow.
     const dim_alpha = app.config.unfocused_pane.dimAlpha();
+    const active = app.activePane();
     if (leaves.len > 1 or dim_alpha > 0) {
         const fw: i32 = @intFromFloat(width);
         const fh: i32 = @intFromFloat(height);
@@ -6478,10 +6521,9 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         c.sgl_load_identity();
         c.sgl_ortho(0.0, width, height, 0.0, -1.0, 1.0);
 
-        const active = app.activePane();
         if (dim_alpha > 0) {
             if (active) |active_pane| {
-                for (leaves) |leaf| {
+                for (base_leaves) |leaf| {
                     if (leaf.pane == active_pane) continue;
                     drawBorderRect(
                         @floatFromInt(leaf.bounds.x),
@@ -6498,7 +6540,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         }
 
         if (leaves.len > 1) {
-            for (leaves) |leaf| {
+            for (base_leaves) |leaf| {
                 const is_active = leaf.pane == active;
                 const x0: f32 = @floatFromInt(leaf.bounds.x);
                 const y0: f32 = @floatFromInt(leaf.bounds.y);
@@ -6517,36 +6559,20 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                 // Right seam — only draw if the right edge does not touch the
                 // framebuffer boundary (i.e. there is a neighbour to the right).
                 if (@as(i32, @intFromFloat(x1)) < fw) {
-                    const seam = PaneBounds{
-                        .x = @as(u32, @intFromFloat(x1)),
-                        .y = leaf.bounds.y,
-                        .width = 1,
-                        .height = leaf.bounds.height,
-                    };
-                    if (!seamCoveredByFloating(leaves, seam)) {
-                        drawBorderRect(x1, y0, split_border_px, lh, br, bg, bb, ba);
-                    }
+                    drawBorderRect(x1, y0, split_border_px, lh, br, bg, bb, ba);
                 }
                 // Bottom seam — same logic vertically.
                 if (@as(i32, @intFromFloat(y1)) < fh) {
-                    const seam = PaneBounds{
-                        .x = leaf.bounds.x,
-                        .y = @as(u32, @intFromFloat(y1)),
-                        .width = leaf.bounds.width,
-                        .height = 1,
-                    };
-                    if (!seamCoveredByFloating(leaves, seam)) {
-                        drawBorderRect(x0, y1, lw, split_border_px, br, bg, bb, ba);
-                    }
+                    drawBorderRect(x0, y1, lw, split_border_px, br, bg, bb, ba);
                 }
             }
 
             // Docks belong to the window frame: tint them and color the seam
             // facing the tab region so they do not read as another split.
-            if (app.mux) |*mux| for (leaves) |leaf| {
+            if (app.mux) |*mux| for (base_leaves) |leaf| {
                 const location = mux.paneDock(leaf.pane) orelse continue;
                 const color = dockColor(app, location.scope, leaf.pane == active);
-                if (app.config.dock_tint > 0 and !seamCoveredByFloating(leaves, leaf.bounds)) {
+                if (app.config.dock_tint > 0) {
                     const b = layout_drag.rect(leaf.bounds);
                     drawBorderRect(b.x, b.y, b.width, b.height, color.r, color.g, color.b, app.config.dock_tint);
                 }
@@ -6563,28 +6589,8 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                     .bottom => .{ x0, y0 - 1, lw, split_border_px },
                 };
                 if (seam[0] < 0 or seam[1] < 0 or seam[0] >= width or seam[1] >= height) continue;
-                const bounds: PaneBounds = .{ .x = @intFromFloat(seam[0]), .y = @intFromFloat(seam[1]), .width = @max(1, @as(u32, @intFromFloat(seam[2]))), .height = @max(1, @as(u32, @intFromFloat(seam[3]))) };
-                if (!seamCoveredByFloating(leaves, bounds)) drawBorderRect(seam[0], seam[1], seam[2], seam[3], color.r, color.g, color.b, 255);
+                drawBorderRect(seam[0], seam[1], seam[2], seam[3], color.r, color.g, color.b, 255);
             };
-
-            for (leaves) |leaf| {
-                if (!leaf.pane.is_floating) continue;
-
-                const is_active = leaf.pane == active;
-                const x0: f32 = @floatFromInt(leaf.bounds.x);
-                const y0: f32 = @floatFromInt(leaf.bounds.y);
-                const lw: f32 = @floatFromInt(leaf.bounds.width);
-                const lh: f32 = @floatFromInt(leaf.bounds.height);
-                const br = if (is_active) app.config.floating_active_color.r else app.config.floating_inactive_color.r;
-                const bg = if (is_active) app.config.floating_active_color.g else app.config.floating_inactive_color.g;
-                const bb = if (is_active) app.config.floating_active_color.b else app.config.floating_inactive_color.b;
-                const ba: u8 = 255;
-
-                drawBorderRect(x0, y0, lw, border_px, br, bg, bb, ba);
-                drawBorderRect(x0, y0 + lh - border_px, lw, border_px, br, bg, bb, ba);
-                drawBorderRect(x0, y0, border_px, lh, br, bg, bb, ba);
-                drawBorderRect(x0 + lw - border_px, y0, border_px, lh, br, bg, bb, ba);
-            }
         }
     }
 
@@ -6592,14 +6598,10 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     // bell_active flag is set, fading from `bell.visual_alpha` to 0 over
     // `bell.visual_duration_ms`. Skipped when no pane is flashing so the
     // hot path stays at zero overhead.
-    var any_bell_active = false;
-    for (leaves) |leaf| {
-        if (leaf.pane.bell_active) {
-            any_bell_active = true;
-            break;
-        }
-    }
-    if (any_bell_active and app.config.bell.visual) {
+    const bell_now = if (app.config.bell.visual and for (leaves) |leaf| {
+        if (leaf.pane.bell_active) break true;
+    } else false) io.nanoTimestamp() else null;
+    if (bell_now) |now_ns| {
         const fw: i32 = @intFromFloat(width);
         const fh: i32 = @intFromFloat(height);
         c.sgl_defaults();
@@ -6610,28 +6612,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         c.sgl_load_identity();
         c.sgl_ortho(0.0, width, height, 0.0, -1.0, 1.0);
 
-        const now_ns = io.nanoTimestamp();
-        const duration_ns: i128 = @as(i128, @intCast(app.config.bell.visual_duration_ms)) * std.time.ns_per_ms;
-        for (leaves) |leaf| {
-            if (!leaf.pane.bell_active) continue;
-            const elapsed = now_ns - leaf.pane.bell_started_at_ns;
-            if (elapsed < 0 or elapsed >= duration_ns) continue;
-            // Linear fade from full alpha to 0 over the configured duration.
-            const remaining_f: f32 = 1.0 - (@as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(duration_ns)));
-            const peak: f32 = @floatFromInt(app.config.bell.visual_alpha);
-            const alpha_u: u8 = @intFromFloat(@max(0.0, @min(255.0, peak * remaining_f)));
-            if (alpha_u == 0) continue;
-            drawBorderRect(
-                @floatFromInt(leaf.bounds.x),
-                @floatFromInt(leaf.bounds.y),
-                @floatFromInt(leaf.bounds.width),
-                @floatFromInt(leaf.bounds.height),
-                (leaf.pane.bell_flash_color orelse app.config.bell.visual_color).r,
-                (leaf.pane.bell_flash_color orelse app.config.bell.visual_color).g,
-                (leaf.pane.bell_flash_color orelse app.config.bell.visual_color).b,
-                alpha_u,
-            );
-        }
+        for (base_leaves) |leaf| drawPaneBell(app, leaf, 0, now_ns);
     }
 
     // Draw top bar background; Lua widgets render the contents.
@@ -6652,16 +6633,30 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         c.sgl_load_identity();
         c.sgl_ortho(0.0, width, height, 0.0, -1.0, 1.0);
 
-        if (app.config.debug_overlay) {
-            drawDebugOverlay(app, renderer, width, height);
-        }
-
-        var layout_buf_scrollbar: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
-        const scrollbar_leaves = app.computeActiveLayout(&layout_buf_scrollbar);
-        for (scrollbar_leaves) |leaf| {
-            if (scroll.scrollbarMetricsForPane(app, leaf.pane)) |metrics| {
+        for (base_leaves) |leaf| {
+            if (scroll.paneScrollbarMetrics(app, leaf.pane, leaf.bounds)) |metrics| {
                 drawScrollbar(app, metrics);
             }
+        }
+        const style = app.config.floating_pane;
+        for (floating_leaves) |leaf| {
+            if (leaf.pane.asTerminalConst()) |term| if (!term.render_state_ready) continue;
+            const b = layout_drag.rect(leaf.bounds);
+            if (b.width <= 0 or b.height <= 0) continue;
+            const entry = getOrCreatePaneCacheEntry(leaf.pane, leaf.bounds.width, leaf.bounds.height) orelse continue;
+            const radius = style.radius(b.width, b.height);
+            const dim = if (active != null and leaf.pane != active) dim_alpha else 0;
+            const border = if (leaf.pane == active) app.config.floating_active_color else app.config.floating_inactive_color;
+
+            drawFloatingShadow(b, radius, style.shadow_size, style.shadow_opacity);
+            renderer.blitCache(&entry.cache, b.x, b.y, b.width, b.height, width, height, .{ .radius = radius, .dim = dim });
+            c.sgl_load_default_pipeline();
+            if (bell_now) |now_ns| drawPaneBell(app, leaf, radius, now_ns);
+            if (scroll.paneScrollbarMetrics(app, leaf.pane, leaf.bounds)) |metrics| drawScrollbar(app, metrics);
+            drawRoundedRectOutline(b.x, b.y, b.width, b.height, radius, app.config.split_width, border.r, border.g, border.b, 255);
+        }
+        if (app.config.debug_overlay) {
+            drawDebugOverlay(app, renderer, width, height);
         }
     }
 
@@ -6691,7 +6686,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         defer c.sgl_layer(0);
         if (any_header) {
             for (leaves) |leaf| {
-                if (leaf.header > 0 and !seamCoveredByFloating(leaves, @import("../mux.zig").dockHeaderBounds(leaf).?)) renderDockHeader(app, renderer, leaf, true);
+                if (leaf.header > 0 and !boundsCoveredByFloat(floating_leaves, @import("../mux.zig").dockHeaderBounds(leaf).?)) renderDockHeader(app, renderer, leaf, true);
             }
             renderDockHeaderTooltip(app, renderer, leaves, true);
         }
@@ -7118,10 +7113,9 @@ fn rectsOverlap(a: PaneBounds, b: PaneBounds) bool {
     return a.x < b_right and a_right > b.x and a.y < b_bottom and a_bottom > b.y;
 }
 
-fn seamCoveredByFloating(leaves: []const LayoutLeaf, seam: PaneBounds) bool {
+fn boundsCoveredByFloat(leaves: []const LayoutLeaf, bounds: PaneBounds) bool {
     for (leaves) |leaf| {
-        if (!leaf.pane.is_floating) continue;
-        if (rectsOverlap(leaf.bounds, seam)) return true;
+        if (rectsOverlap(leaf.bounds, bounds)) return true;
     }
     return false;
 }
