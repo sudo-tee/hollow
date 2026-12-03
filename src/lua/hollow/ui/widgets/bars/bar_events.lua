@@ -8,6 +8,7 @@ local BAR_EVENT_FIELDS = {
   "on_click",
   "on_mouse_enter",
   "on_mouse_leave",
+  "_on_context_menu",
 }
 
 --- Merge `source`'s event callbacks into the handler entry for `id`.
@@ -138,6 +139,14 @@ function M.install(ui, invalidate)
     end
   end
   function ui.handle_bar_node_event(kind, payload)
+    if kind == "topbar:context_menu" then
+      if payload.tab_id then
+        require("hollow.ui.widgets.bars.topbar").open_tab_menu(payload)
+      else
+        call("topbar", payload.id, "_on_context_menu", payload)
+      end
+      return
+    end
     local surface = kind:match("^(%a+bar):")
     if surface ~= "topbar" and surface ~= "bottombar" and surface ~= "sidebar" then
       return

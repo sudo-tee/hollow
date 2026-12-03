@@ -777,7 +777,12 @@ function ui.workspace.topbar_button(opts)
         ui.workspace.open_switcher(opts.switcher or {})
       end,
     }
-    return ui.button(topbar.with_tooltip(spec, opts, "Switch workspace", "workspace_switcher"))
+    local node =
+      ui.button(topbar.with_tooltip(spec, opts, "Switch workspace", "workspace_switcher"))
+    node.style._on_context_menu = function(event)
+      topbar.open_workspace_menu(event, spec.on_click)
+    end
+    return node
   end
 
   if opts.text ~= nil then

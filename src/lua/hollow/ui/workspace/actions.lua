@@ -143,6 +143,13 @@ local function open_rename_input(workspace, opts)
   input_opts.prompt = opts.prompt or "Rename workspace"
   input_opts.default = target_name
   input_opts.on_confirm = function(value)
+    if type(target) == "table" then
+      local id = target.workspace_id or target.id
+      local current = hollow.term.current_workspace()
+      if id and (not current or current.id ~= id) then
+        return
+      end
+    end
     local name = trim_string(value)
     if name == "" then
       notify_warn("Workspace name cannot be empty")

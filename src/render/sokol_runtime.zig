@@ -7412,6 +7412,7 @@ fn eventCb(ev: [*c]const c.sapp_event, user_data: ?*anyopaque) callconv(.c) void
     if (event.type == c.SAPP_EVENTTYPE_MOUSE_LEAVE) {
         g_mouse_over_window = false;
         if (g_overlay_surface_count != 0) app.requestRedraw();
+        if (menuSurfaces(app) != null) app.emitLuaBuiltInEvent("overlay:leave", .none);
         setPaneDragHover(app, null);
         setDockHeaderHover(app, null);
         app.emitLuaBuiltInEvent("topbar:leave", .none);
@@ -8081,9 +8082,23 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
 
     const bar_hit = updateBarHover(app, event.mouse_x, event.mouse_y, c.sapp_widthf(), event.modifiers);
     if (bar_hit.inBar()) {
-        if (action == .press and mask == c.SAPP_MODIFIER_RMB and app.config.terminal_menu) {
-            g_menu_gesture.held |= mask;
-            g_mouse_button_down = previous_button;
+        if (action == .press and mask == c.SAPP_MODIFIER_RMB) {
+            if (bar_hit.surface == .top) {
+                const tab_id = if (bar_hit.tab_index) |index| barTabId(app, index) else null;
+                if (tab_id != null or bar_hit.node_id != null) {
+                    app.emitLuaBuiltInEvent("topbar:context_menu", .{ .topbar_node = .{
+                        .id = bar_hit.node_id orelse "",
+                        .bounds = bar_hit.bounds,
+                        .tab_id = tab_id,
+                    } });
+                }
+            }
+            if (app.config.terminal_menu or menuSurfaces(app) != null) {
+                g_menu_gesture.held |= mask;
+                g_mouse_button_down = previous_button;
+                c.sapp_consume_event();
+            }
+            return;
         }
         if (action == .press and event.mouse_button == c.SAPP_MOUSEBUTTON_LEFT) {
             if (bar_hit.surface == .top and bar_hit.close_tab_index == null and !layoutDragBlocked(event.mouse_x, event.mouse_y) and ghosttyMods(event.modifiers) == 0) {
@@ -8550,9 +8565,25 @@ fn handleMouseMove(app: *App, event: c.sapp_event) void {
         } });
         return;
     }
-    if ((g_menu_gesture.held != 0 and g_mouse_button_down == null) or menuSurfaces(app) != null) {
+    if (menuSurfaces(app)) |menus| {
+        if (findMenuSurface(menus.root)) |root| {
+            const hit = if (menus.at(event.mouse_x, event.mouse_y) == root)
+                overlayHit(root, .clickable, event.mouse_x, event.mouse_y)
+            else
+                null;
+            app.emitLuaBuiltInEvent("overlay:menu_hover", .{ .overlay_node = .{
+                .id = if (hit) |row| row.id else "",
+                .index = root.owner_index,
+            } });
+        }
         // Clay paints the hovered row during layout. Menu motion never
         // reaches the terminal, so wake the renderer even when the PTY is idle.
+        app.requestRedraw();
+        updateOverlayHover(app, event.mouse_x, event.mouse_y);
+        setTextSelectionCursor(.arrow);
+        return;
+    }
+    if (g_menu_gesture.held != 0 and g_mouse_button_down == null) {
         app.requestRedraw();
         updateOverlayHover(app, event.mouse_x, event.mouse_y);
         setTextSelectionCursor(.arrow);

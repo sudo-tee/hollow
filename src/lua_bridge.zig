@@ -581,6 +581,7 @@ pub const BarNode = struct {
     mods: u32 = 0,
     shifted: bool = false,
     bounds: ?@import("ui/semantics.zig").Bounds = null,
+    tab_id: ?usize = null,
 };
 
 pub const MenuAction = enum {
@@ -3439,6 +3440,10 @@ fn pushBuiltInPayload(allocator: std.mem.Allocator, api: Api, state: *State, pay
                     api.set_field(state, -2, field);
                 }
                 api.set_field(state, -2, "bounds");
+            }
+            if (value.tab_id) |id| {
+                api.push_number(state, @floatFromInt(id));
+                api.set_field(state, -2, "tab_id");
             }
         },
         .overlay_node => |value| {

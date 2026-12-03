@@ -576,14 +576,14 @@ pub fn luaPaneExistsCallback(app_ptr: *anyopaque, pane_id: usize) bool {
 
 pub fn luaSwitchTabByIdCallback(app_ptr: *anyopaque, tab_id: usize) bool {
     const app: *App = @ptrCast(@alignCast(app_ptr));
-    const index = mux_ops.tabIndexById(app, tab_id) orelse return false;
-    return app.enqueueMouse(.{ .switch_tab = index });
+    if (mux_ops.tabIndexById(app, tab_id) == null) return false;
+    return app.enqueueMouse(.{ .switch_tab_by_id = tab_id });
 }
 
 pub fn luaCloseTabByIdCallback(app_ptr: *anyopaque, tab_id: usize) bool {
     const app: *App = @ptrCast(@alignCast(app_ptr));
-    const index = mux_ops.tabIndexById(app, tab_id) orelse return false;
-    return app.enqueueMouse(.{ .close_tab_at = index });
+    if (mux_ops.tabIndexById(app, tab_id) == null) return false;
+    return app.enqueueMouse(.{ .close_tab_by_id = tab_id });
 }
 
 pub fn luaSetTabTitleByIdCallback(app_ptr: *anyopaque, tab_id: usize, title: []const u8) bool {

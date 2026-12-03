@@ -25,8 +25,6 @@ Current focus areas aimed at refining everyday UX, strengthening Hollow's extens
 
 Refine everyday visual and interaction details across Hollow's native chrome:
 
-- Support dedicated GUI fonts separate from the terminal monospace font.
-- Expand context menus (tab and workspace right-click menus, plus hover-to-open submenus).
 - Add OS app/taskbar badges and optional audio cues for bells and Activity Center events.
 
 ### 2. Bundled default plugins

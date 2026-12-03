@@ -119,6 +119,88 @@ local function dismiss_tooltip()
   end
 end
 
+function M.open_tab_menu(event)
+  dismiss_tooltip()
+  local id = event.tab_id
+  local term = hollow.term
+  local workspace = term.current_workspace()
+  if not workspace or not event.bounds then
+    return
+  end
+  local function valid()
+    local current = term.current_workspace()
+    return current and current.id == workspace.id and state.host_api.get_tab_index_by_id(id) ~= nil
+  end
+  ui.menu({
+    anchor = event.bounds,
+    valid = valid,
+    items = {
+      {
+        label = "Focus Tab",
+        disabled = state.host_api.current_tab_id() == id,
+        action = function()
+          term.focus_tab(id)
+        end,
+      },
+      {
+        label = "Rename Tab…",
+        action = function()
+          hollow.action.rename_tab({ tab_id = id })
+        end,
+      },
+      {
+        label = "Move to Workspace…",
+        disabled = next(
+          require("hollow.actions").workspace_move_destinations(hollow, workspace, "tab")
+        ) == nil,
+        action = function()
+          hollow.action.move_tab_to_workspace({ tab_id = id })
+        end,
+      },
+      { separator = true },
+      {
+        label = "Close Tab",
+        action = function()
+          hollow.action.close_tab({ tab_id = id })
+        end,
+      },
+    },
+  })
+end
+
+function M.open_workspace_menu(event, switch)
+  dismiss_tooltip()
+  local workspace = hollow.term.current_workspace()
+  if not workspace or not event.bounds then
+    return
+  end
+  ui.menu({
+    anchor = event.bounds,
+    anchor_id = event.id,
+    valid = function()
+      local current = hollow.term.current_workspace()
+      return current and current.id == workspace.id
+    end,
+    items = {
+      { label = "Switch Workspace…", action = switch or ui.workspace.open_switcher },
+      { label = "New Workspace…", action = ui.workspace.create },
+      {
+        label = "Rename Workspace…",
+        action = function()
+          ui.workspace.rename(workspace)
+        end,
+      },
+      { separator = true },
+      {
+        label = "Close Workspace",
+        action = function()
+          ui.workspace.close(workspace)
+        end,
+      },
+    },
+  })
+end
+
 local function shortcut_hint(action)
   local bindings = hollow.keymap.find_by_action(action)
   table.sort(bindings, function(a, b)

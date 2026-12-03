@@ -63,8 +63,10 @@ pub const PendingInputEvent = union(enum) {
     },
     /// Switch to a specific tab index (calls runtime.registerCallbacks on frame thread).
     switch_tab: usize,
+    switch_tab_by_id: usize,
     /// Close a specific tab index without focusing it first.
     close_tab_at: usize,
+    close_tab_by_id: usize,
     /// A tab-close button click; unlike raw operations, consults Lua action overrides.
     user_close_tab_at: usize,
     /// Native session notice activation, matched again on the frame thread.
@@ -459,7 +461,15 @@ pub fn processInputQueue(self: *App) void {
             .switch_tab => |idx| {
                 mux_ops.switchTab(self, idx);
             },
+            .switch_tab_by_id => |id| {
+                const idx = mux_ops.tabIndexById(self, id) orelse continue;
+                mux_ops.switchTab(self, idx);
+            },
             .close_tab_at => |idx| {
+                mux_ops.closeTabAt(self, idx);
+            },
+            .close_tab_by_id => |id| {
+                const idx = mux_ops.tabIndexById(self, id) orelse continue;
                 mux_ops.closeTabAt(self, idx);
             },
             .user_close_tab_at => |idx| {

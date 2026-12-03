@@ -235,6 +235,22 @@ local function serialize_workspace(surface, node, ctx, handlers)
 
   local segment = serialize_bar_value(surface, text, workspace_state.name, style)
   segment.kind = "segment"
+  if surface == "topbar" then
+    local function add_menu(id)
+      if not (handlers[id] and handlers[id]._on_context_menu) then
+        events.add_handlers(handlers, id, {
+          _on_context_menu = require("hollow.ui.widgets.bars.topbar").open_workspace_menu,
+        })
+      end
+    end
+    segment.id = segment.id or next_bar_auto_id()
+    add_menu(segment.id)
+    for _, span in ipairs(segment.segments) do
+      if span.id then
+        add_menu(span.id)
+      end
+    end
+  end
   return segment
 end
 

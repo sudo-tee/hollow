@@ -267,6 +267,14 @@ hollow.on_gui_ready(function()
 end)
 
 function hollow._emit_builtin_event(name, payload)
+  if name == "topbar:context_menu" then
+    hollow.ui.handle_bar_node_event(name, payload)
+    return
+  end
+  if name == "overlay:menu_hover" then
+    hollow.ui.dispatch_widget_event(name, payload)
+    return
+  end
   local adapted = events_runtime.adapt_builtin_payload(name, payload)
 
   if
