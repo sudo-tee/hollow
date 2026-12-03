@@ -67,6 +67,7 @@
   {
     "fg": "#d8dee9",
     "kind": 2,
+    "mono": true,
     "text": "line-39",
     "wrap": 2
   },
@@ -78,6 +79,7 @@
   {
     "fg": "#d8dee9",
     "kind": 2,
+    "mono": true,
     "text": "line-40",
     "wrap": 2
   },
@@ -89,6 +91,7 @@
   {
     "fg": "#d8dee9",
     "kind": 2,
+    "mono": true,
     "text": "line-41",
     "wrap": 2
   },
@@ -100,6 +103,7 @@
   {
     "fg": "#d8dee9",
     "kind": 2,
+    "mono": true,
     "text": "line-42",
     "wrap": 2
   },
@@ -111,6 +115,7 @@
   {
     "fg": "#d8dee9",
     "kind": 2,
+    "mono": true,
     "text": "line-43",
     "wrap": 2
   },
@@ -122,6 +127,7 @@
   {
     "fg": "#d8dee9",
     "kind": 2,
+    "mono": true,
     "text": "line-44",
     "wrap": 2
   },
@@ -133,6 +139,7 @@
   {
     "fg": "#d8dee9",
     "kind": 2,
+    "mono": true,
     "text": "line-45",
     "wrap": 2
   },
@@ -144,6 +151,7 @@
   {
     "fg": "#d8dee9",
     "kind": 2,
+    "mono": true,
     "text": "line-46",
     "wrap": 2
   },
@@ -155,6 +163,7 @@
   {
     "fg": "#d8dee9",
     "kind": 2,
+    "mono": true,
     "text": "line-47",
     "wrap": 2
   },
@@ -166,6 +175,7 @@
   {
     "fg": "#d8dee9",
     "kind": 2,
+    "mono": true,
     "text": "line-48",
     "wrap": 2
   },
@@ -177,6 +187,7 @@
   {
     "fg": "#d8dee9",
     "kind": 2,
+    "mono": true,
     "text": "line-49",
     "wrap": 2
   },
@@ -188,6 +199,7 @@
   {
     "fg": "#d8dee9",
     "kind": 2,
+    "mono": true,
     "text": "line-50",
     "wrap": 2
   },
@@ -209,11 +221,14 @@
   {
     "fg": "#8fbcdf",
     "kind": 2,
-    "text": "> "
+    "mono": true,
+    "text": "> ",
+    "wrap": 2
   },
   {
     "fg": "#d8dee9",
     "kind": 2,
+    "mono": true,
     "text": "",
     "wrap": 2
   },
@@ -228,12 +243,14 @@
   {
     "fg": "#1f2430",
     "kind": 2,
+    "mono": true,
     "text": " ",
     "wrap": 2
   },
   {
     "fg": "#d8dee9",
     "kind": 2,
+    "mono": true,
     "text": "",
     "wrap": 2
   },

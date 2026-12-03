@@ -32,6 +32,8 @@ pub const LuaSurface = struct {
         keyboard_focus: bool = false,
         cell_w: f32,
         cell_h: f32,
+        mono_cell_w: f32 = 0,
+        mono_cell_h: f32 = 0,
     };
 
     /// Registry reference to an owned `ui.layout` surface. The host releases
@@ -155,7 +157,7 @@ pub const LuaSurface = struct {
     pub fn pushContext(runtime: *lua.Runtime, viewport: Viewport) void {
         const api = runtime.context.api;
         const state = runtime.state;
-        api.create_table(state, 0, 9);
+        api.create_table(state, 0, 11);
         inline for (.{ "pane_id", "width", "height", "cols", "rows", "focused", "keyboard_focus", "cell_w", "cell_h" }) |field| {
             const value = @field(viewport, field);
             if (@TypeOf(value) == bool) {
@@ -167,6 +169,10 @@ pub const LuaSurface = struct {
             }
             api.set_field(state, -2, field);
         }
+        api.push_number(state, if (viewport.mono_cell_w > 0) viewport.mono_cell_w else viewport.cell_w);
+        api.set_field(state, -2, "mono_cell_w");
+        api.push_number(state, if (viewport.mono_cell_h > 0) viewport.mono_cell_h else viewport.cell_h);
+        api.set_field(state, -2, "mono_cell_h");
     }
 
     pub fn deinit(self: *LuaSurface, allocator: std.mem.Allocator) void {

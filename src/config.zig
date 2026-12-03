@@ -163,6 +163,27 @@ pub const Config = struct {
             normal,
         };
 
+        pub const Ui = struct {
+            size: ?f32 = null,
+            line_height: ?f32 = null,
+            embolden: ?f32 = null,
+            regular_embolden: ?f32 = null,
+            bold_embolden: ?f32 = null,
+            family: ?[]u8 = null,
+            regular: ?[]u8 = null,
+            bold: ?[]u8 = null,
+            fallback_paths: std.ArrayListUnmanaged([]u8) = .empty,
+
+            pub fn deinit(self: *Ui, allocator: std.mem.Allocator) void {
+                freeOwned(allocator, &self.family);
+                freeOwned(allocator, &self.regular);
+                freeOwned(allocator, &self.bold);
+                for (self.fallback_paths.items) |path| allocator.free(path);
+                self.fallback_paths.deinit(allocator);
+                self.* = .{};
+            }
+        };
+
         size: f32 = 15,
         line_height: f32 = 1.0,
         padding_x: f32 = 0,
@@ -183,6 +204,7 @@ pub const Config = struct {
         italic: ?[]u8 = null,
         bold_italic: ?[]u8 = null,
         fallback_paths: std.ArrayListUnmanaged([]u8) = .empty,
+        ui: Ui = .{},
 
         pub fn deinit(self: *Fonts, allocator: std.mem.Allocator) void {
             freeOwned(allocator, &self.family);
@@ -192,6 +214,7 @@ pub const Config = struct {
             freeOwned(allocator, &self.bold_italic);
             for (self.fallback_paths.items) |path| allocator.free(path);
             self.fallback_paths.deinit(allocator);
+            self.ui.deinit(allocator);
             self.* = .{};
         }
     };
@@ -864,6 +887,51 @@ pub const Config = struct {
 
     pub fn addFontFallback(self: *Config, value: []const u8) !void {
         try self.fonts.fallback_paths.append(self.allocator, try self.allocator.dupe(u8, value));
+    }
+
+    pub fn clearUiFont(self: *Config) void {
+        self.fonts.ui.deinit(self.allocator);
+    }
+
+    pub fn setUiFontFamily(self: *Config, value: []const u8) !void {
+        try replaceOwned(self.allocator, &self.fonts.ui.family, value);
+    }
+
+    pub fn setUiFontRegular(self: *Config, value: []const u8) !void {
+        try replaceOwned(self.allocator, &self.fonts.ui.regular, value);
+    }
+
+    pub fn setUiFontBold(self: *Config, value: []const u8) !void {
+        try replaceOwned(self.allocator, &self.fonts.ui.bold, value);
+    }
+
+    pub fn setUiFontSize(self: *Config, value: f32) void {
+        self.fonts.ui.size = value;
+    }
+
+    pub fn setUiFontLineHeight(self: *Config, value: f32) void {
+        self.fonts.ui.line_height = value;
+    }
+
+    pub fn setUiFontEmbolden(self: *Config, value: f32) void {
+        self.fonts.ui.embolden = value;
+    }
+
+    pub fn setUiFontRegularEmbolden(self: *Config, value: f32) void {
+        self.fonts.ui.regular_embolden = value;
+    }
+
+    pub fn setUiFontBoldEmbolden(self: *Config, value: f32) void {
+        self.fonts.ui.bold_embolden = value;
+    }
+
+    pub fn clearUiFontFallbacks(self: *Config) void {
+        for (self.fonts.ui.fallback_paths.items) |path| self.allocator.free(path);
+        self.fonts.ui.fallback_paths.clearRetainingCapacity();
+    }
+
+    pub fn addUiFontFallback(self: *Config, value: []const u8) !void {
+        try self.fonts.ui.fallback_paths.append(self.allocator, try self.allocator.dupe(u8, value));
     }
 
     pub fn setHyperlinkPrefixes(self: *Config, value: []const u8) !void {

@@ -641,11 +641,11 @@ pub fn build(b: *std.Build) void {
             "-DGHOSTTY_STATIC",
         },
     });
+    renderer_bench_tests.root_module.addCSourceFile(.{
+        .file = b.path("src/render/dwrite_resolver.c"),
+        .flags = &.{},
+    });
     if (target.result.os.tag == .windows) {
-        renderer_bench_tests.root_module.addCSourceFile(.{
-            .file = b.path("src/render/dwrite_resolver.c"),
-            .flags = &.{},
-        });
         renderer_bench_tests.root_module.linkSystemLibrary("dwrite", .{});
     }
     const renderer_bench_test_cmd = b.addRunArtifact(renderer_bench_tests);

@@ -146,7 +146,7 @@ fn renderLuaPaneToCache(app: *App, renderer: *FtRenderer, pane: *Pane, bounds: P
         .app = app,
         .renderer = renderer,
         .surface = surface,
-        .viewport = .{ .pane_id = pane.id, .width = pw, .height = ph, .cols = pane.cols, .rows = pane.rows, .focused = focused and app.window_focused, .keyboard_focus = app.keyboard_navigation, .cell_w = renderer.cell_w, .cell_h = renderer.cell_h },
+        .viewport = .{ .pane_id = pane.id, .width = pw, .height = ph, .cols = pane.cols, .rows = pane.rows, .focused = focused and app.window_focused, .keyboard_focus = app.keyboard_navigation, .cell_w = renderer.ui_cell_w, .cell_h = renderer.ui_cell_h, .mono_cell_w = renderer.cell_w, .mono_cell_h = renderer.cell_h },
     };
     if (app.lua) |*runtime| {
         if (surface.needsPrepare(runtime.generation, ctx.viewport)) {
@@ -275,7 +275,7 @@ fn prepareClaySurface(runtime: *lua_mod.Runtime) void {
     if (g_grid_debug.enabled) g_clay_surface.debug = false;
     // Inspector labels are produced during the swapchain pass, after the atlas flush.
     if (g_grid_debug.enabled or (g_clay_surface.active and g_clay_surface.debug))
-        ctx.renderer.preRasterizeLabelFace(&clay_grid_debug.inspector_glyphs, 0);
+        ctx.renderer.preRasterizeUiLabel(&clay_grid_debug.inspector_glyphs, false);
 }
 
 // The edge sidebar owns its Clay context independently of the overlay stack.
@@ -299,8 +299,8 @@ fn prepareSidebarClaySurface(runtime: *lua_mod.Runtime, renderer: *FtRenderer, w
     }
     api.push_number(state, width);
     api.push_number(state, height);
-    api.push_number(state, renderer.cell_w);
-    api.push_number(state, renderer.cell_h);
+    api.push_number(state, renderer.ui_cell_w);
+    api.push_number(state, renderer.ui_cell_h);
     if (api.pcall(state, 4, 0, 0) != 0) {
         g_sidebar_clay.active = false;
         return;
@@ -347,12 +347,16 @@ fn prepareLowerClayOverlays(runtime: *lua_mod.Runtime, renderer: anytype, width:
         api.get_field(state, LUA_GLOBALSINDEX, "hollow");
         api.get_field(state, -1, "ui");
         api.get_field(state, -1, "_layout_prepare_overlay");
+        const ui_cw = if (@hasField(@TypeOf(renderer.*), "ui_cell_w")) renderer.ui_cell_w else renderer.cell_w;
+        const ui_ch = if (@hasField(@TypeOf(renderer.*), "ui_cell_h")) renderer.ui_cell_h else renderer.cell_h;
         api.push_number(state, @floatFromInt(count));
         api.push_number(state, width);
         api.push_number(state, height);
+        api.push_number(state, ui_cw);
+        api.push_number(state, ui_ch);
         api.push_number(state, renderer.cell_w);
         api.push_number(state, renderer.cell_h);
-        if (api.pcall(state, 5, 0, 0) != 0) std.log.err("Clay active overlay restore failed", .{});
+        if (api.pcall(state, 7, 0, 0) != 0) std.log.err("Clay active overlay restore failed", .{});
     }
 }
 
@@ -481,11 +485,20 @@ fn inspectorResizeEvent(app: *App, event: c.sapp_event) bool {
     return true;
 }
 
+fn clayMeasureTextCallback(chars: [*c]const u8, length: i32, bold: bool, mono: bool, user_data: ?*anyopaque) callconv(.c) clay.HollowClayTextMetrics {
+    const renderer: *FtRenderer = @ptrCast(@alignCast(user_data orelse return .{ .width = 0, .height = 0 }));
+    const len: usize = if (length > 0) @intCast(length) else 0;
+    const text: []const u8 = if (len > 0 and chars != null) chars[0..len] else "";
+    const m = renderer.measureLabelStyled(text, bold, mono);
+    return .{ .width = m.width, .height = m.height };
+}
+
 /// Clay inspector over the window's bars, sidebar and pane layout.
 fn drawGridDebug(app: *App, renderer: *FtRenderer, width: f32, height: f32) void {
     if (!g_grid_debug.enabled) return;
-    g_grid_debug.collect(app, width, height, renderer.cell_w);
-    const commands = g_grid_debug.layout(width, height, renderer.cell_w, renderer.cell_h, @floatCast(c.sapp_frame_duration()));
+    g_grid_debug.collect(app, width, height, renderer.ui_cell_w);
+    g_grid_debug.setMeasureText(clayMeasureTextCallback, renderer, renderer.font_generation);
+    const commands = g_grid_debug.layout(width, height, renderer.ui_cell_w, renderer.ui_cell_h, @floatCast(c.sapp_frame_duration()));
     paintClayCommands(renderer, commands, 0, 0, .{ .x = 0, .y = 0, .width = width, .height = height }, null, 1);
 }
 
@@ -607,11 +620,22 @@ fn paintClayCommands(renderer: *FtRenderer, commands: clay.Clay_RenderCommandArr
             clay.CLAY_RENDER_COMMAND_TYPE_TEXT => {
                 const text = command.renderData.text;
                 const color = text.textColor;
-                if (text.fontId >= 2) {
+                if ((text.fontId >> 2) > 0) {
                     const node: *const clay.HollowClayNode = @ptrCast(@alignCast(command.userData orelse continue));
                     b.x += node.ink_offset;
                 }
-                if (text.stringContents.length > 0 and color.a > 0) renderer.drawLabelFace(b.x, b.y, text.stringContents.chars[0..@intCast(text.stringContents.length)], clayChannel(color.r), clayChannel(color.g), clayChannel(color.b), @intCast(text.fontId & 1));
+                if (text.stringContents.length > 0 and color.a > 0) {
+                    renderer.drawLabelStyled(
+                        b.x,
+                        b.y,
+                        text.stringContents.chars[0..@intCast(text.stringContents.length)],
+                        clayChannel(color.r),
+                        clayChannel(color.g),
+                        clayChannel(color.b),
+                        (text.fontId & 1) != 0,
+                        (text.fontId & 2) != 0,
+                    );
+                }
                 c.sgl_load_default_pipeline();
             },
             clay.CLAY_RENDER_COMMAND_TYPE_CUSTOM => {
@@ -668,10 +692,10 @@ fn drawClaySurface(surface: *ClaySurface, renderer: *FtRenderer, width: f32, hei
         const text = node.text.chars[0..@intCast(node.text.length)];
         const cluster = text_width.next(text) orelse continue;
         if (cluster.len != text.len or cluster.width == 0 or text[0] <= ' ') continue;
-        const ink = renderer.labelInk(text, if (node.bold) 1 else 0) orelse continue;
-        const cells = @as(f32, @floatFromInt(cluster.width)) * renderer.cell_w;
+        const ink = renderer.labelInkStyled(text, node.bold, node.mono) orelse continue;
+        const cells = renderer.measureLabelStyled(text, node.bold, node.mono).width;
         const extra = @ceil(barLabelWidth(cells, ink) - cells);
-        if (extra > 32766) continue;
+        if (extra > 16382) continue;
         node.center_ink = true;
         node.ink_extra = @intFromFloat(extra);
         node.ink_offset = barLabelOffset(cells + extra, ink);
@@ -683,7 +707,8 @@ fn drawClaySurface(surface: *ClaySurface, renderer: *FtRenderer, width: f32, hei
         .b = @floatFromInt(press_ink.b),
         .a = 255,
     });
-    const commands = surface.layout(width, height, renderer.cell_w, renderer.cell_h, @floatCast(c.sapp_frame_duration()));
+    surface.setMeasureText(clayMeasureTextCallback, renderer, renderer.font_generation);
+    const commands = surface.layout(width, height, renderer.ui_cell_w, renderer.ui_cell_h, @floatCast(c.sapp_frame_duration()));
     const context = surface.context;
     const nodes = &surface.nodes;
     const framed = surface.frame.enabled;
@@ -1359,21 +1384,20 @@ fn setPaneDragHover(app: *App, hover: ?PaneDragHover) void {
 }
 
 fn chipWidth(renderer: *FtRenderer, label: []const u8) f32 {
-    const cells = std.unicode.utf8CountCodepoints(label) catch label.len;
-    return renderer.cell_w * @as(f32, @floatFromInt(cells + 2));
+    return renderer.measureUiLabel(label, false) + renderer.ui_cell_w * 2;
 }
 
 /// A chip centered in `m`, or null when the label does not fit.
 fn centeredChip(renderer: *FtRenderer, m: ui_semantics.Bounds, label: []const u8) ?ui_semantics.Bounds {
     const w = chipWidth(renderer, label);
-    if (w >= m.width or renderer.cell_h >= m.height) return null;
-    return .{ .x = m.x + (m.width - w) / 2, .y = m.y + (m.height - renderer.cell_h) / 2, .width = w, .height = renderer.cell_h };
+    if (w >= m.width or renderer.ui_cell_h >= m.height) return null;
+    return .{ .x = m.x + (m.width - w) / 2, .y = m.y + (m.height - renderer.ui_cell_h) / 2, .width = w, .height = renderer.ui_cell_h };
 }
 
 fn drawDropChip(renderer: *FtRenderer, chip: ?ui_semantics.Bounds, label: []const u8, scale: f32, bg: ghostty.ColorRgb, fg: ghostty.ColorRgb) void {
     const b = chip orelse return;
     drawRoundedRect(b.x, b.y, b.width, b.height, 4 * scale, bg.r, bg.g, bg.b, 245);
-    renderer.drawLabel(b.x + renderer.cell_w, b.y, label, fg.r, fg.g, fg.b);
+    renderer.drawUiLabel(b.x + renderer.ui_cell_w, b.y, label, fg.r, fg.g, fg.b, false);
     c.sgl_load_default_pipeline();
 }
 
@@ -1473,15 +1497,18 @@ fn dockHeaderLayout(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf) ?DockHea
     const location = mux.paneDock(leaf.pane) orelse return null;
     const strip = @import("../mux.zig").dockHeaderBounds(leaf) orelse return null;
     var header: DockHeader = .{ .pane = leaf.pane, .location = location, .rect = layout_drag.rect(strip) };
-    const cw = renderer.cell_w;
+    const cw = renderer.ui_cell_w;
     if (cw <= 0) return header;
     const total: usize = @intFromFloat(@floor(header.rect.width / cw));
     const config = &app.config.dock_header;
     var buf: [32]u8 = undefined;
     const cellsOf = struct {
-        fn get(item: DockHeaderItem, h: *const DockHeader, b: []u8) usize {
+        fn get(r: *FtRenderer, item: DockHeaderItem, h: *const DockHeader, b: []u8) usize {
             // Nerd Font icons draw wider than one cell, so buttons get two.
-            return if (dockHeaderIsButton(item)) 2 else textCells(dockHeaderText(item, h, b));
+            if (dockHeaderIsButton(item)) return 2;
+            const text = dockHeaderText(item, h, b);
+            if (!r.has_ui_font) return textCells(text);
+            return @max(@as(usize, 1), @as(usize, @intFromFloat(@ceil(r.measureUiLabel(text, false) / r.ui_cell_w))));
         }
     }.get;
     const at = struct {
@@ -1500,7 +1527,7 @@ fn dockHeaderLayout(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf) ?DockHea
     var left: usize = 0;
     var right: usize = total;
     for (config.left.slice()) |item| {
-        const cells = cellsOf(item, &header, &buf);
+        const cells = cellsOf(renderer, item, &header, &buf);
         if (left + cells + 1 > right) break;
         header.add(item, side(&header, cw, left, cells, mirror), cw * @as(f32, @floatFromInt(cells + 1)), cells);
         left += cells + 1;
@@ -1510,7 +1537,7 @@ fn dockHeaderLayout(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf) ?DockHea
     while (i > 0) {
         i -= 1;
         const item = config.right.buf[i];
-        const cells = cellsOf(item, &header, &buf);
+        const cells = cellsOf(renderer, item, &header, &buf);
         if (right < left + cells + 1) continue;
         right -= cells + 1;
         header.add(item, side(&header, cw, right, cells, mirror), cw * @as(f32, @floatFromInt(cells + 1)), cells);
@@ -1521,7 +1548,7 @@ fn dockHeaderLayout(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf) ?DockHea
     var titles: usize = 0;
     var wanted: usize = 0;
     for (config.center.slice()) |item| {
-        const cells = cellsOf(item, &header, &buf) + 1;
+        const cells = cellsOf(renderer, item, &header, &buf) + 1;
         wanted += cells;
         if (item == .title) titles += 1 else fixed += cells;
     }
@@ -1532,7 +1559,7 @@ fn dockHeaderLayout(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf) ?DockHea
     const lo = if (mirror) total - right else left;
     var cursor = std.math.clamp(total / 2 -| width / 2, lo, lo + room - width);
     for (config.center.slice()) |item| {
-        var cells = cellsOf(item, &header, &buf);
+        var cells = cellsOf(renderer, item, &header, &buf);
         if (item == .title) cells = @min(cells, title_room -| 1);
         if (cells == 0) continue;
         header.add(item, at(&header, cw, cursor), cw * @as(f32, @floatFromInt(cells + 1)), cells);
@@ -1598,13 +1625,17 @@ fn renderDockHeader(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf, draw: bo
     const scale = @max(1, c.sapp_dpi_scale());
     if (draw) drawBorderRect(r.x, r.y, r.width, r.height, bg.r, bg.g, bg.b, 255);
     const hover = g_dock_header_hover;
-    const text_y = r.y + (r.height - renderer.cell_h) / 2;
+    const text_y = r.y + (r.height - renderer.ui_cell_h) / 2;
     for (header.parts[0..header.len]) |part| {
         var buf: [32]u8 = undefined;
         var cut: [256]u8 = undefined;
-        const text = truncateCells(dockHeaderText(part.item, &header, &buf), part.cells, &cut);
+        const raw_text = dockHeaderText(part.item, &header, &buf);
+        const text = if (dockHeaderIsButton(part.item) or !renderer.has_ui_font)
+            truncateCells(raw_text, part.cells, &cut)
+        else
+            fitUiLabel(renderer, raw_text, false, @max(0, part.width - renderer.ui_cell_w), &cut);
         if (!draw) {
-            renderer.preRasterizeLabel(text);
+            renderer.preRasterizeUiLabel(text, false);
             continue;
         }
         if (hover != null and hover.?.pane == leaf.pane.id and hover.?.item == part.item) {
@@ -1612,14 +1643,14 @@ fn renderDockHeader(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf, draw: bo
         }
         if (!dockHeaderIsButton(part.item)) {
             const color = if (part.item == .scope) accent else fg;
-            renderer.drawLabel(part.x + renderer.cell_w / 2, text_y, text, color.r, color.g, color.b);
+            renderer.drawUiLabel(part.x + renderer.ui_cell_w / 2, text_y, text, color.r, color.g, color.b, false);
             continue;
         }
         // Center the icon's ink, not its advance or baseline, on the button.
-        const ink = renderer.labelInk(text, 0) orelse FtRenderer.LabelInk{ .left = 0, .right = renderer.cell_w, .bottom = renderer.cell_h };
+        const ink = renderer.labelInkStyled(text, false, false) orelse FtRenderer.LabelInk{ .left = 0, .right = renderer.ui_cell_w, .bottom = renderer.ui_cell_h };
         const x = @round(part.x + part.width / 2 - (ink.left + ink.right) / 2);
         const y = @round(r.y + r.height / 2 - (ink.top + ink.bottom) / 2);
-        renderer.drawLabel(x, y, text, fg.r, fg.g, fg.b);
+        renderer.drawUiLabel(x, y, text, fg.r, fg.g, fg.b, false);
     }
     if (draw) c.sgl_load_default_pipeline();
 }
@@ -1656,7 +1687,7 @@ fn renderDockHeaderTooltip(app: *App, renderer: *FtRenderer, leaves: []const Lay
     } else return;
     var buf: [64]u8 = undefined;
     const text = dockHeaderTooltipText(app, &header, item, &buf) orelse return;
-    if (!draw) return renderer.preRasterizeLabel(text);
+    if (!draw) return renderer.preRasterizeUiLabel(text, false);
     const scale = @max(1, c.sapp_dpi_scale());
     const w = chipWidth(renderer, text);
     const max_x = @max(0, c.sapp_widthf() - w);
@@ -1664,13 +1695,13 @@ fn renderDockHeaderTooltip(app: *App, renderer: *FtRenderer, leaves: []const Lay
         .x = std.math.clamp(part.x + part.width / 2 - w / 2, 0, max_x),
         .y = header.rect.y + header.rect.height + 2 * scale,
         .width = w,
-        .height = renderer.cell_h,
+        .height = renderer.ui_cell_h,
     };
     const theme = app.config.terminal_theme;
     const accent = dockColor(app, header.location.scope, true);
     drawRoundedRect(chip.x, chip.y, chip.width, chip.height, 4 * scale, theme.background.r, theme.background.g, theme.background.b, 245);
     drawRoundedRectOutline(chip.x, chip.y, chip.width, chip.height, 4 * scale, scale, accent.r, accent.g, accent.b, 200);
-    renderer.drawLabel(chip.x + renderer.cell_w, chip.y, text, theme.foreground.r, theme.foreground.g, theme.foreground.b);
+    renderer.drawUiLabel(chip.x + renderer.ui_cell_w, chip.y, text, theme.foreground.r, theme.foreground.g, theme.foreground.b, false);
     c.sgl_load_default_pipeline();
 }
 
@@ -1696,13 +1727,12 @@ fn drawLayoutDrag(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) 
                 const box = layout_drag.rect(leaf.bounds);
                 drawBorderRect(box.x, box.y, box.width, box.height, bg.r, bg.g, bg.b, 255);
                 drawRectOutline(box.x, box.y, box.width, box.height, 1, fg.r, fg.g, fg.b, 90);
-                if (box.width > 7 * renderer.cell_w and box.height > renderer.cell_h * 2) {
+                if (box.width > 7 * renderer.ui_cell_w and box.height > renderer.ui_cell_h * 2) {
                     var text: [48]u8 = undefined;
                     var fit_buf: [256]u8 = undefined;
                     const title = paneLabel(leaf.pane, &text);
-                    const len: usize = @intFromFloat(box.width / renderer.cell_w - 2);
-                    const label = fitTabLabel(title, len, &fit_buf);
-                    renderer.drawLabel(box.x + renderer.cell_w, box.y + renderer.cell_h / 2, label, fg.r, fg.g, fg.b);
+                    const label = fitUiLabel(renderer, title, false, @max(0, box.width - 2 * renderer.ui_cell_w), &fit_buf);
+                    renderer.drawUiLabel(box.x + renderer.ui_cell_w, box.y + renderer.ui_cell_h / 2, label, fg.r, fg.g, fg.b, false);
                     c.sgl_load_default_pipeline();
                 }
             }
@@ -1733,14 +1763,7 @@ fn drawLayoutDrag(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) 
             if (!reorder) drawRectOutline(marker.x, marker.y, marker.width, marker.height, 2 * scale, accent.r, accent.g, accent.b, 255);
             if (drop == .pane or drop == .tile) {
                 const label = if (drop == .pane) drop.pane.zone.label() else "Tile";
-                const w = renderer.cell_w * @as(f32, @floatFromInt(label.len + 2));
-                if (w < marker.width and renderer.cell_h < marker.height) {
-                    const x = marker.x + (marker.width - w) / 2;
-                    const y = marker.y + (marker.height - renderer.cell_h) / 2;
-                    drawRoundedRect(x, y, w, renderer.cell_h, 4 * scale, bg.r, bg.g, bg.b, 245);
-                    renderer.drawLabel(x + renderer.cell_w, y, label, fg.r, fg.g, fg.b);
-                    c.sgl_load_default_pipeline();
-                }
+                drawDropChip(renderer, centeredChip(renderer, marker, label), label, scale, bg, fg);
             }
         };
         // Draw last so the dragged item stays visible even over a drop preview.
@@ -1770,8 +1793,8 @@ fn drawLayoutDrag(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) 
             const spots = [_][2]f32{ .{ h.x + h.width + 4 * scale, box.y + 1 * scale }, .{ box.x + 2 * scale, h.y + h.height + 2 * scale } };
             place: for (spots) |spot| for ([_][]const u8{ full, dock_drop.scopeLabel(location.scope) }) |label| {
                 const w = chipWidth(renderer, label);
-                if (spot[0] + w > box.x + box.width or spot[1] + renderer.cell_h > box.y + box.height) continue;
-                drawDropChip(renderer, .{ .x = spot[0], .y = spot[1], .width = w, .height = renderer.cell_h }, label, scale, bg, dockColor(app, location.scope, true));
+                if (spot[0] + w > box.x + box.width or spot[1] + renderer.ui_cell_h > box.y + box.height) continue;
+                drawDropChip(renderer, .{ .x = spot[0], .y = spot[1], .width = w, .height = renderer.ui_cell_h }, label, scale, bg, dockColor(app, location.scope, true));
                 break :place;
             };
         }
@@ -2696,10 +2719,10 @@ fn drawSegmentArray(renderer: *FtRenderer, x: f32, y: f32, max_width: f32, segme
     var cursor_x = x;
     for (segments) |seg| {
         if (seg.text.len == 0) continue;
-        const seg_w = @as(f32, @floatFromInt(countCodepoints(seg.text))) * renderer.cell_w;
-        if (cursor_x + seg_w > x + max_width) break;
+        const seg_w = renderer.measureUiLabel(seg.text, seg.bold);
+        if (cursor_x + seg_w > x + max_width + 0.01) break;
         const fg = seg.fg orelse default_fg;
-        renderer.drawLabelFace(cursor_x, y, seg.text, fg.r, fg.g, fg.b, if (seg.bold) 1 else 0);
+        renderer.drawUiLabel(cursor_x, y, seg.text, fg.r, fg.g, fg.b, seg.bold);
         c.sgl_load_default_pipeline();
         cursor_x += seg_w;
     }
@@ -2709,8 +2732,8 @@ fn cacheBarSegmentArray(cache: *BarCache, renderer: *FtRenderer, x: f32, max_wid
     var cursor_x = x;
     for (segments) |seg| {
         if (seg.text.len == 0) continue;
-        const seg_w = @as(f32, @floatFromInt(countCodepoints(seg.text))) * renderer.cell_w;
-        if (cursor_x + seg_w > x + max_width) break;
+        const seg_w = renderer.measureUiLabel(seg.text, seg.bold);
+        if (cursor_x + seg_w > x + max_width + 0.01) break;
         if (seg.id != null or tab_index != null) {
             cacheBarHitRegion(cache, cursor_x, seg_w, null, 0.0, tab_index, seg.id);
         }
@@ -2947,7 +2970,7 @@ fn hitTestOverlayWheel(mouse_x: f32, mouse_y: f32) ?OverlayHit {
 }
 
 fn sessionNoticePanel(app: *App, line_count: usize) session_notice.Rect {
-    return session_notice.panel(app.activeLayoutBounds(), @floatFromInt(app.cell_width_px), @floatFromInt(app.cell_height_px), line_count);
+    return session_notice.panel(app.activeLayoutBounds(), @floatFromInt(app.ui_cell_width_px), @floatFromInt(app.ui_cell_height_px), line_count);
 }
 
 fn hitTestSessionNotice(app: *App, x: f32, y: f32) ?u64 {
@@ -2982,19 +3005,19 @@ fn drawSessionNotice(app: *App, renderer: *FtRenderer, value: session_notice.Not
         drawPressTint(panel.x, panel.y, panel.width, panel.height, 0, fg);
     }
     drawBorderRect(panel.x, panel.y, panel.width, 2, accent.r, accent.g, accent.b, 255);
-    const x = panel.x + renderer.cell_w;
-    var y = panel.y + renderer.cell_h * 0.5;
+    const x = panel.x + renderer.ui_cell_w;
+    var y = panel.y + renderer.ui_cell_h * 0.5;
     for (text.lines[0..text.count], 0..) |line, index| {
         const color = if (index == 0) accent else fg;
-        renderer.drawLabel(x, y, line, color.r, color.g, color.b);
-        y += renderer.cell_h;
+        renderer.drawUiLabel(x, y, line, color.r, color.g, color.b, false);
+        y += renderer.ui_cell_h;
     }
 }
 
 fn bannerLabel(renderer: *FtRenderer, rect: session_notice.Rect, text: []const u8, color: ghostty.ColorRgb) void {
     if (rect.width < 1 or rect.height < 1) return;
     c.sgl_scissor_rect(@intFromFloat(rect.x), @intFromFloat(rect.y), @intFromFloat(rect.width), @intFromFloat(rect.height), true);
-    renderer.drawLabel(rect.x + renderer.cell_w * 0.25, rect.y + (rect.height - renderer.cell_h) / 2, text, color.r, color.g, color.b);
+    renderer.drawUiLabel(rect.x + renderer.ui_cell_w * 0.25, rect.y + (rect.height - renderer.ui_cell_h) / 2, text, color.r, color.g, color.b, false);
     c.sgl_scissor_rect(0, 0, c.sapp_width(), c.sapp_height(), true);
 }
 
@@ -3008,12 +3031,12 @@ fn takenGlobalDock(app: *App, pane: *Pane) bool {
 }
 
 fn drawTakenDockBadge(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf) void {
-    const width = @min(@as(f32, @floatFromInt(leaf.bounds.width)), renderer.cell_w * 10);
+    const width = @min(@as(f32, @floatFromInt(leaf.bounds.width)), renderer.ui_cell_w * 10);
     const rect: session_notice.Rect = .{
         .x = @as(f32, @floatFromInt(leaf.bounds.x + leaf.bounds.width)) - width,
         .y = @floatFromInt(leaf.bounds.y),
         .width = width,
-        .height = renderer.cell_h * 1.25,
+        .height = renderer.ui_cell_h * 1.25,
     };
     const bg = app.config.terminal_theme.background;
     drawBorderRect(rect.x, rect.y, rect.width, rect.height, bg.r, bg.g, bg.b, 230);
@@ -3025,8 +3048,8 @@ fn drawDeadPaneFooter(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf, value:
     const x: f32 = @floatFromInt(leaf.bounds.x);
     const w: f32 = @floatFromInt(leaf.bounds.width);
     const h: f32 = @floatFromInt(leaf.bounds.height);
-    const row = renderer.cell_h * 1.25;
-    if (w <= renderer.cell_w * 2 or h < row) return;
+    const row = renderer.ui_cell_h * 1.25;
+    if (w <= renderer.ui_cell_w * 2 or h < row) return;
     const y = @as(f32, @floatFromInt(leaf.bounds.y)) + h - row;
     const theme = &app.config.terminal_theme;
     const fg = theme.foreground;
@@ -3040,7 +3063,7 @@ fn drawDeadPaneFooter(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf, value:
     drawBorderRect(x, y, w, row, bg.r, bg.g, bg.b, 255);
     drawBorderRect(x, y, w, 1, accent.r, accent.g, accent.b, 255);
     var buf: [dead_pane.max_text]u8 = undefined;
-    renderer.drawLabel(x + renderer.cell_w * 0.5, y + renderer.cell_h * 0.125, dead_pane.format(&buf, value), fg.r, fg.g, fg.b);
+    renderer.drawUiLabel(x + renderer.ui_cell_w * 0.5, y + renderer.ui_cell_h * 0.125, dead_pane.format(&buf, value), fg.r, fg.g, fg.b, false);
 }
 
 /// Topmost scrollbar under the pointer, unless a higher overlay's clickable
@@ -3642,19 +3665,175 @@ test "tab segment fitting keeps styles and the clickable suffix" {
     try std.testing.expectEqualStrings("..", fitTabSegments(&wide, 2, &out, &buf)[0].text);
 }
 
+fn segmentArrayWidth(renderer: *FtRenderer, segments: []const bar.Segment) f32 {
+    var width: f32 = 0;
+    for (segments) |seg| {
+        if (seg.text.len == 0) continue;
+        width += renderer.measureUiLabel(seg.text, seg.bold);
+    }
+    return width;
+}
+
+fn segmentViewWidth(renderer: *FtRenderer, view: *const BarSegmentView) f32 {
+    if (view.segments_len > 0 and segmentViewShowsFullSegments(view, view.segment.text)) {
+        return segmentArrayWidth(renderer, view.segments[0..view.segments_len]);
+    }
+    return renderer.measureUiLabel(view.segment.text, view.segment.bold or view.style.bold);
+}
+
+fn tabViewWidth(renderer: *FtRenderer, view: *const BarTabView) f32 {
+    if (view.segments_len > 0 and tabViewTextLen(view) == view.segment.text.len) {
+        return segmentArrayWidth(renderer, view.segments[0..view.segments_len]);
+    }
+    return renderer.measureUiLabel(view.segment.text, view.segment.bold or view.style.bold);
+}
+
+fn fitUiLabel(renderer: *FtRenderer, text: []const u8, bold: bool, max_width: f32, out_buf: []u8) []const u8 {
+    if (max_width <= 0) return "";
+    if (!renderer.has_ui_font) {
+        const max_chars: usize = @max(1, @as(usize, @intFromFloat(max_width / renderer.cell_w)));
+        return fitTabLabel(text, max_chars, out_buf);
+    }
+    if (renderer.measureUiLabel(text, bold) <= max_width + 0.01) return text;
+    const ellipsis = "...";
+    const ellipsis_w = renderer.measureUiLabel(ellipsis, bold);
+    if (max_width < ellipsis_w) {
+        var dots: usize = 0;
+        while (dots < ellipsis.len) : (dots += 1) {
+            if (renderer.measureUiLabel(ellipsis[0 .. dots + 1], bold) > max_width + 0.01) break;
+        }
+        return ellipsis[0..dots];
+    }
+    const budget = max_width - ellipsis_w;
+    var end: usize = 0;
+    var offset: usize = 0;
+    while (offset < text.len) {
+        const cluster = text_width.next(text[offset..]) orelse break;
+        const candidate = offset + cluster.len;
+        if (candidate + ellipsis.len > out_buf.len) break;
+        if (renderer.measureUiLabel(text[0..candidate], bold) > budget + 0.01) break;
+        end = candidate;
+        offset = candidate;
+    }
+    fastmem.copy(u8, out_buf[0..end], text[0..end]);
+    fastmem.copy(u8, out_buf[end .. end + ellipsis.len], ellipsis);
+    return out_buf[0 .. end + ellipsis.len];
+}
+
+fn fitUiTrailing(renderer: *FtRenderer, text: []const u8, bold: bool, max_width: f32) []const u8 {
+    if (max_width <= 0) return "";
+    if (!renderer.has_ui_font) {
+        const max_chars: usize = @max(1, @as(usize, @intFromFloat(max_width / renderer.cell_w)));
+        return if (countCodepoints(text) > max_chars) takeTrailingCodepoints(text, max_chars) else text;
+    }
+    if (renderer.measureUiLabel(text, bold) <= max_width + 0.01) return text;
+    var offset: usize = 0;
+    while (offset < text.len) {
+        const cluster = text_width.next(text[offset..]) orelse break;
+        offset += cluster.len;
+        if (renderer.measureUiLabel(text[offset..], bold) <= max_width + 0.01) return text[offset..];
+    }
+    return "";
+}
+
+fn fitUiTabSegments(renderer: *FtRenderer, segments: []const bar.Segment, max_width: f32, out: []bar.Segment, buf: []u8) []const bar.Segment {
+    if (max_width <= 0) return out[0..0];
+    if (!renderer.has_ui_font) {
+        const max_cols: usize = @max(1, @as(usize, @intFromFloat(max_width / renderer.cell_w)));
+        return fitTabSegments(segments, max_cols, out, buf);
+    }
+    const ellipsis = "...";
+    var suffix_index: usize = segments.len;
+    var index = segments.len;
+    while (index > 0) {
+        index -= 1;
+        if (segments[index].id != null) {
+            suffix_index = index;
+            break;
+        }
+    }
+    var suffix_w = segmentArrayWidth(renderer, segments[suffix_index..]);
+    if (suffix_w > max_width + 0.01) {
+        suffix_index = segments.len;
+        suffix_w = 0;
+    }
+    const prefix = segments[0..suffix_index];
+    const budget = @max(@as(f32, 0), max_width - suffix_w);
+    var len: usize = 0;
+    var used: usize = 0;
+    if (segmentArrayWidth(renderer, prefix) <= budget + 0.01) {
+        for (prefix) |segment| {
+            if (len == out.len) break;
+            out[len] = segment;
+            len += 1;
+        }
+    } else if (prefix.len > 0) {
+        const ellipsis_w = renderer.measureUiLabel(ellipsis, prefix[0].bold);
+        if (budget < ellipsis_w) {
+            if (out.len > 0) {
+                var dots: usize = 0;
+                while (dots < ellipsis.len) : (dots += 1) {
+                    if (renderer.measureUiLabel(ellipsis[0 .. dots + 1], prefix[0].bold) > budget + 0.01) break;
+                }
+                if (dots > 0) {
+                    out[0] = prefix[0];
+                    out[0].text = ellipsis[0..dots];
+                    len = 1;
+                }
+            }
+        } else {
+            var remaining = budget - ellipsis_w;
+            for (prefix) |segment| {
+                if (len == out.len) break;
+                const seg_w = renderer.measureUiLabel(segment.text, segment.bold);
+                if (seg_w <= remaining + 0.01) {
+                    out[len] = segment;
+                    len += 1;
+                    remaining = @max(0, remaining - seg_w);
+                    continue;
+                }
+                var end: usize = 0;
+                var offset: usize = 0;
+                while (offset < segment.text.len) {
+                    const cluster = text_width.next(segment.text[offset..]) orelse break;
+                    const candidate = offset + cluster.len;
+                    if (used + candidate + ellipsis.len > buf.len) break;
+                    if (renderer.measureUiLabel(segment.text[0..candidate], segment.bold) > remaining + 0.01) break;
+                    end = candidate;
+                    offset = candidate;
+                }
+                if (used + end + ellipsis.len > buf.len) break;
+                fastmem.copy(u8, buf[used .. used + end], segment.text[0..end]);
+                fastmem.copy(u8, buf[used + end .. used + end + ellipsis.len], ellipsis);
+                out[len] = segment;
+                out[len].text = buf[used .. used + end + ellipsis.len];
+                used += end + ellipsis.len;
+                len += 1;
+                break;
+            }
+        }
+    }
+    for (segments[suffix_index..]) |segment| {
+        if (len == out.len) break;
+        out[len] = segment;
+        len += 1;
+    }
+    return out[0..len];
+}
+
 fn topbarButtonInk(renderer: *FtRenderer, view: *const BarSegmentView) ?FtRenderer.LabelInk {
     if (view.segment.id == null) return null;
     const text = view.segment.text;
     if (!segmentViewShowsFullSegments(view, text)) {
-        return renderer.labelInk(text, if (view.segment.bold or view.style.bold) 1 else 0);
+        return renderer.labelInkStyled(text, view.segment.bold or view.style.bold, false);
     }
     var bounds: ?FtRenderer.LabelInk = null;
     var pen: f32 = 0;
     for (view.segments[0..view.segments_len]) |seg| {
-        if (renderer.labelInk(seg.text, if (seg.bold) 1 else 0)) |ink| {
+        if (renderer.labelInkStyled(seg.text, seg.bold, false)) |ink| {
             FtRenderer.LabelInk.include(&bounds, .{ .left = pen + ink.left, .right = pen + ink.right, .top = ink.top, .bottom = ink.bottom });
         }
-        pen += @as(f32, @floatFromInt(countCodepoints(seg.text))) * renderer.cell_w;
+        pen += renderer.measureUiLabel(seg.text, seg.bold);
     }
     return bounds;
 }
@@ -3678,7 +3857,7 @@ test "bar button centers visible ink and reserves room for wide icons" {
 }
 
 fn tabViewFullWidth(renderer: *FtRenderer, view: *const BarTabView) f32 {
-    return view.style.margin.horizontal() + view.style.padding.horizontal() + @as(f32, @floatFromInt(tabViewCodepoints(view))) * renderer.cell_w;
+    return view.style.margin.horizontal() + view.style.padding.horizontal() + tabViewWidth(renderer, view);
 }
 
 fn debugRgb(value: ?ghostty.ColorRgb) ?clay_grid_debug.Rgb {
@@ -3700,7 +3879,7 @@ fn debugBarStyle(style: BarStyle, padding: BarBox) clay_grid_debug.Style {
 }
 
 fn barItemHeight(renderer: *FtRenderer, style: BarStyle) f32 {
-    return renderer.cell_h + style.padding.top + style.padding.bottom;
+    return renderer.ui_cell_h + style.padding.top + style.padding.bottom;
 }
 
 fn nativePadding(box: BarBox) clay.Clay_Padding {
@@ -3734,7 +3913,7 @@ fn layoutNativeBar(layout: *native_surface.Surface, renderer: *FtRenderer, width
             },
             .segment => {
                 const view = &item.segment;
-                const cell_width = @as(f32, @floatFromInt(segmentViewCodepoints(view))) * renderer.cell_w;
+                const cell_width = segmentViewWidth(renderer, view);
                 const text_width_px = barLabelWidth(cell_width, if (i < ink.len) ink[i] else null);
                 const desired = view.style.margin.horizontal() + view.style.padding.horizontal() + text_width_px;
                 Surface.preferred(id, .{ .sizing = .{
@@ -3745,7 +3924,7 @@ fn layoutNativeBar(layout: *native_surface.Surface, renderer: *FtRenderer, width
             .tabs => {
                 var cap: f32 = 0;
                 if (item.tabs.max_width > 0) for (item.tabs.tabs[0..item.tabs.len]) |*tab| {
-                    cap += tab.style.margin.horizontal() + tab.style.padding.horizontal() + item.tabs.max_width * renderer.cell_w;
+                    cap += tab.style.margin.horizontal() + tab.style.padding.horizontal() + item.tabs.max_width * renderer.ui_cell_w;
                 };
                 Surface.open(id, .{
                     .sizing = .{ .width = if (item.tabs.fit_content or cap > 0) native_surface.fit() else grow(0), .height = grow(0) },
@@ -3753,7 +3932,7 @@ fn layoutNativeBar(layout: *native_surface.Surface, renderer: *FtRenderer, width
                     .childAlignment = .{ .y = clay.CLAY_ALIGN_Y_CENTER },
                 });
                 for (item.tabs.tabs[0..item.tabs.len], 0..) |*tab, ti| {
-                    const max_w = if (item.tabs.max_width > 0) tab.style.margin.horizontal() + tab.style.padding.horizontal() + item.tabs.max_width * renderer.cell_w else 0;
+                    const max_w = if (item.tabs.max_width > 0) tab.style.margin.horizontal() + tab.style.padding.horizontal() + item.tabs.max_width * renderer.ui_cell_w else 0;
                     var axis = if (item.tabs.fit_content or max_w > 0) native_surface.fit() else grow(0);
                     axis.size.minMax.max = max_w;
                     Surface.preferred(id + 1 + @as(u32, @intCast(ti)), .{ .sizing = .{
@@ -3774,6 +3953,9 @@ test "native bars reserve right items and grow tabs before the spacer" {
     var renderer: FtRenderer = undefined;
     renderer.cell_w = 10;
     renderer.cell_h = 20;
+    renderer.ui_cell_w = 10;
+    renderer.ui_cell_h = 20;
+    renderer.has_ui_font = false;
     const widget = try std.testing.allocator.create(BarWidgetView);
     defer std.testing.allocator.destroy(widget);
     widget.* = .{};
@@ -3866,24 +4048,18 @@ fn renderBarWidgetSurface(surface: BarSurface, renderer: *FtRenderer, app: *App,
                 const cursor_x = item_box.x;
                 const available_w = item_box.width;
                 const available_text_w = @max(@as(f32, 0.0), available_w - view.style.margin.horizontal() - view.style.padding.horizontal());
-                const max_chars: usize = if (available_text_w > 0)
-                    @max(1, @as(usize, @intFromFloat(available_text_w / renderer.cell_w)))
-                else
-                    0;
-                const nominal_width = @as(f32, @floatFromInt(segmentViewCodepoints(view))) * renderer.cell_w;
+                const seg_bold = view.segment.bold or view.style.bold;
+                const nominal_width = segmentViewWidth(renderer, view);
                 const preferred_width = barLabelWidth(nominal_width, ink[item_index]);
                 const centered = ink[item_index] != null and preferred_width <= available_text_w + 0.01;
                 const display = if (centered)
                     view.segment.text
-                else if (max_chars > 0 and segmentViewCodepoints(view) > max_chars)
-                    takeTrailingCodepoints(view.segment.text, max_chars)
-                else if (max_chars == 0)
-                    ""
                 else
-                    view.segment.text;
+                    fitUiTrailing(renderer, view.segment.text, seg_bold, available_text_w);
                 if (display.len == 0) continue;
 
-                const text_w = @as(f32, @floatFromInt(countCodepoints(display))) * renderer.cell_w;
+                const spans = if (segmentViewShowsFullSegments(view, display)) view.segments[0..view.segments_len] else &.{};
+                const text_w = if (spans.len > 0) segmentArrayWidth(renderer, spans) else renderer.measureUiLabel(display, seg_bold);
                 const bg_h = barItemHeight(renderer, view.style);
                 const bg_x = cursor_x + view.style.margin.left;
                 const bg_y = bar_y + item_box.y + view.style.margin.top;
@@ -3895,7 +4071,7 @@ fn renderBarWidgetSurface(surface: BarSurface, renderer: *FtRenderer, app: *App,
                 if (debug_record) |record| {
                     var paint = debugBarStyle(bg_style, view.style.padding);
                     paint.fg = debugRgb(bg_style.fg orelse default_fg);
-                    paint.bold = view.segment.bold or view.style.bold;
+                    paint.bold = seg_bold;
                     record.add(.segment, item_index, cursor_x, view.style.margin.horizontal() + bg_w, .{ .x = bg_x, .y = bg_y, .width = bg_w, .height = bg_h }, paint, false, display);
                 }
                 if (bg_style.bg != null or bg_style.border != null) {
@@ -3903,7 +4079,6 @@ fn renderBarWidgetSurface(surface: BarSurface, renderer: *FtRenderer, app: *App,
                 }
                 const segment_press = bar_press and g_button_press.target.?.bar.tab_id == null and
                     g_mouse_x >= cursor_x and g_mouse_x < cursor_x + view.style.margin.horizontal() + bg_w;
-                const spans = if (segmentViewShowsFullSegments(view, display)) view.segments[0..view.segments_len] else &.{};
                 const paint_press = segment_press and barItemOwnsPress(view.segment.id, spans, pressed_id);
                 if (paint_press) drawPressTint(bg_x, bg_y, bg_w, bg_h, bg_style.radius, press_ink);
 
@@ -3915,7 +4090,7 @@ fn renderBarWidgetSurface(surface: BarSurface, renderer: *FtRenderer, app: *App,
                     cacheBarSegmentArray(cache, renderer, text_x, text_w, spans, null);
                     drawSegmentArray(renderer, draw_x, text_y, text_w, spans, fg);
                 } else {
-                    renderer.drawLabelFace(draw_x, text_y, display, fg.r, fg.g, fg.b, if (view.segment.bold or view.style.bold) 1 else 0);
+                    renderer.drawUiLabel(draw_x, text_y, display, fg.r, fg.g, fg.b, seg_bold);
                     c.sgl_load_default_pipeline();
                 }
             },
@@ -3959,25 +4134,31 @@ fn renderBarWidgetSurface(surface: BarSurface, renderer: *FtRenderer, app: *App,
 
                     const label_x = bg_x + tab.style.padding.left;
                     const label_space = @max(@as(f32, 0.0), bg_x + bg_w - tab.style.padding.right - label_x);
-                    const max_label_chars: usize = if (label_space > 0)
-                        @max(1, @as(usize, @intFromFloat(label_space / renderer.cell_w)))
-                    else
-                        0;
+                    const tab_bold = tab.segment.bold or tab.style.bold;
                     var display_buf: [256]u8 = undefined;
-                    const display_title = if (max_label_chars == 0) "" else fitTabLabel(tab.segment.text, max_label_chars, display_buf[0..]);
+                    const display_title = fitUiLabel(renderer, tab.segment.text, tab_bold, label_space, display_buf[0..]);
                     const text_y = bg_y + tab.style.padding.top;
                     const fg = bg_style.fg orelse default_fg;
-                    if (tab.segments_len > 0 and tabViewCodepoints(tab) > max_label_chars and tabViewTextLen(tab) == tab.segment.text.len) {
+                    const needs_tab_fit = if (renderer.has_ui_font)
+                        tabViewWidth(renderer, tab) > label_space + 0.01
+                    else blk: {
+                        const max_label_chars: usize = if (label_space > 0)
+                            @max(1, @as(usize, @intFromFloat(label_space / renderer.cell_w)))
+                        else
+                            0;
+                        break :blk tabViewCodepoints(tab) > max_label_chars;
+                    };
+                    if (tab.segments_len > 0 and needs_tab_fit and tabViewTextLen(tab) == tab.segment.text.len) {
                         var fitted_buf: [16]bar.Segment = undefined;
                         var fitted_text: [1024]u8 = undefined;
-                        const fitted = fitTabSegments(tab.segments[0..tab.segments_len], max_label_chars, &fitted_buf, &fitted_text);
+                        const fitted = fitUiTabSegments(renderer, tab.segments[0..tab.segments_len], label_space, &fitted_buf, &fitted_text);
                         cacheBarSegmentArray(cache, renderer, label_x, label_space, fitted, ti);
                         drawSegmentArray(renderer, label_x, text_y, label_space, fitted, fg);
                     } else if (tabViewShowsFullSegments(tab, display_title)) {
                         cacheBarSegmentArray(cache, renderer, label_x, label_space, tab.segments[0..tab.segments_len], ti);
                         drawSegmentArray(renderer, label_x, text_y, label_space, tab.segments[0..tab.segments_len], fg);
                     } else if (display_title.len > 0) {
-                        renderer.drawLabelFace(label_x, text_y, display_title, fg.r, fg.g, fg.b, if (tab.segment.bold or tab.style.bold) 1 else 0);
+                        renderer.drawUiLabel(label_x, text_y, display_title, fg.r, fg.g, fg.b, tab_bold);
                         c.sgl_load_default_pipeline();
                     }
                 }
@@ -4071,8 +4252,8 @@ fn renderTopbarTooltip(api: Api, state: *State, ui_idx: c_int, renderer: *FtRend
     const label = field(api, state, tooltip_idx, "text") orelse return;
     const shortcut = field(api, state, tooltip_idx, "shortcut");
     if (viewport == null) {
-        renderer.preRasterizeLabelFace(label, 0);
-        if (shortcut) |text| renderer.preRasterizeLabelFace(text, 1);
+        renderer.preRasterizeUiLabel(label, false);
+        if (shortcut) |text| renderer.preRasterizeUiLabel(text, true);
         return;
     }
     const id = field(api, state, tooltip_idx, "id") orelse return;
@@ -4086,26 +4267,26 @@ fn renderTopbarTooltip(api: Api, state: *State, ui_idx: c_int, renderer: *FtRend
     const padding = 7.0;
     const gap = 4.0;
     const shortcut_gap = 8.0;
-    const label_width = @as(f32, @floatFromInt(countCodepoints(label))) * renderer.cell_w;
+    const label_width = renderer.measureUiLabel(label, false);
     var width = label_width + 2 * padding;
     var show_shortcut = false;
     if (shortcut) |text| {
-        const extra = shortcut_gap + @as(f32, @floatFromInt(countCodepoints(text))) * renderer.cell_w;
+        const extra = shortcut_gap + renderer.measureUiLabel(text, true);
         if (width + extra + 2 * gap <= viewport.?[0]) {
             show_shortcut = true;
             width += extra;
         }
     }
-    const height = renderer.cell_h + 8;
+    const height = renderer.ui_cell_h + 8;
     const y = g_top_bar_cache.y + g_top_bar_cache.height + gap;
     if (width + 2 * gap > viewport.?[0] or y + height > viewport.?[1]) return;
     const x = @round(std.math.clamp(hit.x + (hit.width - width) / 2, gap, viewport.?[0] - width - gap));
     drawRoundedRect(x, y, width, height, 6, bg.r, bg.g, bg.b, 255);
     drawRoundedRectOutline(x, y, width, height, 6, 1, fg.r, fg.g, fg.b, 64);
-    renderer.drawLabelFace(x + padding, y + 4, label, fg.r, fg.g, fg.b, 0);
+    renderer.drawUiLabel(x + padding, y + 4, label, fg.r, fg.g, fg.b, false);
     c.sgl_load_default_pipeline();
     if (show_shortcut) {
-        renderer.drawLabelFace(x + padding + label_width + shortcut_gap, y + 4, shortcut.?, shortcut_fg.r, shortcut_fg.g, shortcut_fg.b, 1);
+        renderer.drawUiLabel(x + padding + label_width + shortcut_gap, y + 4, shortcut.?, shortcut_fg.r, shortcut_fg.g, shortcut_fg.b, true);
         c.sgl_load_default_pipeline();
     }
 }
@@ -4178,7 +4359,7 @@ fn renderLuaWidgets(runtime: *lua_mod.Runtime) void {
         api.get_field(state, sidebar_idx, "width");
         const sidebar_cols = if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, -1)))) == .number) @as(usize, @intFromFloat(api.to_number(state, -1))) else 24;
         pop(api, state, 1);
-        const sidebar_width = @as(f32, @floatFromInt(sidebar_cols)) * ctx.renderer.cell_w + ctx.renderer.cell_w;
+        const sidebar_width = @as(f32, @floatFromInt(sidebar_cols)) * ctx.renderer.ui_cell_w + ctx.renderer.ui_cell_w;
 
         api.get_field(state, sidebar_idx, "reserve");
         const reserve = api.to_boolean(state, -1) != 0;
@@ -4318,7 +4499,7 @@ fn preRasterizeLuaBarWidgets(runtime: *lua_mod.Runtime) void {
         fn preRasterizeSegments(renderer_: *FtRenderer, segments: []const bar.Segment) void {
             for (segments) |seg| {
                 if (seg.text.len == 0) continue;
-                renderer_.preRasterizeLabelFace(seg.text, if (seg.bold) 1 else 0);
+                renderer_.preRasterizeUiLabel(seg.text, seg.bold);
             }
         }
 
@@ -4333,7 +4514,7 @@ fn preRasterizeLuaBarWidgets(runtime: *lua_mod.Runtime) void {
                             if (item.segment.segments_len > 0) {
                                 preRasterizeSegments(renderer_, item.segment.segments[0..item.segment.segments_len]);
                             } else if (item.segment.segment.text.len > 0) {
-                                renderer_.preRasterizeLabelFace(item.segment.segment.text, if (item.segment.segment.bold or item.segment.style.bold) 1 else 0);
+                                renderer_.preRasterizeUiLabel(item.segment.segment.text, item.segment.segment.bold or item.segment.style.bold);
                             }
                         },
                         .tabs => {
@@ -4341,7 +4522,7 @@ fn preRasterizeLuaBarWidgets(runtime: *lua_mod.Runtime) void {
                                 if (tab.segments_len > 0) {
                                     preRasterizeSegments(renderer_, tab.segments[0..tab.segments_len]);
                                 } else if (tab.segment.text.len > 0) {
-                                    renderer_.preRasterizeLabelFace(tab.segment.text, if (tab.segment.bold or tab.style.bold) 1 else 0);
+                                    renderer_.preRasterizeUiLabel(tab.segment.text, tab.segment.bold or tab.style.bold);
                                 }
                             }
                         },
@@ -4577,6 +4758,17 @@ fn rebuildFtRenderer(app: *App) void {
         .italic_path = app.config.fonts.italic,
         .bold_italic_path = app.config.fonts.bold_italic,
         .fallback_paths = app.config.fonts.fallback_paths.items,
+        .ui = .{
+            .font_size = app.config.fonts.ui.size,
+            .line_height = app.config.fonts.ui.line_height,
+            .embolden = app.config.fonts.ui.embolden,
+            .regular_embolden = app.config.fonts.ui.regular_embolden,
+            .bold_embolden = app.config.fonts.ui.bold_embolden,
+            .family = app.config.fonts.ui.family,
+            .regular_path = app.config.fonts.ui.regular,
+            .bold_path = app.config.fonts.ui.bold,
+            .fallback_paths = app.config.fonts.ui.fallback_paths.items,
+        },
     }, swapchain_color_format) catch |err| blk: {
         std.log.err("ft_renderer init failed: {}", .{err});
         break :blk null;
@@ -4589,7 +4781,9 @@ fn rebuildFtRenderer(app: *App) void {
         renderer.warmupAtlas();
         const cw: u32 = @max(1, @as(u32, @intFromFloat(renderer.cell_w)));
         const ch: u32 = @max(1, @as(u32, @intFromFloat(renderer.cell_h)));
-        app.setCellSize(cw, ch);
+        const ui_cw: u32 = @max(1, @as(u32, @intFromFloat(renderer.ui_cell_w)));
+        const ui_ch: u32 = @max(1, @as(u32, @intFromFloat(renderer.ui_cell_h)));
+        app.setCellSizes(cw, ch, ui_cw, ui_ch);
         const pixel_size = windowSizeToPixels(c.sapp_widthf(), c.sapp_heightf());
         app.requestResize(pixel_size.width, pixel_size.height);
     }
@@ -5132,7 +5326,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     if (notice_value) |value| {
         notice_text.format(value);
         if (g_ft_renderer) |*renderer| {
-            for (notice_text.lines[0..notice_text.count]) |line| renderer.preRasterizeLabel(line);
+            for (notice_text.lines[0..notice_text.count]) |line| renderer.preRasterizeUiLabel(line, false);
         }
     }
     if (g_ft_renderer) |*renderer| {

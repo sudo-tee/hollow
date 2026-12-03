@@ -22,6 +22,30 @@ pub const FtRendererConfig = struct {
         normal,
     };
 
+    pub const UiFontConfig = struct {
+        font_size: ?f32 = null,
+        line_height: ?f32 = null,
+        embolden: ?f32 = null,
+        regular_embolden: ?f32 = null,
+        bold_embolden: ?f32 = null,
+        family: ?[]const u8 = null,
+        regular_path: ?[]const u8 = null,
+        bold_path: ?[]const u8 = null,
+        fallback_paths: []const []const u8 = &.{},
+
+        pub fn isDedicated(self: UiFontConfig) bool {
+            return self.font_size != null or
+                self.line_height != null or
+                self.embolden != null or
+                self.regular_embolden != null or
+                self.bold_embolden != null or
+                self.family != null or
+                self.regular_path != null or
+                self.bold_path != null or
+                self.fallback_paths.len > 0;
+        }
+    };
+
     font_size: f32 = 18.0,
     dpi_scale: f32 = 1.0,
     line_height: f32 = 1.0,
@@ -48,6 +72,7 @@ pub const FtRendererConfig = struct {
     italic_path: ?[]const u8 = null,
     bold_italic_path: ?[]const u8 = null,
     fallback_paths: []const []const u8 = &.{},
+    ui: UiFontConfig = .{},
 };
 
 // ── Style / discovery types ──────────────────────────────────────────────────

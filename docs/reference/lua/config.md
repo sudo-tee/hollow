@@ -81,6 +81,17 @@ hollow.config.set({
     italic_embolden = 0.5,
     bold_italic_embolden = 0.0,
     fallbacks = { "Segoe UI Symbol", "Noto Sans Symbols 2" },
+    ui = {                     -- or a family string, or false to inherit terminal font
+      family = "Segoe UI",
+      size = 13,               -- fixed across terminal zoom; omit to track fonts.size
+      line_height = 1.0,
+      regular = nil,           -- optional path or family override
+      bold = nil,
+      embolden = 0.0,
+      regular_embolden = nil,
+      bold_embolden = nil,
+      fallbacks = {},
+    },
   },
 })
 ```

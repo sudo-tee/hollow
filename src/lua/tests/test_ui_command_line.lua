@@ -295,6 +295,33 @@ describe("compact command line", function()
     assert.is_falsy(text():find("split_vertical", 1, true))
   end)
 
+  it(
+    "marks command line input and candidates as monospace while keeping hints in UI font",
+    function()
+      ui.command_line.open({ text = "split_" })
+      key("tab")
+      ui._layout_prepare(1000, 700, 7, 16, 10, 22)
+      local saw_prompt, saw_candidate, saw_hints = false, false, false
+      for _, node in ipairs(ui._layout_tree or {}) do
+        if node.kind == 2 then
+          if node.text == "Action > " then
+            assert.is_true(node.mono)
+            saw_prompt = true
+          elseif node.text and node.text:find("vertical", 1, true) then
+            assert.is_true(node.mono)
+            saw_candidate = true
+          elseif node.text and node.text:find("Enter", 1, true) then
+            assert.is_nil(node.mono)
+            saw_hints = true
+          end
+        end
+      end
+      assert.is_true(saw_prompt)
+      assert.is_true(saw_candidate)
+      assert.is_true(saw_hints)
+    end
+  )
+
   it("tolerates unavailable history storage", function()
     local host = require("hollow.state").get().host_api
     host.path_exists = function()

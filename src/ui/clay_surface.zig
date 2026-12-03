@@ -36,6 +36,7 @@ const Field = enum {
     hover_bg,
     hover_fg,
     bold,
+    mono,
     scroll,
     scroll_x,
     reveal_start,
@@ -216,6 +217,7 @@ pub const Surface = struct {
                 .hover_bg => node.hover_bg = colorAt(api, state, -1),
                 .hover_fg => node.hover_fg = colorAt(api, state, -1),
                 .bold => node.bold = api.to_boolean(state, -1) != 0,
+                .mono => node.mono = api.to_boolean(state, -1) != 0,
                 .scroll => node.scroll = api.to_boolean(state, -1) != 0,
                 .scroll_x => node.scroll_x = api.to_boolean(state, -1) != 0,
                 .reveal_start => node.reveal_start = api.to_boolean(state, -1) != 0,
@@ -255,6 +257,14 @@ pub const Surface = struct {
         self.debug = false;
     }
 
+    fn uiCellW(renderer: anytype) f32 {
+        return if (@hasField(@TypeOf(renderer.*), "ui_cell_w")) renderer.ui_cell_w else renderer.cell_w;
+    }
+
+    fn uiCellH(renderer: anytype) f32 {
+        return if (@hasField(@TypeOf(renderer.*), "ui_cell_h")) renderer.ui_cell_h else renderer.cell_h;
+    }
+
     fn prepareIndex(self: *Surface, runtime: *lua.Runtime, renderer: anytype, width: f32, height: f32, overlay_index: ?usize) void {
         if (self.runtime_generation != runtime.generation) {
             self.deinit();
@@ -276,13 +286,17 @@ pub const Surface = struct {
             self.click_len = 0;
             call(api, state, "_layout_click", self.click_id[0..len]);
         }
+        const ui_cw = uiCellW(renderer);
+        const ui_ch = uiCellH(renderer);
         api.get_field(state, ui_idx, if (overlay_index != null) "_layout_prepare_overlay" else "_layout_prepare");
         if (overlay_index) |index| api.push_number(state, @floatFromInt(index));
         api.push_number(state, width);
         api.push_number(state, height);
+        api.push_number(state, ui_cw);
+        api.push_number(state, ui_ch);
         api.push_number(state, renderer.cell_w);
         api.push_number(state, renderer.cell_h);
-        if (api.pcall(state, if (overlay_index != null) 5 else 4, 0, 0) != 0) {
+        if (api.pcall(state, if (overlay_index != null) 7 else 6, 0, 0) != 0) {
             self.active = false;
             self.keyboard_owner = 0;
             var error_len: usize = 0;
@@ -302,7 +316,7 @@ pub const Surface = struct {
         self.frame = std.mem.zeroes(c.HollowClayFrame);
         api.get_field(state, ui_idx, "_layout_frame");
         if (api.value_type(state, -1) == @backingInt(lua.LuaType.table)) {
-            self.frame = parseFrame(api, state, lua.absoluteIndex(api, state, -1), renderer.cell_w, renderer.cell_h);
+            self.frame = parseFrame(api, state, lua.absoluteIndex(api, state, -1), ui_cw, ui_ch);
         }
         lua.pop(api, state, 1);
         api.get_field(state, -1, "_layout_tree");
@@ -350,8 +364,18 @@ pub const Surface = struct {
 
     pub fn preRasterize(self: *Surface, renderer: anytype) void {
         for (self.nodes[0..self.len]) |node| {
-            if (node.text.length > 0) renderer.preRasterizeLabelFace(node.text.chars[0..@intCast(node.text.length)], if (node.bold) 1 else 0);
+            if (node.text.length == 0) continue;
+            const text = node.text.chars[0..@intCast(node.text.length)];
+            if (@hasDecl(@TypeOf(renderer.*), "preRasterizeLabelStyled")) {
+                renderer.preRasterizeLabelStyled(text, node.bold, node.mono);
+            } else {
+                renderer.preRasterizeLabelFace(text, if (node.bold) 1 else 0);
+            }
         }
+    }
+
+    pub fn setMeasureText(self: *Surface, fn_ptr: c.HollowClayMeasureTextFn, user_data: ?*anyopaque, font_generation: u32) void {
+        if (self.context) |ctx| c.hollow_clay_set_measure_text(ctx, fn_ptr, user_data, font_generation);
     }
 
     pub fn layout(self: *Surface, width: f32, height: f32, cell_w: f32, cell_h: f32, dt: f32) c.Clay_RenderCommandArray {
@@ -494,4 +518,86 @@ test "Clay snapshot parser reads border overrides alignment and sizing constrain
     try std.testing.expectEqual(@as(c_int, 2), clamped.text_align);
     try std.testing.expectEqual(@as(f32, 0), clamped.min_width);
     try std.testing.expectEqual(@as(f32, 0), clamped.max_height);
+    try std.testing.expect(!clamped.mono);
+
+    native.lua_settop(state, 0);
+    const mono_src = "return { kind = 2, text = 'abc', mono = true, bold = true }";
+    try std.testing.expectEqual(@as(c_int, 0), native.luaL_loadbuffer(state, mono_src.ptr, mono_src.len, "parser-test"));
+    try std.testing.expectEqual(@as(c_int, 0), native.lua_pcall(state, 0, 1, 0));
+    const mono_node = try surface.parseNode(api, state, 1);
+    try std.testing.expect(mono_node.mono);
+    try std.testing.expect(mono_node.bold);
+}
+
+test "Clay measure callback routes bold/mono flags and invalidates cache on font generation" {
+    const State = struct {
+        scale: f32 = 1.0,
+        calls: usize = 0,
+        fn measure(chars: [*c]const u8, length: i32, bold: bool, mono: bool, user_data: ?*anyopaque) callconv(.c) c.HollowClayTextMetrics {
+            _ = chars;
+            const st: *@This() = @ptrCast(@alignCast(user_data.?));
+            st.calls += 1;
+            const n: f32 = if (length > 0) @floatFromInt(length) else 0;
+            const char_w: f32 = if (mono) 10.0 else if (bold) 7.0 else 6.0;
+            return .{ .width = n * char_w * st.scale, .height = if (mono) 20.0 else 16.0 };
+        }
+    };
+
+    var surface: Surface = .{};
+    defer surface.deinit();
+    surface.context = c.hollow_clay_create();
+    try std.testing.expect(surface.context != null);
+
+    var root = std.mem.zeroes(c.HollowClayNode);
+    root.kind = 0;
+    root.children = 2;
+    root.id = .{ .chars = "root", .length = 4, .isStaticallyAllocated = true };
+
+    var ui_node = std.mem.zeroes(c.HollowClayNode);
+    ui_node.kind = 2;
+    ui_node.text = .{ .chars = "hello", .length = 5, .isStaticallyAllocated = true };
+    ui_node.wrap = c.CLAY_TEXT_WRAP_NONE;
+
+    var mono_node = std.mem.zeroes(c.HollowClayNode);
+    mono_node.kind = 2;
+    mono_node.text = .{ .chars = "hello", .length = 5, .isStaticallyAllocated = true };
+    mono_node.mono = true;
+    mono_node.wrap = c.CLAY_TEXT_WRAP_NONE;
+
+    surface.nodes[0] = root;
+    surface.nodes[1] = ui_node;
+    surface.nodes[2] = mono_node;
+    surface.len = 3;
+
+    var st: State = .{};
+    surface.setMeasureText(State.measure, &st, 1);
+    const cmds1 = surface.layout(400, 200, 6, 16, 0);
+    var ui_box: ?c.Clay_BoundingBox = null;
+    var mono_box: ?c.Clay_BoundingBox = null;
+    for (cmds1.internalArray[0..@intCast(cmds1.length)]) |cmd| {
+        if (cmd.commandType != c.CLAY_RENDER_COMMAND_TYPE_TEXT) continue;
+        if ((cmd.renderData.text.fontId & 2) != 0) {
+            mono_box = cmd.boundingBox;
+        } else {
+            ui_box = cmd.boundingBox;
+        }
+    }
+    try std.testing.expect(ui_box != null and mono_box != null);
+    try std.testing.expectApproxEqAbs(@as(f32, 30.0), ui_box.?.width, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 16.0), ui_box.?.height, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 50.0), mono_box.?.width, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 20.0), mono_box.?.height, 0.1);
+
+    // Changing scale with a bumped font_generation flushes Clay's text cache.
+    st.scale = 2.0;
+    surface.setMeasureText(State.measure, &st, 2);
+    const cmds2 = surface.layout(400, 200, 6, 16, 0);
+    var ui_box_scaled: ?c.Clay_BoundingBox = null;
+    for (cmds2.internalArray[0..@intCast(cmds2.length)]) |cmd| {
+        if (cmd.commandType == c.CLAY_RENDER_COMMAND_TYPE_TEXT and (cmd.renderData.text.fontId & 2) == 0) {
+            ui_box_scaled = cmd.boundingBox;
+        }
+    }
+    try std.testing.expect(ui_box_scaled != null);
+    try std.testing.expectApproxEqAbs(@as(f32, 60.0), ui_box_scaled.?.width, 0.1);
 }

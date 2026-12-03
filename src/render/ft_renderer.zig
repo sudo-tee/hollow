@@ -99,6 +99,12 @@ const ShapeResult = ft_types.ShapeResult;
 const GlyphCacheContext = ft_types.GlyphCacheContext;
 const ShapeCacheContext = ft_types.ShapeCacheContext;
 const PreparedCacheContext = ft_types.PreparedCacheContext;
+const UI_FACE_BASE = ft_types.UI_FACE_BASE;
+const UI_FACE_REGULAR = ft_types.UI_FACE_REGULAR;
+const UI_FACE_BOLD = ft_types.UI_FACE_BOLD;
+const UI_FALLBACK_BASE = ft_types.UI_FALLBACK_BASE;
+
+var next_font_generation: std.atomic.Value(u32) = .init(1);
 
 const isSynthesizedTerminalCodepoint = synth_glyphs.isSynthesizedTerminalCodepoint;
 const drawSynthesizedTerminalUtf8 = synth_glyphs.drawSynthesizedTerminalUtf8;
@@ -143,6 +149,27 @@ pub const FtRenderer = struct {
     hb_emoji: ?*ft.hb_font_t,
     emoji_face_index: u8,
     fallback_hb_fonts: []?*ft.hb_font_t,
+
+    // Optional dedicated UI font faces and HarfBuzz fonts.
+    has_ui_font: bool = false,
+    ui_bundled_owned: bool = false,
+    ui_face_regular: ?ft.FT_Face = null,
+    ui_face_bold: ?ft.FT_Face = null,
+    ui_face_nerd: ?ft.FT_Face = null,
+    ui_face_symbols_nerd: ?ft.FT_Face = null,
+    ui_face_symbols: ?ft.FT_Face = null,
+    ui_face_cjk: ?ft.FT_Face = null,
+    ui_face_emoji: ?ft.FT_Face = null,
+    ui_fallback_faces: []ft.FT_Face = &.{},
+    ui_hb_regular: ?*ft.hb_font_t = null,
+    ui_hb_bold: ?*ft.hb_font_t = null,
+    ui_hb_nerd: ?*ft.hb_font_t = null,
+    ui_hb_symbols_nerd: ?*ft.hb_font_t = null,
+    ui_hb_symbols: ?*ft.hb_font_t = null,
+    ui_hb_cjk: ?*ft.hb_font_t = null,
+    ui_hb_emoji: ?*ft.hb_font_t = null,
+    ui_emoji_face_index: u8 = 0,
+    ui_fallback_hb_fonts: []?*ft.hb_font_t = &.{},
 
     // HarfBuzz buffer (reused each cell)
     hb_buf: ?*ft.hb_buffer_t,
@@ -236,6 +263,11 @@ pub const FtRenderer = struct {
     cell_h: f32,
     ascender: f32,
     font_size_px: f32, // physical pixels = font_size * dpi_scale
+    ui_cell_w: f32,
+    ui_cell_h: f32,
+    ui_ascender: f32,
+    ui_font_size_px: f32,
+    font_generation: u32,
     dpi_scale: f32,
     padding_x: f32,
     padding_y: f32,
@@ -249,6 +281,9 @@ pub const FtRenderer = struct {
     bold_embolden: ?f32,
     italic_embolden: ?f32,
     bold_italic_embolden: ?f32,
+    ui_embolden: ?f32 = null,
+    ui_regular_embolden: ?f32 = null,
+    ui_bold_embolden: ?f32 = null,
 
     glyph_buf: [32]u8 = @splat(0),
     grapheme_buf: []u8 = &.{},
@@ -329,14 +364,15 @@ pub const FtRenderer = struct {
             if (face_emoji) |f| _ = ft.FT_Done_Face(f);
         }
 
-        const fallback_faces = try allocator.alloc(ft.FT_Face, cfg.fallback_paths.len);
+        const fb_count = @min(cfg.fallback_paths.len, 100);
+        const fallback_faces = try allocator.alloc(ft.FT_Face, fb_count);
         errdefer allocator.free(fallback_faces);
         var loaded_fallback_faces: usize = 0;
         errdefer {
             var i: usize = 0;
             while (i < loaded_fallback_faces) : (i += 1) _ = ft.FT_Done_Face(fallback_faces[i]);
         }
-        for (cfg.fallback_paths, 0..) |path, i| {
+        for (cfg.fallback_paths[0..fb_count], 0..) |path, i| {
             fallback_faces[i] = try loadFaceFromSpec(allocator, ft_lib, path, .regular, font_size_px);
             loaded_fallback_faces += 1;
         }
@@ -390,6 +426,119 @@ pub const FtRenderer = struct {
         std.log.info("ft_renderer: font_size={d:.1} dpi={d:.2} line_height={d:.2} cell={d:.1}x{d:.1} asc={d:.1}", .{
             cfg.font_size, cfg.dpi_scale, line_height, cell_w, cell_h, baseline_ascender,
         });
+
+        // ── Optional dedicated UI font faces & metrics ─────────────────────
+        const has_ui_font = cfg.ui.isDedicated();
+        const ui_font_size = if (cfg.ui.font_size) |sz| (if (std.math.isFinite(sz) and sz > 0.0) sz else cfg.font_size) else cfg.font_size;
+        const ui_font_size_px = ui_font_size * cfg.dpi_scale;
+        const ui_distinct_face = cfg.ui.family != null or cfg.ui.regular_path != null or cfg.ui.bold_path != null;
+        const ui_bundled_owned = has_ui_font and @abs(ui_font_size_px - font_size_px) > 0.01;
+
+        var ui_face_regular: ?ft.FT_Face = null;
+        var ui_face_bold: ?ft.FT_Face = null;
+        var ui_face_nerd: ?ft.FT_Face = null;
+        var ui_face_symbols_nerd: ?ft.FT_Face = null;
+        var ui_face_symbols: ?ft.FT_Face = null;
+        var ui_face_emoji: ?ft.FT_Face = null;
+        var ui_fallback_faces: []ft.FT_Face = &.{};
+        var loaded_ui_fallbacks: usize = 0;
+        var ui_hb_regular: ?*ft.hb_font_t = null;
+        var ui_hb_bold: ?*ft.hb_font_t = null;
+        var ui_hb_nerd: ?*ft.hb_font_t = null;
+        var ui_hb_symbols_nerd: ?*ft.hb_font_t = null;
+        var ui_hb_symbols: ?*ft.hb_font_t = null;
+        var ui_hb_emoji: ?*ft.hb_font_t = null;
+        var ui_fallback_hb_fonts: []?*ft.hb_font_t = &.{};
+        var loaded_ui_fallback_hb: usize = 0;
+
+        errdefer {
+            var i: usize = 0;
+            while (i < loaded_ui_fallback_hb) : (i += 1) {
+                if (ui_fallback_hb_fonts[i]) |font| ft.hb_font_destroy(font);
+            }
+            if (ui_fallback_hb_fonts.len > 0) allocator.free(ui_fallback_hb_fonts);
+            if (ui_hb_emoji) |f| ft.hb_font_destroy(f);
+            if (ui_hb_symbols) |f| ft.hb_font_destroy(f);
+            if (ui_hb_symbols_nerd) |f| ft.hb_font_destroy(f);
+            if (ui_hb_nerd) |f| ft.hb_font_destroy(f);
+            if (ui_hb_bold) |f| ft.hb_font_destroy(f);
+            if (ui_hb_regular) |f| ft.hb_font_destroy(f);
+            i = 0;
+            while (i < loaded_ui_fallbacks) : (i += 1) _ = ft.FT_Done_Face(ui_fallback_faces[i]);
+            if (ui_fallback_faces.len > 0) allocator.free(ui_fallback_faces);
+            if (ui_face_emoji) |f| _ = ft.FT_Done_Face(f);
+            if (ui_face_symbols) |f| _ = ft.FT_Done_Face(f);
+            if (ui_face_symbols_nerd) |f| _ = ft.FT_Done_Face(f);
+            if (ui_face_nerd) |f| _ = ft.FT_Done_Face(f);
+            if (ui_face_bold) |f| _ = ft.FT_Done_Face(f);
+            if (ui_face_regular) |f| _ = ft.FT_Done_Face(f);
+        }
+
+        var ui_cell_w = cell_w;
+        var ui_cell_h = cell_h;
+        var ui_ascender = baseline_ascender;
+        var ui_emoji_face_index: u8 = 0;
+
+        if (has_ui_font) {
+            const ui_family = cfg.ui.family orelse cfg.family;
+            const ui_reg_path = cfg.ui.regular_path orelse if (cfg.ui.family == null) cfg.regular_path else null;
+            const ui_bold_path = cfg.ui.bold_path orelse if (cfg.ui.family == null) cfg.bold_path else null;
+            ui_face_regular = try loadConfiguredFace(allocator, ft_lib, ui_family, ui_reg_path, .regular, fonts.regular, ui_font_size_px);
+            ui_face_bold = try loadConfiguredFace(allocator, ft_lib, ui_family, ui_bold_path, .bold, fonts.bold, ui_font_size_px);
+            ui_hb_regular = ft.hb_ft_font_create_referenced(ui_face_regular.?);
+            ui_hb_bold = ft.hb_ft_font_create_referenced(ui_face_bold.?);
+
+            const ui_fb_count = @min(cfg.ui.fallback_paths.len, 100);
+            if (ui_fb_count > 0) {
+                ui_fallback_faces = try allocator.alloc(ft.FT_Face, ui_fb_count);
+                for (cfg.ui.fallback_paths[0..ui_fb_count], 0..) |path, i| {
+                    ui_fallback_faces[i] = try loadFaceFromSpec(allocator, ft_lib, path, .regular, ui_font_size_px);
+                    loaded_ui_fallbacks += 1;
+                }
+                ui_fallback_hb_fonts = try allocator.alloc(?*ft.hb_font_t, ui_fb_count);
+                for (ui_fallback_faces, 0..) |face, i| {
+                    ui_fallback_hb_fonts[i] = ft.hb_ft_font_create_referenced(face);
+                    loaded_ui_fallback_hb += 1;
+                }
+            }
+
+            if (ui_bundled_owned) {
+                ui_face_nerd = try loadFace(ft_lib, fonts.nerd, ui_font_size_px);
+                ui_face_symbols_nerd = try loadFace(ft_lib, fonts.symbols_nerd, ui_font_size_px);
+                ui_face_symbols = try loadFace(ft_lib, fonts.symbols, ui_font_size_px);
+                ui_face_emoji = if (cfg.discover_system_emoji) discoverEmojiFont(allocator, ft_lib, ui_font_size_px) else null;
+                ui_hb_nerd = ft.hb_ft_font_create_referenced(ui_face_nerd.?);
+                ui_hb_symbols_nerd = ft.hb_ft_font_create_referenced(ui_face_symbols_nerd.?);
+                ui_hb_symbols = ft.hb_ft_font_create_referenced(ui_face_symbols.?);
+                ui_hb_emoji = if (ui_face_emoji) |f| ft.hb_ft_font_create_referenced(f) else null;
+                ui_emoji_face_index = @intCast(UI_FALLBACK_BASE + ui_fallback_faces.len + 1);
+            }
+
+            const ui_metrics = ui_face_regular.?.*.size.*.metrics;
+            const ui_raw_asc = @as(f32, @floatFromInt(ui_metrics.ascender)) / 64.0;
+            const ui_raw_desc = @as(f32, @floatFromInt(ui_metrics.descender)) / 64.0;
+            const ui_base_h = @max(@as(f32, 1.0), ui_raw_asc - ui_raw_desc);
+            const ui_line_height = if (cfg.ui.line_height) |lh|
+                (if (std.math.isFinite(lh) and lh > 0.0) lh else 1.0)
+            else if (ui_distinct_face)
+                @as(f32, 1.0)
+            else
+                line_height;
+            ui_cell_h = @max(@as(f32, 1.0), @ceil(ui_base_h * ui_line_height));
+            ui_ascender = ui_raw_asc + (ui_cell_h - ui_base_h) * 0.5;
+
+            var raw_ui_w: f32 = ui_font_size_px * 0.55;
+            if (ft.FT_Load_Char(ui_face_regular.?, '0', ft.FT_LOAD_NO_BITMAP) == 0 and ui_face_regular.?.*.glyph.*.advance.x > 0) {
+                raw_ui_w = @as(f32, @floatFromInt(ui_face_regular.?.*.glyph.*.advance.x)) / 64.0;
+            } else if (ft.FT_Load_Char(ui_face_regular.?, 'M', ft.FT_LOAD_NO_BITMAP) == 0 and ui_face_regular.?.*.glyph.*.advance.x > 0) {
+                raw_ui_w = @as(f32, @floatFromInt(ui_face_regular.?.*.glyph.*.advance.x)) / 64.0;
+            }
+            ui_cell_w = @max(@as(f32, 1.0), @round(raw_ui_w));
+
+            std.log.info("ft_renderer: ui_font size={d:.1} line_height={d:.2} family={s} cell={d:.1}x{d:.1} asc={d:.1}", .{
+                ui_font_size, ui_line_height, ui_family orelse "(bundled)", ui_cell_w, ui_cell_h, ui_ascender,
+            });
+        }
 
         // ── Atlas samplers (pages created after self is partially built) ──
         var smp_desc = std.mem.zeroes(c.sg_sampler_desc);
@@ -592,6 +741,25 @@ pub const FtRenderer = struct {
             .hb_emoji = hb_emoji,
             .emoji_face_index = emoji_face_index,
             .fallback_hb_fonts = fallback_hb_fonts,
+            .has_ui_font = has_ui_font,
+            .ui_bundled_owned = ui_bundled_owned,
+            .ui_face_regular = ui_face_regular,
+            .ui_face_bold = ui_face_bold,
+            .ui_face_nerd = ui_face_nerd,
+            .ui_face_symbols_nerd = ui_face_symbols_nerd,
+            .ui_face_symbols = ui_face_symbols,
+            .ui_face_cjk = null,
+            .ui_face_emoji = ui_face_emoji,
+            .ui_fallback_faces = ui_fallback_faces,
+            .ui_hb_regular = ui_hb_regular,
+            .ui_hb_bold = ui_hb_bold,
+            .ui_hb_nerd = ui_hb_nerd,
+            .ui_hb_symbols_nerd = ui_hb_symbols_nerd,
+            .ui_hb_symbols = ui_hb_symbols,
+            .ui_hb_cjk = null,
+            .ui_hb_emoji = ui_hb_emoji,
+            .ui_emoji_face_index = ui_emoji_face_index,
+            .ui_fallback_hb_fonts = ui_fallback_hb_fonts,
             .hb_buf = hb_buf,
             .atlas_smp = atlas_smp,
             .atlas_ui_smp = atlas_ui_smp,
@@ -612,6 +780,11 @@ pub const FtRenderer = struct {
             .cell_h = cell_h,
             .ascender = baseline_ascender,
             .font_size_px = font_size_px,
+            .ui_cell_w = ui_cell_w,
+            .ui_cell_h = ui_cell_h,
+            .ui_ascender = ui_ascender,
+            .ui_font_size_px = ui_font_size_px,
+            .font_generation = next_font_generation.fetchAdd(1, .monotonic),
             .dpi_scale = cfg.dpi_scale,
             .padding_x = cfg.padding_x * cfg.dpi_scale,
             .padding_y = cfg.padding_y * cfg.dpi_scale,
@@ -625,6 +798,9 @@ pub const FtRenderer = struct {
             .bold_embolden = cfg.bold_embolden,
             .italic_embolden = cfg.italic_embolden,
             .bold_italic_embolden = cfg.bold_italic_embolden,
+            .ui_embolden = cfg.ui.embolden,
+            .ui_regular_embolden = cfg.ui.regular_embolden,
+            .ui_bold_embolden = cfg.ui.bold_embolden,
             .glyph_shd = glyph_shd,
             .glyph_pip = glyph_pip,
             .glyph_pip_offscreen = glyph_pip_offscreen,
@@ -670,6 +846,91 @@ pub const FtRenderer = struct {
             }
         }
         std.log.info("ft_renderer: atlas warmup done ({d} glyphs cached)", .{self.glyph_cache.count()});
+    }
+
+    pub const LabelMetrics = struct {
+        width: f32,
+        height: f32,
+    };
+
+    const UiRun = struct {
+        text: []const u8,
+        raster_face_index: u8,
+    };
+
+    const UiRunIterator = struct {
+        renderer: *FtRenderer,
+        text: []const u8,
+        offset: usize = 0,
+        base_face_idx: u8,
+
+        fn next(self: *UiRunIterator) ?UiRun {
+            if (self.offset >= self.text.len) return null;
+            const start = self.offset;
+            const first = text_width.next(self.text[start..]) orelse return null;
+            const face_idx = self.renderer.selectShapeFont(first.text, self.base_face_idx).raster_face_index;
+            var end = start + first.len;
+            while (end < self.text.len) {
+                const cp = text_width.next(self.text[end..]) orelse break;
+                if (end - start + cp.len > 128) break;
+                const next_face = self.renderer.selectShapeFont(cp.text, self.base_face_idx).raster_face_index;
+                if (next_face != face_idx) break;
+                end += cp.len;
+            }
+            self.offset = end;
+            return .{ .text = self.text[start..end], .raster_face_index = face_idx };
+        }
+    };
+
+    pub inline fn usesUiFont(self: *const FtRenderer, mono: bool) bool {
+        return self.has_ui_font and !mono;
+    }
+
+    pub fn measureLabelStyled(self: *FtRenderer, text: []const u8, bold: bool, mono: bool) LabelMetrics {
+        if (!self.usesUiFont(mono)) {
+            return .{
+                .width = @as(f32, @floatFromInt(text_width.width(text))) * self.cell_w,
+                .height = self.cell_h,
+            };
+        }
+        if (text.len == 0) return .{ .width = 0, .height = self.ui_cell_h };
+        var width: f32 = 0;
+        var runs = UiRunIterator{
+            .renderer = self,
+            .text = text,
+            .base_face_idx = if (bold) UI_FACE_BOLD else UI_FACE_REGULAR,
+        };
+        while (runs.next()) |run| {
+            const shaped = self.getOrShape(run.text, run.raster_face_index) orelse {
+                width += @as(f32, @floatFromInt(text_width.width(run.text))) * self.ui_cell_w;
+                continue;
+            };
+            for (shaped.glyphs) |inst| width += inst.x_advance;
+        }
+        return .{ .width = width, .height = self.ui_cell_h };
+    }
+
+    pub fn measureUiLabel(self: *FtRenderer, text: []const u8, bold: bool) f32 {
+        return self.measureLabelStyled(text, bold, false).width;
+    }
+
+    pub fn preRasterizeLabelStyled(self: *FtRenderer, text: []const u8, bold: bool, mono: bool) void {
+        if (!self.usesUiFont(mono)) {
+            self.preRasterizeLabelFace(text, if (bold) 1 else 0);
+            return;
+        }
+        var runs = UiRunIterator{
+            .renderer = self,
+            .text = text,
+            .base_face_idx = if (bold) UI_FACE_BOLD else UI_FACE_REGULAR,
+        };
+        while (runs.next()) |run| {
+            self.preRasterize(run.text, run.raster_face_index, .ui);
+        }
+    }
+
+    pub fn preRasterizeUiLabel(self: *FtRenderer, text: []const u8, bold: bool) void {
+        self.preRasterizeLabelStyled(text, bold, false);
     }
 
     /// Pre-rasterize all glyphs in a UTF-8 string into the atlas without drawing.
@@ -746,6 +1007,68 @@ pub const FtRenderer = struct {
             }
         }
         return bounds;
+    }
+
+    pub fn labelInkStyled(self: *FtRenderer, text: []const u8, bold: bool, mono: bool) ?LabelInk {
+        if (!self.usesUiFont(mono)) {
+            return self.labelInk(text, if (bold) 1 else 0);
+        }
+        var bounds: ?LabelInk = null;
+        var pen: f32 = 0;
+        var runs = UiRunIterator{
+            .renderer = self,
+            .text = text,
+            .base_face_idx = if (bold) UI_FACE_BOLD else UI_FACE_REGULAR,
+        };
+        while (runs.next()) |run| {
+            const result = self.getOrShape(run.text, run.raster_face_index) orelse return null;
+            for (result.glyphs) |inst| {
+                defer pen += inst.x_advance;
+                const glyph = self.glyph_cache.get(.{
+                    .glyph_index = inst.glyph_id,
+                    .face_index = result.raster_face_index,
+                    .raster_mode = .ui,
+                }) orelse return null;
+                if (glyph.bw == 0 or glyph.bh == 0) continue;
+                const left = @round(pen + inst.x_offset + @as(f32, @floatFromInt(glyph.bear_x)));
+                const top = @round(self.ui_ascender - inst.y_offset - @as(f32, @floatFromInt(glyph.bear_y)));
+                LabelInk.include(&bounds, .{ .left = left, .right = left + @as(f32, @floatFromInt(glyph.bw)), .top = top, .bottom = top + @as(f32, @floatFromInt(glyph.bh)) });
+            }
+        }
+        return bounds;
+    }
+
+    pub fn drawLabelStyled(self: *FtRenderer, x: f32, y: f32, text: []const u8, r: u8, g: u8, b: u8, bold: bool, mono: bool) void {
+        if (!self.usesUiFont(mono)) {
+            self.drawLabelFace(x, y, text, r, g, b, if (bold) 1 else 0);
+            return;
+        }
+        if (text.len == 0) return;
+
+        c.sgl_load_pipeline(self.atlas_pip);
+        c.sgl_enable_texture();
+        self.sgl_bound_atlas = self.atlas_current_ui;
+        c.sgl_texture(self.atlas_pages[self.atlas_current_ui].view, self.atlas_ui_smp);
+        c.sgl_begin_quads();
+
+        const fg = ghostty.ColorRgb{ .r = r, .g = g, .b = b };
+        var px = x;
+        const py = @round(y);
+        var runs = UiRunIterator{
+            .renderer = self,
+            .text = text,
+            .base_face_idx = if (bold) UI_FACE_BOLD else UI_FACE_REGULAR,
+        };
+        while (runs.next()) |run| {
+            px += glyph_batch.batchUiRunSgl(self, px, py, run.text, run.raster_face_index, self.ui_ascender, fg);
+        }
+
+        c.sgl_end();
+        c.sgl_disable_texture();
+    }
+
+    pub fn drawUiLabel(self: *FtRenderer, x: f32, y: f32, text: []const u8, r: u8, g: u8, b: u8, bold: bool) void {
+        self.drawLabelStyled(x, y, text, r, g, b, bold, false);
     }
 
     /// Draw a UTF-8 string at absolute pixel position (x, y) using the atlas pipeline.
@@ -834,6 +1157,17 @@ pub const FtRenderer = struct {
         c.sg_destroy_pipeline(self.glyph_pip);
         c.sg_destroy_shader(self.glyph_shd);
         if (self.hb_buf) |buf| ft.hb_buffer_destroy(buf);
+        for (self.ui_fallback_hb_fonts) |maybe_font| {
+            if (maybe_font) |font| ft.hb_font_destroy(font);
+        }
+        if (self.ui_fallback_hb_fonts.len > 0) self.allocator.free(self.ui_fallback_hb_fonts);
+        if (self.ui_hb_emoji) |f| ft.hb_font_destroy(f);
+        if (self.ui_hb_cjk) |f| ft.hb_font_destroy(f);
+        if (self.ui_hb_symbols) |f| ft.hb_font_destroy(f);
+        if (self.ui_hb_symbols_nerd) |f| ft.hb_font_destroy(f);
+        if (self.ui_hb_nerd) |f| ft.hb_font_destroy(f);
+        if (self.ui_hb_bold) |f| ft.hb_font_destroy(f);
+        if (self.ui_hb_regular) |f| ft.hb_font_destroy(f);
         for (self.fallback_hb_fonts) |maybe_font| {
             if (maybe_font) |font| ft.hb_font_destroy(font);
         }
@@ -847,6 +1181,15 @@ pub const FtRenderer = struct {
         if (self.hb_italic) |f| ft.hb_font_destroy(f);
         if (self.hb_bold) |f| ft.hb_font_destroy(f);
         if (self.hb_regular) |f| ft.hb_font_destroy(f);
+        if (self.ui_face_cjk) |face| _ = ft.FT_Done_Face(face);
+        if (self.ui_face_symbols) |face| _ = ft.FT_Done_Face(face);
+        if (self.ui_face_symbols_nerd) |face| _ = ft.FT_Done_Face(face);
+        if (self.ui_face_nerd) |face| _ = ft.FT_Done_Face(face);
+        if (self.ui_face_emoji) |face| _ = ft.FT_Done_Face(face);
+        for (self.ui_fallback_faces) |face| _ = ft.FT_Done_Face(face);
+        if (self.ui_fallback_faces.len > 0) self.allocator.free(self.ui_fallback_faces);
+        if (self.ui_face_bold) |face| _ = ft.FT_Done_Face(face);
+        if (self.ui_face_regular) |face| _ = ft.FT_Done_Face(face);
         if (self.face_cjk) |face| _ = ft.FT_Done_Face(face);
         _ = ft.FT_Done_Face(self.face_symbols);
         _ = ft.FT_Done_Face(self.face_symbols_nerd);

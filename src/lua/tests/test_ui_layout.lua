@@ -952,6 +952,34 @@ describe("hierarchical Clay layout", function()
     assert.equals(0, clicks)
   end)
 
+  it(
+    "serializes font = 'mono' on text, label, and input nodes and rejects invalid values",
+    function()
+      local input_behavior = ui.text_input({ initial = "abc" })
+      layout.show(c.column({
+        c.text("ui default"),
+        c.text("ui explicit", nil, { font = "ui" }),
+        c.text("mono text", nil, { font = "mono" }),
+        c.label({ text = "mono label", font = "mono" }),
+        c.input({ id = "mono_in", behavior = input_behavior, font = "mono" }),
+      }))
+      local mono_by_text = {}
+      for _, node in ipairs(ui._layout_tree or {}) do
+        if node.kind == 2 then
+          mono_by_text[node.text] = node.mono
+        end
+      end
+      assert.is_nil(mono_by_text["ui default"])
+      assert.is_nil(mono_by_text["ui explicit"])
+      assert.is_true(mono_by_text["mono text"])
+      assert.is_true(mono_by_text["mono label"])
+      assert.is_true(mono_by_text["abc"])
+      assert.has_error(function()
+        layout.show(c.text("bad", nil, { font = "serif" }))
+      end)
+    end
+  )
+
   it("rejects duplicate IDs, invalid sizes and oversized trees atomically", function()
     layout.show(c.text("previous"))
     local previous = ui._layout_tree

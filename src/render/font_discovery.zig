@@ -648,9 +648,9 @@ fn styleMatchScore(face: ft.FT_Face, style_name: []const u8, style: RequestedFon
 
     return switch (style) {
         .regular => 220 - boolPenalty(bold) - boolPenalty(italic) + regularNameBonus(style_name),
-        .bold => 170 + boolBonus(bold) - boolPenalty(italic),
-        .italic => 170 - boolPenalty(bold) + boolBonus(italic),
-        .bold_italic => 120 + boolBonus(bold) + boolBonus(italic),
+        .bold => 170 + boolBonus(bold) - boolPenalty(italic) + boldNameBonus(style_name),
+        .italic => 170 - boolPenalty(bold) + boolBonus(italic) + regularNameBonus(style_name),
+        .bold_italic => 120 + boolBonus(bold) + boolBonus(italic) + boldNameBonus(style_name),
     };
 }
 
@@ -665,6 +665,16 @@ fn boolPenalty(value: bool) i32 {
 fn regularNameBonus(style_name: []const u8) i32 {
     if (style_name.len == 0) return 0;
     if (containsToken(style_name, "regular") or containsToken(style_name, "book") or containsToken(style_name, "roman")) return 20;
+    if (containsToken(style_name, "thin") or containsToken(style_name, "hairline") or containsToken(style_name, "light")) return -30;
+    if (containsToken(style_name, "black") or containsToken(style_name, "heavy")) return -30;
+    return 0;
+}
+
+fn boldNameBonus(style_name: []const u8) i32 {
+    if (style_name.len == 0) return 0;
+    if (containsToken(style_name, "semibold") or containsToken(style_name, "demibold")) return -10;
+    if (containsToken(style_name, "extrabold") or containsToken(style_name, "ultrabold") or containsToken(style_name, "black") or containsToken(style_name, "heavy")) return -15;
+    if (containsToken(style_name, "bold")) return 15;
     return 0;
 }
 
@@ -765,6 +775,35 @@ test "isIgnorableCodepoint: zero-width joiner and variation selectors" {
     try std.testing.expect(isIgnorableCodepoint(0x036F)); // last combining diacritic
     try std.testing.expect(!isIgnorableCodepoint(0x0041)); // 'A'
     try std.testing.expect(!isIgnorableCodepoint(0x0370)); // just past combining block
+}
+
+extern fn hollow_dwrite_score_font(weight: c_int, style: c_int, stretch: c_int, simulations: c_int, want_bold: c_int, want_italic: c_int) c_int;
+
+test "DirectWrite scoring prefers Regular (400) over Light/Semilight and Bold (700) over Semibold/Black" {
+    // Regular upright (want_bold=0, want_italic=0): 400 beats 350, 300, 500, 100, and simulated faces.
+    const reg = hollow_dwrite_score_font(400, 0, 5, 0, 0, 0);
+    const semilight = hollow_dwrite_score_font(350, 0, 5, 0, 0, 0);
+    const light = hollow_dwrite_score_font(300, 0, 5, 0, 0, 0);
+    const medium = hollow_dwrite_score_font(500, 0, 5, 0, 0, 0);
+    const thin = hollow_dwrite_score_font(100, 0, 5, 0, 0, 0);
+    const reg_condensed = hollow_dwrite_score_font(400, 0, 3, 0, 0, 0);
+    const reg_sim = hollow_dwrite_score_font(400, 0, 5, 1, 0, 0);
+    try std.testing.expect(reg > semilight);
+    try std.testing.expect(semilight > light);
+    try std.testing.expect(reg > medium);
+    try std.testing.expect(medium > light);
+    try std.testing.expect(light > thin);
+    try std.testing.expect(reg > reg_condensed);
+    try std.testing.expect(reg > reg_sim);
+
+    // Bold upright (want_bold=1, want_italic=0): 700 beats 600, 900, and synthetic bold.
+    const bold = hollow_dwrite_score_font(700, 0, 5, 0, 1, 0);
+    const semibold = hollow_dwrite_score_font(600, 0, 5, 0, 1, 0);
+    const black = hollow_dwrite_score_font(900, 0, 5, 0, 1, 0);
+    const bold_sim = hollow_dwrite_score_font(700, 0, 5, 1, 1, 0);
+    try std.testing.expect(bold > semibold);
+    try std.testing.expect(bold > black);
+    try std.testing.expect(bold > bold_sim);
 }
 
 test "firstRenderableCodepoint: skips ignorable codepoints" {

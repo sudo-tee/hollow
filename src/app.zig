@@ -321,6 +321,8 @@ pub const App = struct {
     logged_first_render_update: bool = false,
     cell_width_px: u32 = 8,
     cell_height_px: u32 = 16,
+    ui_cell_width_px: u32 = 8,
+    ui_cell_height_px: u32 = 16,
     pending_resize: bool = false,
     pending_width: u32 = 0,
     pending_height: u32 = 0,
@@ -1622,10 +1624,16 @@ pub const App = struct {
     }
 
     pub fn setCellSize(self: *App, cell_w: u32, cell_h: u32) void {
+        self.setCellSizes(cell_w, cell_h, cell_w, cell_h);
+    }
+
+    pub fn setCellSizes(self: *App, cell_w: u32, cell_h: u32, ui_cell_w: u32, ui_cell_h: u32) void {
         self.cell_width_px = @max(1, cell_w);
         self.cell_height_px = @max(1, cell_h);
+        self.ui_cell_width_px = @max(1, ui_cell_w);
+        self.ui_cell_height_px = @max(1, ui_cell_h);
         if (self.ghostty) |*runtime| self.resizeAllPanes(runtime, self.config.window_width, self.config.window_height, true, false, false);
-        std.log.info("app: cell_size updated cell={d}x{d}", .{ self.cell_width_px, self.cell_height_px });
+        std.log.info("app: cell_size updated cell={d}x{d} ui_cell={d}x{d}", .{ self.cell_width_px, self.cell_height_px, self.ui_cell_width_px, self.ui_cell_height_px });
     }
 
     pub fn resize(self: *App, pixel_width: u32, pixel_height: u32) void {
@@ -2243,6 +2251,8 @@ pub const App = struct {
         const old_window_height = self.config.window_height;
         const old_cell_width = self.cell_width_px;
         const old_cell_height = self.cell_height_px;
+        const old_ui_cell_width = self.ui_cell_width_px;
+        const old_ui_cell_height = self.ui_cell_height_px;
 
         self.config.deinit();
         self.config = Config.init(self.allocator);
@@ -2266,6 +2276,8 @@ pub const App = struct {
         if (old_window_height != 0) self.config.window_height = old_window_height;
         self.cell_width_px = @max(1, old_cell_width);
         self.cell_height_px = @max(1, old_cell_height);
+        self.ui_cell_width_px = @max(1, old_ui_cell_width);
+        self.ui_cell_height_px = @max(1, old_ui_cell_height);
 
         if (self.ghostty) |*runtime| {
             if (self.mux) |*mux| {
@@ -2363,7 +2375,7 @@ pub const App = struct {
 
     /// Height of the title strip above each docked pane; 0 when disabled.
     pub fn dockHeaderHeight(self: *const App) u32 {
-        return if (self.config.dock_header.enabled) self.cell_height_px else 0;
+        return if (self.config.dock_header.enabled) self.ui_cell_height_px else 0;
     }
 
     /// The active tab's region: the content area minus the visible docks.
@@ -2416,8 +2428,8 @@ pub const App = struct {
     pub fn sidebarReservedWidthPx(self: *App, sidebar: SidebarLayout) u32 {
         if (!sidebar.reserve or sidebar.width_cols == 0) return 0;
         const cols_u32 = std.math.cast(u32, sidebar.width_cols) orelse std.math.maxInt(u32);
-        const base = cols_u32 * self.cell_width_px;
-        return @min(self.config.window_width, base + self.cell_width_px);
+        const base = cols_u32 * self.ui_cell_width_px;
+        return @min(self.config.window_width, base + self.ui_cell_width_px);
     }
 
     pub fn activeTitle(self: *App) []const u8 {
@@ -2440,7 +2452,7 @@ pub const App = struct {
         if (!self.shouldShowTopBar()) return 0;
         if (self.topBarLayout()) |layout| return layout.height_px;
         if (self.config.top_bar_height > 0) return self.config.top_bar_height;
-        return (self.cell_height_px * 3 / 2 + 1) & ~@as(u32, 1);
+        return (self.ui_cell_height_px * 3 / 2 + 1) & ~@as(u32, 1);
     }
 
     pub fn shouldShowTopBar(self: *App) bool {

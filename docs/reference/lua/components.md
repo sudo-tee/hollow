@@ -40,7 +40,8 @@ serialized nodes. Backgrounds and click targets on text need a container.
 - **`row` / `column`** — one node. Use `c.row({ width = "grow", child })` or
   the compatible `c.row({ child }, { width = "grow" })` form.
 - **`text`** — one node. Accepts `(value, style, opts)` or
-  `{ text = value, style = style, wrap = "none" }`.
+  `{ text = value, style = style, wrap = "none", font = "ui" }`.
+  Pass `font = "mono"` on `text`, `label`, or `input` to render with the terminal monospace font when a dedicated `fonts.ui` font is configured.
 - **`spacer()`** — one growing-width node.
 - **`gap(n)`** — one fixed-width node; use `gap({ height = n })` vertically.
 - **`stack`** — one node. `direction` is `"row"` or `"column"`; `divided`

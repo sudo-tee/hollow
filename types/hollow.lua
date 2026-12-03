@@ -391,6 +391,17 @@
 ---@field has fun(family: string, style?: string): boolean
 ---@field pick fun(candidates: string[], style?: string): string|nil
 
+---@class HollowUiFontConfig
+---@field size? number Dedicated UI font size in points (stays fixed across terminal zoom; omitted tracks `fonts.size`).
+---@field line_height? number UI line height multiplier (defaults to `1.0` when a distinct UI font is set).
+---@field embolden? number Synthetic weight boost for UI glyphs.
+---@field regular_embolden? number
+---@field bold_embolden? number
+---@field family? string Installed font family name for UI chrome.
+---@field regular? string Path or family name for the regular UI face.
+---@field bold? string Path or family name for the bold UI face.
+---@field fallbacks? string[] Extra fallback font paths or family names for UI text.
+
 ---@class HollowFontsConfig
 ---@field size number
 ---@field line_height? number
@@ -410,6 +421,7 @@
 ---@field italic? string
 ---@field bold_italic? string
 ---@field fallbacks? string[]
+---@field ui? HollowUiFontConfig|string|false Dedicated GUI font configuration (family string, table, or `false` to inherit the terminal font).
 
 ---@class HollowCursorTrailConfig
 ---@field decay? integer
@@ -2683,6 +2695,7 @@ local workspace = {}
 ---@class HollowUiLayoutTextOptions
 ---@field wrap? 'words'|'newlines'|'none'
 ---@field text_align? 'left'|'center'|'right'|0|1|2
+---@field font? 'ui'|'mono' Font family role; defaults to `'ui'`, set `'mono'` to use the terminal monospace font.
 
 ---@class HollowUiLayoutNode: HollowUiLayoutOptions, HollowUiLayoutTextOptions
 ---@field kind integer
@@ -2748,6 +2761,7 @@ local workspace = {}
 ---@field boxed? boolean Defaults to true.
 ---@field focusable? boolean Tab and clicks focus the field; defaults to true.
 ---@field focused? boolean Caret look: solid when true, hollow when false. Defaults to solid only while a focusable field has keyboard focus in a focused surface.
+---@field font? 'ui'|'mono' Font family role for input text; defaults to `'ui'`.
 
 ---@class HollowUiTabComponentItem
 ---@field id string
@@ -2922,8 +2936,10 @@ local workspace = {}
 ---@field metrics? table<string, { width: number, height: number }> Latest measured overlay viewport dimensions by local ID. Read-only; changes invalidate the surface.
 ---@field width? number Host window width in pixels.
 ---@field height? number Host window height in pixels.
----@field cell_w? number Existing renderer cell width.
----@field cell_h? number Existing renderer cell height.
+---@field cell_w? number UI font cell width (1ch).
+---@field cell_h? number UI font line height.
+---@field mono_cell_w? number Terminal monospace cell width.
+---@field mono_cell_h? number Terminal monospace line height.
 ---@field focus_id? string Local ID of the keyboard-focused control, if any.
 
 ---@class HollowUiLayoutSurfaceOptions

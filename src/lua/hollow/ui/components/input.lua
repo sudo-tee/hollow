@@ -39,7 +39,8 @@ return function(value)
   local theme, ctx = props.theme(options), props.ctx(options)
   local boxed = options.boxed ~= false
   local prefix = options.id or "input"
-  local cell_h = props.cell_h(ctx)
+  local font = options.font
+  local cell_h = font == "mono" and props.mono_cell_h(ctx) or props.cell_h(ctx)
   -- A focusable field only takes keys while focused (and its pane is), so show
   -- a hollow caret otherwise; widget-routed fields pass `focused = true`.
   local focused = options.focused
@@ -51,7 +52,7 @@ return function(value)
   local runs = {}
   local function add_run(index, span)
     local style = explicit and shared.resolve_tokens(span.style, theme) or span.style
-    local run = c.column({ c.text(span.text, style, { wrap = "none" }) }, {
+    local run = c.column({ c.text(span.text, style, { wrap = "none", font = font }) }, {
       id = index == 2 and (prefix .. ":caret") or nil,
       height = cell_h,
       style = style,

@@ -222,10 +222,11 @@ local function promote()
 end
 
 local function render(theme, _, ctx)
-  local h, muted = props.cell_h(ctx), { fg = theme.muted or theme.fg }
+  local h, mono_h, muted =
+    props.cell_h(ctx), props.mono_cell_h(ctx), { fg = theme.muted or theme.fg }
   local menu, rows = {}, 0
   if completion.menu then
-    menu, rows = view.candidate_rows(completion.menu, theme, h, muted, completion, "cmdline")
+    menu, rows = view.candidate_rows(completion.menu, theme, mono_h, muted, completion, "cmdline")
   end
   local hint
   if lua_mode() then
@@ -250,7 +251,7 @@ local function render(theme, _, ctx)
         return view.input_line(
           line,
           theme,
-          h,
+          mono_h,
           editor,
           "cmdline",
           lua_mode() and "Lua > " or "Action > "
@@ -259,7 +260,7 @@ local function render(theme, _, ctx)
       {
         id = "cmdline:input",
         width = "grow",
-        height = input_rows * h,
+        height = input_rows * mono_h,
         scroll = true,
         scroll_x = true,
         reveal = "cmdline:caret",
@@ -280,7 +281,7 @@ local function render(theme, _, ctx)
       { "Ctrl+R", "REPL" },
     }),
   }, { width = "grow", height = "grow" }),
-    (rows + assist + input_rows + 1) * h
+    (rows + input_rows) * mono_h + (assist + 1) * h
 end
 
 function M.open(opts)

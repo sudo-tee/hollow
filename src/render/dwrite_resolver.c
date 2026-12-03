@@ -1,5 +1,47 @@
 #include "dwrite_resolver.h"
 
+int hollow_dwrite_score_font(int weight, int style, int stretch, int simulations, int want_bold, int want_italic) {
+    const int target_weight = want_bold ? 700 : 400;
+    int weight_diff = weight - target_weight;
+    if (weight_diff < 0) weight_diff = -weight_diff;
+    if (weight_diff > 1000) weight_diff = 1000;
+
+    int score = 0;
+
+    // Style match: DWRITE_FONT_STYLE_NORMAL=0, OBLIQUE=1, ITALIC=2.
+    if (want_italic) {
+        if (style == 2) score += 4000;
+        else if (style == 1) score += 3800;
+    } else {
+        if (style == 0) score += 4000;
+    }
+
+    // Weight polarity + distance to target weight (400 Regular / 700 Bold).
+    if (want_bold) {
+        if (weight >= 600) score += 2000;
+    } else {
+        if (weight <= 500) score += 2000;
+        if (weight >= 400) score += 5;
+    }
+    score += 1000 - weight_diff;
+
+    // Prefer DWRITE_FONT_STRETCH_NORMAL (5) over condensed/expanded variants.
+    if (stretch > 0) {
+        int stretch_diff = stretch - 5;
+        if (stretch_diff < 0) stretch_diff = -stretch_diff;
+        if (stretch_diff > 9) stretch_diff = 9;
+        score += 200 - stretch_diff * 20;
+    }
+
+    // Prefer real faces over DirectWrite synthetic simulations (FreeType loads the
+    // raw font file without applying DirectWrite simulation flags).
+    if (simulations == 0) {
+        score += 500;
+    }
+
+    return score;
+}
+
 #ifdef _WIN32
 
 #define COBJMACROS
@@ -48,7 +90,7 @@ int hollow_dwrite_match_font(const char *family_utf8, int want_bold, int want_it
     UINT32 family_index = 0;
     BOOL family_exists = FALSE;
     UINT32 family_count = 0;
-    UINT32 best_score = 0;
+    int best_score = -1;
     UINT32 best_font_index = UINT32_MAX;
     wchar_t family_utf16[256];
 
@@ -85,26 +127,20 @@ int hollow_dwrite_match_font(const char *family_utf8, int want_bold, int want_it
         family_count = IDWriteFontFamily_GetFontCount(family);
         for (UINT32 i = 0; i < family_count; ++i) {
             IDWriteFont *font = NULL;
-            UINT32 score = 0;
             DWRITE_FONT_WEIGHT weight;
             DWRITE_FONT_STYLE style;
+            DWRITE_FONT_STRETCH stretch;
+            DWRITE_FONT_SIMULATIONS simulations;
+            int score;
             hr = IDWriteFontFamily_GetFont(family, i, &font);
             if (FAILED(hr) || !font) continue;
 
             weight = IDWriteFont_GetWeight(font);
             style = IDWriteFont_GetStyle(font);
+            stretch = IDWriteFont_GetStretch(font);
+            simulations = IDWriteFont_GetSimulations(font);
 
-            if (want_bold) {
-                score += (weight >= DWRITE_FONT_WEIGHT_SEMI_BOLD) ? 10 : 0;
-            } else {
-                score += (weight <= DWRITE_FONT_WEIGHT_MEDIUM) ? 10 : 0;
-            }
-            if (want_italic) {
-                score += (style == DWRITE_FONT_STYLE_ITALIC || style == DWRITE_FONT_STYLE_OBLIQUE) ? 10 : 0;
-            } else {
-                score += (style == DWRITE_FONT_STYLE_NORMAL) ? 10 : 0;
-            }
-
+            score = hollow_dwrite_score_font((int)weight, (int)style, (int)stretch, (int)simulations, want_bold, want_italic);
             if (best_font_index == UINT32_MAX || score > best_score) {
                 best_score = score;
                 best_font_index = i;

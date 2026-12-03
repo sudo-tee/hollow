@@ -59,11 +59,14 @@
     {
       "fg": "#8fbcdf",
       "kind": 2,
-      "text": "> "
+      "mono": true,
+      "text": "> ",
+      "wrap": 2
     },
     {
       "fg": "#d8dee9",
       "kind": 2,
+      "mono": true,
       "text": "",
       "wrap": 2
     },
@@ -78,12 +81,14 @@
     {
       "fg": "#1f2430",
       "kind": 2,
+      "mono": true,
       "text": " ",
       "wrap": 2
     },
     {
       "fg": "#d8dee9",
       "kind": 2,
+      "mono": true,
       "text": "",
       "wrap": 2
     },
@@ -161,6 +166,7 @@
       "bold": true,
       "fg": "#8fbcdf",
       "kind": 2,
+      "mono": true,
       "text": "hollow.config.",
       "wrap": 2
     },
@@ -170,6 +176,7 @@
     {
       "fg": "#81a1c1",
       "kind": 2,
+      "mono": true,
       "text": "1/5 matches",
       "wrap": 2
     },
@@ -185,6 +192,7 @@
     {
       "fg": "#8fbcdf",
       "kind": 2,
+      "mono": true,
       "text": "▌ ",
       "wrap": 2
     },
@@ -192,6 +200,7 @@
       "bold": true,
       "fg": "#d8dee9",
       "kind": 2,
+      "mono": true,
       "text": "get",
       "wrap": 2
     },
@@ -201,6 +210,7 @@
     {
       "fg": "#81a1c1",
       "kind": 2,
+      "mono": true,
       "text": "fn",
       "wrap": 2
     },
@@ -215,12 +225,14 @@
     {
       "fg": "#8fbcdf",
       "kind": 2,
+      "mono": true,
       "text": "  ",
       "wrap": 2
     },
     {
       "fg": "#d8dee9",
       "kind": 2,
+      "mono": true,
       "text": "populate_wsl_domains",
       "wrap": 2
     },
@@ -230,6 +242,7 @@
     {
       "fg": "#81a1c1",
       "kind": 2,
+      "mono": true,
       "text": "fn",
       "wrap": 2
     },
@@ -244,12 +257,14 @@
     {
       "fg": "#8fbcdf",
       "kind": 2,
+      "mono": true,
       "text": "  ",
       "wrap": 2
     },
     {
       "fg": "#d8dee9",
       "kind": 2,
+      "mono": true,
       "text": "reload",
       "wrap": 2
     },
@@ -259,6 +274,7 @@
     {
       "fg": "#81a1c1",
       "kind": 2,
+      "mono": true,
       "text": "fn",
       "wrap": 2
     },
@@ -273,12 +289,14 @@
     {
       "fg": "#8fbcdf",
       "kind": 2,
+      "mono": true,
       "text": "  ",
       "wrap": 2
     },
     {
       "fg": "#d8dee9",
       "kind": 2,
+      "mono": true,
       "text": "set",
       "wrap": 2
     },
@@ -288,6 +306,7 @@
     {
       "fg": "#81a1c1",
       "kind": 2,
+      "mono": true,
       "text": "fn",
       "wrap": 2
     },
@@ -302,12 +321,14 @@
     {
       "fg": "#8fbcdf",
       "kind": 2,
+      "mono": true,
       "text": "  ",
       "wrap": 2
     },
     {
       "fg": "#d8dee9",
       "kind": 2,
+      "mono": true,
       "text": "snapshot",
       "wrap": 2
     },
@@ -317,12 +338,14 @@
     {
       "fg": "#81a1c1",
       "kind": 2,
+      "mono": true,
       "text": "fn",
       "wrap": 2
     },
     {
       "fg": "#8fbcdf",
       "kind": 2,
+      "mono": true,
       "text": "hollow.config.get(key: string): any",
       "wrap": 2
     },
@@ -344,11 +367,14 @@
     {
       "fg": "#8fbcdf",
       "kind": 2,
-      "text": "> "
+      "mono": true,
+      "text": "> ",
+      "wrap": 2
     },
     {
       "fg": "#d8dee9",
       "kind": 2,
+      "mono": true,
       "text": "hollow.config.",
       "wrap": 2
     },
@@ -363,12 +389,14 @@
     {
       "fg": "#1f2430",
       "kind": 2,
+      "mono": true,
       "text": " ",
       "wrap": 2
     },
     {
       "fg": "#d8dee9",
       "kind": 2,
+      "mono": true,
       "text": "",
       "wrap": 2
     },

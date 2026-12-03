@@ -8,6 +8,9 @@ struct HollowClay {
     void *memory;
     int32_t elements;
     float cell_w, cell_h;
+    HollowClayMeasureTextFn measure_fn;
+    void *measure_user_data;
+    uint32_t font_generation;
     bool failed, debug, debug_closed, pointer_down;
     int pressed_index_plus_one;
     Clay_Color pressed_ink;
@@ -28,11 +31,18 @@ static void on_error(Clay_ErrorData error) {
 
 static Clay_Dimensions measure(Clay_StringSlice text, Clay_TextElementConfig *config, void *data) {
     HollowClay *surface = data;
-    size_t columns = hollow_text_width(text.chars, (size_t)text.length);
+    bool bold = (config->fontId & 1) != 0;
+    bool mono = (config->fontId & 2) != 0;
+    uint16_t ink_code = (uint16_t)(config->fontId >> 2);
     // Including the extra width in the font ID also keys Clay's text cache.
-    const HollowClayNode *ink = config->fontId >= 2 ? config->userData : NULL;
+    const HollowClayNode *ink = ink_code > 0 ? config->userData : NULL;
     float extra = ink && text.chars == ink->text.chars && text.length == ink->text.length
-        ? (config->fontId - 2) / 2 : 0;
+        ? (float)(ink_code - 1) : 0.0f;
+    if (surface->measure_fn) {
+        HollowClayTextMetrics m = surface->measure_fn(text.chars, text.length, bold, mono, surface->measure_user_data);
+        return (Clay_Dimensions){ m.width + extra, m.height };
+    }
+    size_t columns = hollow_text_width(text.chars, (size_t)text.length);
     return (Clay_Dimensions){ columns * surface->cell_w + extra, surface->cell_h };
 }
 
@@ -110,10 +120,12 @@ static void declare_node(HollowClayNode *nodes, int count, int *cursor, int dept
     int index = (*cursor)++;
     HollowClayNode *node = &nodes[index];
     if (node->kind == 2) {
+        uint16_t font_id = (uint16_t)((node->bold ? 1 : 0) | (node->mono ? 2 : 0)
+            | (node->center_ink ? ((1 + node->ink_extra) << 2) : 0));
         CLAY_TEXT(node->text, { .textColor = hover_fg.a ? hover_fg : node->fg,
             .userData = node->center_ink ? node : NULL,
-            .fontId = (node->bold ? 1 : 0) + (node->center_ink ? 2 + 2 * node->ink_extra : 0),
-            .fontSize = (uint16_t)surface->cell_h, .lineHeight = (uint16_t)surface->cell_h,
+            .fontId = font_id,
+            .fontSize = (uint16_t)surface->cell_h, .lineHeight = 0,
             .textAlignment = node->text_align == 1 ? CLAY_TEXT_ALIGN_CENTER : (node->text_align == 2 ? CLAY_TEXT_ALIGN_RIGHT : CLAY_TEXT_ALIGN_LEFT),
             .wrapMode = (Clay_TextElementConfigWrapMode)node->wrap });
         return;
@@ -303,6 +315,21 @@ void hollow_clay_set_pointer_down(HollowClay *surface, bool down) { surface->poi
 void hollow_clay_set_pressed(HollowClay *surface, int index, Clay_Color ink) {
     surface->pressed_index_plus_one = index + 1;
     surface->pressed_ink = ink;
+}
+
+void hollow_clay_set_measure_text(HollowClay *surface,
+    HollowClayMeasureTextFn fn, void *user_data, uint32_t font_generation) {
+    if (!surface) return;
+    bool changed = surface->measure_fn != fn || surface->font_generation != font_generation;
+    surface->measure_fn = fn;
+    surface->measure_user_data = user_data;
+    surface->font_generation = font_generation;
+    if (changed && surface->context) {
+        Clay_Context *previous = Clay_GetCurrentContext();
+        Clay_SetCurrentContext(surface->context);
+        Clay_ResetMeasureTextCache();
+        Clay_SetCurrentContext(previous);
+    }
 }
 
 Clay_ElementData hollow_clay_bounds(HollowClay *surface, HollowClayNode *nodes, int index) {

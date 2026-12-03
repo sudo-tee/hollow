@@ -5887,8 +5887,6 @@ fn luaStringField(api: Api, state: *State, table_idx: c_int, field: [*:0]const u
 }
 
 fn applyFontsTable(cfg: *config.Config, api: Api, state: *State, table_idx: c_int) !void {
-    cfg.clearFontFallbacks();
-
     api.push_nil(state);
     while (api.next(state, table_idx) != 0) {
         defer pop(api, state, 1);
@@ -5899,8 +5897,29 @@ fn applyFontsTable(cfg: *config.Config, api: Api, state: *State, table_idx: c_in
         const value_type: LuaType = @fromBackingInt(@intCast(api.value_type(state, -1)));
 
         if (std.mem.eql(u8, key, "fallbacks") and value_type == .table) {
+            cfg.clearFontFallbacks();
             const fallbacks_idx = absoluteIndex(api, state, -1);
             try applyFontFallbacksTable(cfg, api, state, fallbacks_idx);
+            continue;
+        }
+
+        if (std.mem.eql(u8, key, "ui")) {
+            if (value_type == .boolean) {
+                if (api.to_boolean(state, -1) == 0) cfg.clearUiFont();
+                continue;
+            }
+            if (value_type == .string) {
+                var value_len: usize = 0;
+                const value_ptr = api.to_lstring(state, -1, &value_len) orelse continue;
+                cfg.clearUiFont();
+                if (value_len > 0) try cfg.setUiFontFamily(value_ptr[0..value_len]);
+                continue;
+            }
+            if (value_type == .table) {
+                const ui_idx = absoluteIndex(api, state, -1);
+                try applyUiFontTable(cfg, api, state, ui_idx);
+                continue;
+            }
             continue;
         }
 
@@ -6010,6 +6029,82 @@ fn applyFontFallbacksTable(cfg: *config.Config, api: Api, state: *State, table_i
         var value_len: usize = 0;
         const value_ptr = api.to_lstring(state, -1, &value_len) orelse continue;
         try cfg.addFontFallback(value_ptr[0..value_len]);
+    }
+}
+
+fn applyUiFontFallbacksTable(cfg: *config.Config, api: Api, state: *State, table_idx: c_int) !void {
+    api.push_nil(state);
+    while (api.next(state, table_idx) != 0) {
+        defer pop(api, state, 1);
+        if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, -1)))) != .string) continue;
+
+        var value_len: usize = 0;
+        const value_ptr = api.to_lstring(state, -1, &value_len) orelse continue;
+        try cfg.addUiFontFallback(value_ptr[0..value_len]);
+    }
+}
+
+fn applyUiFontTable(cfg: *config.Config, api: Api, state: *State, table_idx: c_int) !void {
+    api.push_nil(state);
+    while (api.next(state, table_idx) != 0) {
+        defer pop(api, state, 1);
+
+        if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, -2)))) != .string) continue;
+        var key_len: usize = 0;
+        const key_ptr = api.to_lstring(state, -2, &key_len) orelse continue;
+        const key = key_ptr[0..key_len];
+        const value_type: LuaType = @fromBackingInt(@intCast(api.value_type(state, -1)));
+
+        if (std.mem.eql(u8, key, "fallbacks") and value_type == .table) {
+            cfg.clearUiFontFallbacks();
+            const fallbacks_idx = absoluteIndex(api, state, -1);
+            try applyUiFontFallbacksTable(cfg, api, state, fallbacks_idx);
+            continue;
+        }
+
+        if (value_type == .string) {
+            var value_len: usize = 0;
+            const value_ptr = api.to_lstring(state, -1, &value_len) orelse continue;
+            const value = value_ptr[0..value_len];
+
+            if (std.mem.eql(u8, key, "family")) {
+                try cfg.setUiFontFamily(value);
+                continue;
+            }
+            if (std.mem.eql(u8, key, "regular")) {
+                try cfg.setUiFontRegular(value);
+                continue;
+            }
+            if (std.mem.eql(u8, key, "bold")) {
+                try cfg.setUiFontBold(value);
+                continue;
+            }
+        }
+
+        if (value_type == .number) {
+            const value = api.to_number(state, -1);
+            if (!std.math.isFinite(value)) continue;
+            if (std.mem.eql(u8, key, "size")) {
+                if (value > 0) cfg.setUiFontSize(@floatCast(value));
+                continue;
+            }
+            if (std.mem.eql(u8, key, "line_height")) {
+                if (value > 0) cfg.setUiFontLineHeight(@floatCast(value));
+                continue;
+            }
+            if (std.mem.eql(u8, key, "embolden")) {
+                cfg.setUiFontEmbolden(@floatCast(value));
+                continue;
+            }
+            if (std.mem.eql(u8, key, "regular_embolden")) {
+                cfg.setUiFontRegularEmbolden(@floatCast(value));
+                continue;
+            }
+            if (std.mem.eql(u8, key, "bold_embolden")) {
+                cfg.setUiFontBoldEmbolden(@floatCast(value));
+                continue;
+            }
+        }
     }
 }
 
@@ -9485,6 +9580,67 @@ test "set_config parses and removes a background overlay" {
     try runtime.runString("host_api.set_config({ background = { overlay = false } })");
     try std.testing.expect(cfg.background.overlay_color == null);
     try std.testing.expect(!cfg.background.translucentCells());
+}
+
+test "set_config parses fonts.ui shorthand, table, partial zoom preservation, and false reset" {
+    var cfg = config.Config.init(std.testing.allocator);
+    defer cfg.deinit();
+    var runtime = try Runtime.init(std.testing.allocator, &cfg);
+    defer runtime.deinit();
+
+    try runtime.runString(
+        \\host_api.set_config({
+        \\  fonts = {
+        \\    size = 16,
+        \\    fallbacks = { 'Noto Sans' },
+        \\    ui = 'Segoe UI',
+        \\  },
+        \\})
+    );
+    try std.testing.expectEqual(@as(f32, 16), cfg.fonts.size);
+    try std.testing.expectEqual(@as(usize, 1), cfg.fonts.fallback_paths.items.len);
+    try std.testing.expectEqualStrings("Segoe UI", cfg.fonts.ui.family.?);
+    try std.testing.expect(cfg.fonts.ui.size == null);
+
+    try runtime.runString(
+        \\host_api.set_config({
+        \\  fonts = {
+        \\    ui = {
+        \\      family = 'Inter',
+        \\      size = 13,
+        \\      line_height = 1.15,
+        \\      regular = '/tmp/inter-reg.ttf',
+        \\      bold = '/tmp/inter-bold.ttf',
+        \\      embolden = 0.2,
+        \\      regular_embolden = 0.1,
+        \\      bold_embolden = 0.3,
+        \\      fallbacks = { 'Symbols Nerd Font' },
+        \\    },
+        \\  },
+        \\})
+    );
+    try std.testing.expectEqualStrings("Inter", cfg.fonts.ui.family.?);
+    try std.testing.expectEqual(@as(f32, 13), cfg.fonts.ui.size.?);
+    try std.testing.expectEqual(@as(f32, 1.15), cfg.fonts.ui.line_height.?);
+    try std.testing.expectEqualStrings("/tmp/inter-reg.ttf", cfg.fonts.ui.regular.?);
+    try std.testing.expectEqualStrings("/tmp/inter-bold.ttf", cfg.fonts.ui.bold.?);
+    try std.testing.expectEqual(@as(f32, 0.2), cfg.fonts.ui.embolden.?);
+    try std.testing.expectEqual(@as(f32, 0.1), cfg.fonts.ui.regular_embolden.?);
+    try std.testing.expectEqual(@as(f32, 0.3), cfg.fonts.ui.bold_embolden.?);
+    try std.testing.expectEqual(@as(usize, 1), cfg.fonts.ui.fallback_paths.items.len);
+    try std.testing.expectEqualStrings("Symbols Nerd Font", cfg.fonts.ui.fallback_paths.items[0]);
+
+    // Terminal zoom sends a partial fonts.size table; UI font and fallbacks stay intact.
+    try runtime.runString("host_api.set_config({ fonts = { size = 22 } })");
+    try std.testing.expectEqual(@as(f32, 22), cfg.fonts.size);
+    try std.testing.expectEqual(@as(usize, 1), cfg.fonts.fallback_paths.items.len);
+    try std.testing.expectEqualStrings("Inter", cfg.fonts.ui.family.?);
+    try std.testing.expectEqual(@as(f32, 13), cfg.fonts.ui.size.?);
+
+    try runtime.runString("host_api.set_config({ fonts = { ui = false } })");
+    try std.testing.expect(cfg.fonts.ui.family == null);
+    try std.testing.expect(cfg.fonts.ui.size == null);
+    try std.testing.expectEqual(@as(usize, 0), cfg.fonts.ui.fallback_paths.items.len);
 }
 
 test "set_config parses cursor defaults and preserves partial updates" {

@@ -315,6 +315,11 @@ pub const GridDebug = struct {
         }
     }
 
+    pub fn setMeasureText(self: *GridDebug, fn_ptr: c.HollowClayMeasureTextFn, user_data: ?*anyopaque, font_generation: u32) void {
+        if (self.context == null) self.context = c.hollow_clay_create();
+        if (self.context) |ctx| c.hollow_clay_set_measure_text(ctx, fn_ptr, user_data, font_generation);
+    }
+
     pub fn layout(self: *GridDebug, width: f32, height: f32, cell_w: f32, cell_h: f32, dt: f32) c.Clay_RenderCommandArray {
         if (self.context == null) self.context = c.hollow_clay_create();
         const context = self.context orelse return std.mem.zeroes(c.Clay_RenderCommandArray);

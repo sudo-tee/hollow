@@ -79,6 +79,36 @@ hollow.config.set({
 Per-face embolden values override the global `embolden` for one face only:
 `regular_embolden`, `bold_embolden`, `italic_embolden`, `bold_italic_embolden`.
 
+#### Dedicated UI font
+
+UI chrome (bars, sidebars, menus, overlays, tooltips, and dock headers) inherits the terminal font by default.
+Set `fonts.ui` to use a separate (including proportional) font for UI text while keeping terminal panes, the Lua REPL, and the command line monospaced.
+
+```lua
+-- Family shorthand (tracks fonts.size across terminal zoom):
+hollow.config.set({
+  fonts = {
+    ui = "Segoe UI",
+  },
+})
+
+-- Full table (explicit size stays fixed when zooming the terminal):
+hollow.config.set({
+  fonts = {
+    ui = {
+      family = "Inter",
+      size = 13,
+      line_height = 1.1,
+      fallbacks = { "Segoe UI Symbol", "Noto Sans Symbols 2" },
+    },
+  },
+})
+```
+
+Set `fonts.ui = false` to revert UI chrome to the terminal font.
+Supported table fields are `family`, `size`, `line_height`, `regular`, `bold`, `fallbacks`, `embolden`, `regular_embolden`, and `bold_embolden`.
+When a distinct UI family or face path is configured and `line_height` is omitted, UI text defaults to a `1.0` line height instead of inheriting the terminal's `line_height`.
+
 List installed families:
 
 ```bash

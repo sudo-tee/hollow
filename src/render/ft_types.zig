@@ -35,8 +35,13 @@ pub const UI_BPP: u32 = 4;
 
 pub const MAX_GRAY_ATLASES: u8 = 4;
 pub const MAX_COLOR_ATLASES: u8 = 2;
-pub const MAX_UI_ATLASES: u8 = 1;
+pub const MAX_UI_ATLASES: u8 = 2;
 pub const MAX_ATLAS_PAGES: u8 = MAX_GRAY_ATLASES + MAX_COLOR_ATLASES + MAX_UI_ATLASES;
+
+pub const UI_FACE_BASE: u8 = 128;
+pub const UI_FACE_REGULAR: u8 = UI_FACE_BASE;
+pub const UI_FACE_BOLD: u8 = UI_FACE_BASE + 1;
+pub const UI_FALLBACK_BASE: u8 = UI_FACE_BASE + 2;
 
 /// Default size used by shaders / VsParams (gray page geometry).
 pub const ATLAS_W: u32 = GRAY_ATLAS_W;

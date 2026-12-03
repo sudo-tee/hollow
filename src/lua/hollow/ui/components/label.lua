@@ -12,5 +12,6 @@ return function(value)
   return c.text(p.text, shared.resolve_tokens(sheet.merge(style, p.style), theme), {
     wrap = p.wrap or "none",
     text_align = p.text_align,
+    font = p.font,
   })
 end

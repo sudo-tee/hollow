@@ -1435,6 +1435,56 @@ test "renderer benchmark checksum remains deterministic" {
     try std.testing.expectEqual(@as(u64, 0x652825d1a05e7565), try deterministicRepaintChecksum(allocator));
 }
 
+pub fn runUiFontTest(allocator: std.mem.Allocator) !void {
+    setupSokol();
+    defer shutdownSokol();
+
+    var default_renderer = try FtRenderer.init(allocator, .{
+        .font_size = 20.0,
+        .dpi_scale = 1.0,
+        .line_height = 1.0,
+        .discover_system_emoji = false,
+    }, c.SG_PIXELFORMAT_RGBA8);
+    defer default_renderer.deinit();
+
+    try std.testing.expect(!default_renderer.has_ui_font);
+    try std.testing.expectEqual(default_renderer.cell_w, default_renderer.ui_cell_w);
+    try std.testing.expectEqual(default_renderer.cell_h, default_renderer.ui_cell_h);
+    const default_ui = default_renderer.measureLabelStyled("hello", false, false);
+    const default_mono = default_renderer.measureLabelStyled("hello", false, true);
+    try std.testing.expectEqual(default_mono.width, default_ui.width);
+    try std.testing.expectEqual(default_mono.height, default_ui.height);
+
+    var ui_renderer = try FtRenderer.init(allocator, .{
+        .font_size = 20.0,
+        .dpi_scale = 1.0,
+        .line_height = 1.0,
+        .discover_system_emoji = false,
+        .ui = .{
+            .font_size = 12.0,
+        },
+    }, c.SG_PIXELFORMAT_RGBA8);
+    defer ui_renderer.deinit();
+
+    try std.testing.expect(ui_renderer.has_ui_font);
+    try std.testing.expect(ui_renderer.ui_bundled_owned);
+    try std.testing.expect(ui_renderer.font_generation != default_renderer.font_generation);
+    try std.testing.expect(ui_renderer.ui_cell_h < ui_renderer.cell_h);
+
+    const ui_m = ui_renderer.measureLabelStyled("hello", false, false);
+    const mono_m = ui_renderer.measureLabelStyled("hello", false, true);
+    try std.testing.expectEqual(ui_renderer.ui_cell_h, ui_m.height);
+    try std.testing.expectEqual(ui_renderer.cell_h, mono_m.height);
+    try std.testing.expect(ui_m.width > 0 and ui_m.width < mono_m.width);
+
+    // Mixed ASCII + Nerd Font icon exercises run itemization and UI-sized bundled fallback.
+    const mixed = "tab \u{f0209}";
+    ui_renderer.preRasterizeLabelStyled(mixed, false, false);
+    ui_renderer.preRasterizeLabelStyled("code", true, true);
+    try std.testing.expect(ui_renderer.labelInkStyled(mixed, false, false) != null);
+    try std.testing.expect(ui_renderer.labelInkStyled("code", true, true) != null);
+}
+
 pub fn runCachePressureTest(allocator: std.mem.Allocator) !void {
     var harness = try Harness.init(allocator, .{});
     defer harness.deinit();
