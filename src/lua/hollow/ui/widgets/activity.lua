@@ -399,11 +399,20 @@ function ui.activity.open(opts)
       refresh()
     end,
   }
+  local function close_search()
+    searching = false
+    filter.set("")
+    refresh()
+  end
+
   local search_keys = ui.keys(filter, list.nav, navigation_keys, {
-    ["escape|<C-[>"] = function()
-      searching = false
-      filter.set("")
-      refresh()
+    ["escape|<C-[>"] = close_search,
+    backspace = function()
+      if filter.value == "" then
+        close_search()
+      else
+        filter.handlers.backspace()
+      end
     end,
     ["<C-c>"] = copy,
   })
