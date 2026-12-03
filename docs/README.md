@@ -5,6 +5,7 @@ The is the main entry point for Hollow's documentation.
 | Section                          | What lives there                 | Start with                                     |
 | -------------------------------- | -------------------------------- | ---------------------------------------------- |
 | [Overview](getting-started.md)   | Install, first run, mental model | [Getting started](getting-started.md)          |
+| [Roadmap](roadmap.md)            | Now, Next, and Later priorities  | [Roadmap](roadmap.md)                          |
 | [Guides](#guides)                | Concept-focused how-tos          | [Configuration](configuration.md)              |
 | [Platforms](#platforms)          | Per-OS notes and troubleshooting | [Windows + WSL](platforms/windows.md)          |
 | [Reference](#reference)          | API and command surface          | [Lua API](reference/lua/README.md)             |
