@@ -182,7 +182,7 @@ pub const AppCallbacks = struct {
     undock_pane: ?*const fn (app: *anyopaque, pane_id: usize) void = null,
     get_dock_pane_count: ?*const fn (app: *anyopaque) usize = null,
     get_dock_pane_id_at: ?*const fn (app: *anyopaque, index: usize) usize = null,
-    set_pane_floating: *const fn (app: *anyopaque, pane_id: usize, floating: bool) void,
+    set_pane_floating: *const fn (app: *anyopaque, pane_id: usize, floating: ?bool) void,
     set_floating_pane_bounds: *const fn (app: *anyopaque, pane_id: usize, x: f32, y: f32, width: f32, height: f32) void,
     set_pane_foreground_process: *const fn (app: *anyopaque, pane_id: usize, process: []const u8) void,
     move_pane: *const fn (app: *anyopaque, pane_id: usize, direction: []const u8, amount: f32) void,
@@ -2574,6 +2574,10 @@ pub const Runtime = struct {
         api.push_light_userdata(self.state, self.context);
         api.push_cclosure(self.state, l_set_pane_floating, 1);
         api.set_field(self.state, -2, "set_pane_floating");
+
+        api.push_light_userdata(self.state, self.context);
+        api.push_cclosure(self.state, l_toggle_pane_floating, 1);
+        api.set_field(self.state, -2, "toggle_pane_floating");
 
         api.push_light_userdata(self.state, self.context);
         api.push_cclosure(self.state, l_set_floating_pane_bounds, 1);
@@ -7158,6 +7162,12 @@ fn l_set_pane_floating(state: *State) callconv(.c) c_int {
     else
         true;
     cbs.set_pane_floating(cbs.app, pane_id, floating);
+    return 0;
+}
+
+fn l_toggle_pane_floating(state: *State) callconv(.c) c_int {
+    const cbs = bridgeContext(state).app_callbacks orelse return 0;
+    cbs.set_pane_floating(cbs.app, cbs.get_current_pane_id(cbs.app), null);
     return 0;
 }
 

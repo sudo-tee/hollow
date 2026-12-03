@@ -128,6 +128,7 @@ hollow.term.split_pane({
 A _floating_ pane is a child of the tab but does not participate in the
 tiled split tree.
 Bounds are normalized from 0 to 1 within the tab area, excluding docks.
+Press Ctrl+Shift+F to float the active pane or return it to the tiled layout.
 Drag the top edge to move the pane, or drag a side, the bottom edge, or a corner to resize it.
 Dragging inside the frame still selects text or goes to the running app.
 With the default bindings, Ctrl+Alt+H/J/K/L moves the focused float and Ctrl+Alt+arrow keys resizes it.

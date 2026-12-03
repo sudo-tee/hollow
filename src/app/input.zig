@@ -159,7 +159,7 @@ pub const PendingInputEvent = union(enum) {
     undock_pane: usize,
     set_pane_floating: struct {
         pane_id: usize,
-        floating: bool,
+        floating: ?bool, // null toggles against the state when the queue drains
     },
     set_floating_pane_bounds: struct {
         pane_id: usize,
@@ -585,7 +585,8 @@ pub fn processInputQueue(self: *App) void {
             .dock_pane => |dock| mux_ops.dockPaneById(self, dock.pane_id, dock.edge, dock.scope, dock.ratio),
             .undock_pane => |pane_id| mux_ops.undockPaneById(self, pane_id),
             .set_pane_floating => |floating| {
-                mux_ops.setPaneFloatingById(self, floating.pane_id, floating.floating);
+                const value = floating.floating orelse !(self.findPaneById(floating.pane_id) orelse continue).is_floating;
+                mux_ops.setPaneFloatingById(self, floating.pane_id, value);
             },
             .set_floating_pane_bounds => |floating| {
                 mux_ops.setFloatingPaneBoundsById(self, floating.pane_id, floating.x, floating.y, floating.width, floating.height);

@@ -3779,10 +3779,19 @@ test "Lua panes survive app ticks and terminal-only input without terminal handl
     app.syncActivePaneChange(pane, second);
     app.requestLayoutResize(false);
     try app.tick();
-    try std.testing.expect(mux.setPaneFloating(second, true));
-    app.requestLayoutResize(false);
+
+    lua_callbacks.luaSetPaneFloatingCallback(app, second.id, null);
     try app.tick();
-    try std.testing.expect(mux.setPaneFloating(second, false));
+    try std.testing.expect(second.is_floating);
+    // Both pending toggles must see the result of the previous operation.
+    lua_callbacks.luaSetPaneFloatingCallback(app, second.id, null);
+    lua_callbacks.luaSetPaneFloatingCallback(app, second.id, null);
+    try app.tick();
+    try std.testing.expect(second.is_floating);
+    lua_callbacks.luaSetPaneFloatingCallback(app, second.id, null);
+    try app.tick();
+    try std.testing.expect(!second.is_floating);
+
     _ = tab.setPaneMaximized(second, true, false);
     app.requestLayoutResize(false);
     try app.tick();

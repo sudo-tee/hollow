@@ -357,6 +357,14 @@ function M.setup(hollow, host_api)
     category = "pane",
   })
 
+  register(hollow, "toggle_pane_floating", {
+    run = function()
+      host_api.toggle_pane_floating()
+    end,
+    desc = "Toggle pane floating",
+    category = "pane",
+  })
+
   register(hollow, "float_pane", {
     run = function()
       host_api.set_pane_floating(nil, true)

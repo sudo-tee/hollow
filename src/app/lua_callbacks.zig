@@ -115,7 +115,7 @@ pub fn luaGetDockPaneIdAtCallback(app_ptr: *anyopaque, index: usize) usize {
     return 0;
 }
 
-pub fn luaSetPaneFloatingCallback(app_ptr: *anyopaque, pane_id: usize, floating: bool) void {
+pub fn luaSetPaneFloatingCallback(app_ptr: *anyopaque, pane_id: usize, floating: ?bool) void {
     const app: *App = @ptrCast(@alignCast(app_ptr));
     _ = app.enqueueMouse(.{ .set_pane_floating = .{ .pane_id = pane_id, .floating = floating } });
 }
