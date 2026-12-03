@@ -108,6 +108,8 @@ pub const Client = struct {
     wsl_keepalive_supported: bool = false,
     /// Recent in-place owner handoff from the welcome, until taken.
     handoff: ?Handoff = null,
+    /// Negotiated per-pane output window; defaults to v1 `p.window`.
+    window: u32 = p.window,
     generation: u64 = 0,
     next_id: u64 = 1,
     pending: [max_requests]?Pending = @splat(null),
@@ -155,6 +157,7 @@ pub const Client = struct {
             .client = "hollow",
             .trace = self.trace,
             .foreground_events = true,
+            .window = p.max_window,
         });
     }
 
@@ -235,6 +238,33 @@ pub const Client = struct {
             };
         };
         return result;
+    }
+
+    pub const CreditGrant = struct { pane: u32, amount: u32 };
+
+    /// Zero-allocation dequeue for pending pane credit grants; respects the
+    /// same attachment barrier as `nextWrite`.
+    pub fn nextCreditGrant(self: *Client) ?CreditGrant {
+        if (!self.ready or self.ended or self.grants_pending == 0 or self.attachmentSubmitted()) return null;
+        for (&self.panes) |*slot| if (slot.*) |*entry| if (entry.granted > 0) {
+            const result: CreditGrant = .{ .pane = entry.id, .amount = entry.granted };
+            entry.granted = 0;
+            self.grants_pending -= 1;
+            return result;
+        };
+        return null;
+    }
+
+    /// True when `nextWrite()` can produce a frame fitting in `space` bytes
+    /// (or discard a stale-generation frame).
+    pub fn nextOutgoingFits(self: *const Client, space: usize) bool {
+        if (!self.ready or self.ended) return false;
+        if (self.grants_pending > 0 and !self.attachmentSubmitted()) return p.header_len + 4 <= space;
+        if (self.outgoing.count() == 0) return false;
+        const head = self.outgoing.items.items[self.outgoing.start];
+        if (head.request_id == null and self.attachmentSubmitted()) return false;
+        if (head.request_id == null and head.generation != self.generation) return true;
+        return p.header_len + head.payload.len <= space;
     }
 
     /// Dequeue before writing. Connection loss afterwards means uncertain,
@@ -336,8 +366,8 @@ pub const Client = struct {
     /// stays within both receive-ahead bounds; otherwise parsing grants later.
     fn grant(self: *Client, entry: *Pane) void {
         if (entry.uncredited == 0) return;
-        if (entry.buffered > pane_receive_ahead - p.window) return;
-        if (self.buffered > receive_ahead - p.window) {
+        if (entry.buffered > pane_receive_ahead - self.window) return;
+        if (self.buffered > receive_ahead - self.window) {
             self.ahead_blocked = true;
             return;
         }
@@ -349,7 +379,7 @@ pub const Client = struct {
     /// A pane withheld by the aggregate bound may have nothing left to parse,
     /// so another pane's consumption must retry it.
     fn retryBlockedGrants(self: *Client) void {
-        if (self.buffered > receive_ahead - p.window) return;
+        if (self.buffered > receive_ahead - self.window) return;
         self.ahead_blocked = false;
         for (&self.panes) |*slot| if (slot.*) |*entry| self.grant(entry);
     }
@@ -431,6 +461,12 @@ pub const Client = struct {
                 const w = welcome.value;
                 if (!std.mem.eql(u8, w.protocol, p.protocol) or w.version != p.version) return error.ProtocolMismatch;
                 if (w.snapshot == .binary and !std.mem.eql(u8, w.ghostty, self.identity)) return error.IdentityMismatch;
+                if (w.window != 0) {
+                    if (w.window < p.window or w.window > p.max_window) return error.InvalidWelcome;
+                    self.window = w.window;
+                } else {
+                    self.window = p.window;
+                }
                 self.ready = true;
                 self.format = w.snapshot;
                 // An unusable host ID only disables host matching.
@@ -496,7 +532,7 @@ pub const Client = struct {
                 const entry = self.pane(h.stream) orelse return error.InvalidPane;
                 if (kind == .exit) _ = try p.decodeExit(bytes);
                 if (kind == .output) {
-                    if (bytes.len > p.window - entry.uncredited - entry.granted) return error.InvalidCredit;
+                    if (bytes.len > self.window - entry.uncredited - entry.granted) return error.InvalidCredit;
                     entry.uncredited += @intCast(bytes.len);
                     entry.buffered += bytes.len;
                     self.buffered += bytes.len;

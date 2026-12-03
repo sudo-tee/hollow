@@ -90,27 +90,153 @@ fn upgradeMode(args: anytype) !Mode {
 
 const Mode = @import("session_upgrade.zig").Mode;
 
+const RelayBuf = struct {
+    data: [128 * 1024]u8 = undefined,
+    start: usize = 0,
+    end: usize = 0,
+
+    fn len(self: *const RelayBuf) usize {
+        return self.end - self.start;
+    }
+
+    fn space(self: *const RelayBuf) usize {
+        return self.data.len - self.end;
+    }
+
+    fn compact(self: *RelayBuf) void {
+        if (self.start == 0) return;
+        const n = self.len();
+        if (n == 0) {
+            self.start = 0;
+            self.end = 0;
+            return;
+        }
+        std.mem.copyForwards(u8, self.data[0..n], self.data[self.start..self.end]);
+        self.start = 0;
+        self.end = n;
+    }
+
+    fn readFrom(self: *RelayBuf, fd: c_int) enum { ok, eof, err } {
+        if (self.space() == 0) self.compact();
+        while (self.space() > 0) {
+            const want = self.space();
+            const n = c.read(fd, self.data[self.end..].ptr, want);
+            if (n > 0) {
+                const got: usize = @intCast(n);
+                self.end += got;
+                if (got < want) break;
+                continue;
+            }
+            if (n == 0) return .eof;
+            if (errno() == c.EINTR) continue;
+            if (errno() == c.EAGAIN) return .ok;
+            return .err;
+        }
+        return .ok;
+    }
+
+    fn writeTo(self: *RelayBuf, fd: c_int) bool {
+        while (self.len() > 0) {
+            const n = c.write(fd, self.data[self.start..].ptr, self.len());
+            if (n > 0) {
+                self.start += @intCast(n);
+                if (self.start == self.end) {
+                    self.start = 0;
+                    self.end = 0;
+                }
+                continue;
+            }
+            if (n < 0 and errno() == c.EINTR) continue;
+            if (n < 0 and errno() == c.EAGAIN) return true;
+            return false;
+        }
+        return true;
+    }
+};
+
+fn tunePipeSize(fd: c_int, desired: c_int) void {
+    if (c.fcntl(fd, c.F_SETPIPE_SZ, desired) >= 0) return;
+    if (desired > 256 * 1024) _ = c.fcntl(fd, c.F_SETPIPE_SZ, @as(c_int, 256 * 1024));
+}
+
+fn tuneSocketBuffers(fd: c_int) void {
+    const size: c_int = 512 * 1024;
+    _ = c.setsockopt(fd, c.SOL_SOCKET, c.SO_SNDBUF, &size, @sizeOf(c_int));
+    _ = c.setsockopt(fd, c.SOL_SOCKET, c.SO_RCVBUF, &size, @sizeOf(c_int));
+}
+
+fn setNonblock(fd: c_int) ?c_int {
+    const flags = c.fcntl(fd, c.F_GETFL, @as(c_int, 0));
+    if (flags < 0) return null;
+    if (c.fcntl(fd, c.F_SETFL, flags | c.O_NONBLOCK) < 0) return null;
+    return flags;
+}
+
 fn connect(a: std.mem.Allocator, io: std.Io, mode: Mode) !void {
     // Preflight writes can race an owner finishing retirement too.
     _ = c.signal(c.SIGPIPE, ignoreSignal);
     const fd = try connectCurrent(a, io, mode);
     defer _ = c.close(fd);
-    var buf: [64 * 1024]u8 = undefined;
-    var fds = [_]c.struct_pollfd{ .{ .fd = 0, .events = c.POLLIN, .revents = 0 }, .{ .fd = fd, .events = c.POLLIN, .revents = 0 } };
+    tuneSocketBuffers(fd);
+    tunePipeSize(1, 1024 * 1024);
+    tunePipeSize(0, 256 * 1024);
+    const saved_in = setNonblock(0);
+    defer if (saved_in) |flags| {
+        _ = c.fcntl(0, c.F_SETFL, flags);
+    };
+    const saved_out = setNonblock(1);
+    defer if (saved_out) |flags| {
+        _ = c.fcntl(1, c.F_SETFL, flags);
+    };
+    _ = setNonblock(fd);
+
+    var to_owner: RelayBuf = .{};
+    var to_client: RelayBuf = .{};
+    var stdin_eof = false;
+    var sock_eof = false;
+
     while (true) {
+        if (stdin_eof and to_owner.len() == 0) return;
+        if (sock_eof and to_client.len() == 0) return;
+
+        const read_stdin = !stdin_eof and to_owner.len() < to_owner.data.len;
+        const read_socket = !sock_eof and to_client.len() < to_client.data.len;
+        const socket_events = (if (read_socket) @as(c_short, c.POLLIN) else 0) |
+            (if (to_owner.len() > 0) @as(c_short, c.POLLOUT) else 0);
+        var fds = [_]c.struct_pollfd{
+            // A disabled input must also ignore POLLHUP, which poll reports
+            // even without POLLIN and could spin until the output drains.
+            .{ .fd = if (read_stdin) 0 else -1, .events = c.POLLIN, .revents = 0 },
+            .{ .fd = 1, .events = if (to_client.len() > 0) c.POLLOUT else 0, .revents = 0 },
+            .{ .fd = if (socket_events != 0) fd else -1, .events = socket_events, .revents = 0 },
+        };
         if (c.poll(&fds, fds.len, -1) < 0) {
             if (errno() == c.EINTR) continue;
             return error.PollFailed;
         }
-        if (fds[0].revents != 0) {
-            const n = c.read(0, &buf, buf.len);
-            if (n <= 0) return;
-            writeAll(fd, buf[0..@intCast(n)]) catch return;
+        if (((fds[0].revents | fds[1].revents | fds[2].revents) & c.POLLNVAL) != 0) return error.PollFailed;
+        if ((fds[2].revents & (c.POLLOUT | c.POLLHUP | c.POLLERR)) != 0) {
+            if (!to_owner.writeTo(fd)) return;
         }
-        if (fds[1].revents != 0) {
-            const n = c.read(fd, &buf, buf.len);
-            if (n <= 0) return;
-            writeAll(1, buf[0..@intCast(n)]) catch return;
+        if ((fds[1].revents & (c.POLLERR | c.POLLHUP)) != 0) return;
+        if ((fds[1].revents & c.POLLOUT) != 0) {
+            if (!to_client.writeTo(1)) return;
+        }
+        if ((fds[0].revents & (c.POLLIN | c.POLLHUP | c.POLLERR)) != 0) {
+            switch (to_owner.readFrom(0)) {
+                .ok => {},
+                .eof => stdin_eof = true,
+                .err => return,
+            }
+            if (!to_owner.writeTo(fd)) return;
+        }
+        if (read_socket and (fds[2].revents & (c.POLLIN | c.POLLHUP | c.POLLERR)) != 0) {
+            switch (to_client.readFrom(fd)) {
+                .ok => {},
+                .eof => sock_eof = true,
+                .err => return,
+            }
+            if (!to_client.writeTo(1)) return;
         }
     }
 }

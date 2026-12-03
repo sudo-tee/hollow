@@ -34,6 +34,13 @@ const exit_linger_ms = 200;
 /// Pending snapshots are encoded only while the client's queue is below
 /// this, so attaching many large panes never queues them all at once.
 const snapshot_queue_low = 1024 * 1024;
+/// Adaptive output coalescing: interactive bursts below `burst_threshold`
+/// flush immediately; sustained bulk bursts batch up to `coalesce_bytes` or
+/// `coalesce_ms` to amortize cross-VM pipe/socket wakes.
+const burst_threshold = 16 * 1024;
+const burst_window_ms = 4;
+const coalesce_bytes = 64 * 1024;
+const coalesce_ms = 2;
 pub const default_scrollback_bytes = 10 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
@@ -171,11 +178,68 @@ const Client = struct {
     drain_holder: bool = false,
     binary: bool = false,
     foreground_events: bool = false,
+    window: u32 = p.window,
     session: ?*Session = null,
+    /// Adaptive output coalescing state.
+    burst_bytes: usize = 0,
+    burst_at: i64 = 0,
+    flush_deadline: ?i64 = null,
+    flush_now: bool = false,
     /// Close once `out` is flushed.
     closing: bool = false,
     dead: bool = false,
+
+    fn noteOutput(self: *Client, len: usize, now: i64) void {
+        if (now - self.burst_at >= burst_window_ms) {
+            self.burst_bytes = 0;
+            self.burst_at = now;
+        }
+        self.burst_bytes +|= len;
+        if (self.burst_bytes < burst_threshold) self.flush_now = true;
+    }
+
+    fn wantsPollout(self: *const Client) bool {
+        if (self.out.len() == 0) return false;
+        if (self.flush_now or self.closing or self.out.len() >= coalesce_bytes) return true;
+        return self.flush_deadline == null;
+    }
+
+    fn shouldFlush(self: *const Client, now: i64) bool {
+        if (self.out.len() == 0) return false;
+        if (self.flush_now or self.closing or self.out.len() >= coalesce_bytes) return true;
+        if (self.flush_deadline) |deadline| return now >= deadline;
+        return false;
+    }
 };
+
+test "adaptive output coalescing flushes interactive writes immediately and batches bulk bursts" {
+    const a = std.testing.allocator;
+    var client: Client = .{ .fd = -1 };
+    defer client.out.deinit(a);
+    try client.out.append(a, "hi", client_out_limit);
+    client.noteOutput(2, 100);
+    // Small interactive writes flush immediately.
+    try std.testing.expect(client.shouldFlush(100));
+    try std.testing.expect(client.wantsPollout());
+
+    // Entering a bulk burst defers sub-threshold flushes until size or deadline.
+    client.out.clear();
+    client.flush_now = false;
+    client.flush_deadline = null;
+    try client.out.append(a, "burst-chunk", client_out_limit);
+    client.noteOutput(burst_threshold, 100);
+    try std.testing.expect(!client.shouldFlush(100));
+    client.flush_deadline = 100 + coalesce_ms;
+    try std.testing.expect(!client.wantsPollout());
+    try std.testing.expect(!client.shouldFlush(101));
+    try std.testing.expect(client.shouldFlush(102));
+
+    // Reaching coalesce_bytes flushes immediately without waiting for the timer.
+    var big: [coalesce_bytes]u8 = @splat('x');
+    try client.out.append(a, &big, client_out_limit);
+    try std.testing.expect(client.shouldFlush(100));
+    try std.testing.expect(client.wantsPollout());
+}
 
 const Doomed = struct { pid: c.pid_t, deadline: i64, killed: bool = false };
 
@@ -246,6 +310,39 @@ test "output admission failure detaches without consuming cleared backlog or cre
     }
 }
 
+test "direct feed fast path sends credited prefix and queues remainder" {
+    const a = std.testing.allocator;
+    var owner = Owner.init(a, std.testing.io);
+    defer owner.deinit();
+    var client: Client = .{ .fd = -1 };
+    defer client.out.deinit(a);
+    var session: Session = .{ .meta = .{ .id = @splat('b') } };
+    defer session.panes.deinit(a);
+    var vt = try session_vt.Vt.create(a, 80, 24, 0);
+    defer vt.destroy();
+    var pane: Pane = .{
+        .id = 1,
+        .pid = -1,
+        .master = -1,
+        .launch = -1,
+        .vt = vt,
+        .cols = 80,
+        .rows = 24,
+        .spawn = undefined,
+    };
+    defer pane.stream.deinit(a);
+    try session.panes.append(a, &pane);
+    _ = attachment.link(&client, &session);
+    pane.stream.snapshot_pending = false;
+    pane.stream.credit = 5;
+
+    owner.feed(&session, &pane, "hello world");
+    try std.testing.expectEqual(@as(u32, 0), pane.stream.credit);
+    try std.testing.expectEqualStrings(" world", pane.stream.unsent.slice());
+    try std.testing.expectEqual(@as(usize, p.header_len + 5), client.out.len());
+    try std.testing.expectEqualStrings("hello", client.out.slice()[p.header_len..]);
+}
+
 const Slot = union(enum) { listen, signal, client: *Client, master: struct { s: *Session, pane: *Pane }, launch: *Pane };
 
 pub const Owner = struct {
@@ -254,6 +351,7 @@ pub const Owner = struct {
     identity: []const u8,
     listen_fd: c_int = -1,
     signal_fd: c_int = -1,
+    reap_pending: bool = true,
     state_dir: ?[:0]u8 = null,
     /// Sent in every welcome; empty when no state dir could be used.
     host_buf: [32]u8 = undefined,
@@ -340,7 +438,7 @@ pub const Owner = struct {
         for (self.clients.items) |client| {
             if (client.dead) continue;
             const events: c_int = if (client.closing) 0 else c.POLLIN;
-            try self.watch(.{ .client = client }, client.fd, events | if (client.out.len() > 0) @as(c_int, c.POLLOUT) else 0);
+            try self.watch(.{ .client = client }, client.fd, events | if (client.wantsPollout()) @as(c_int, c.POLLOUT) else 0);
         }
         for (self.sessions.items) |s| for (s.panes.items) |pane| {
             if (pane.master >= 0) try self.watch(.{ .master = .{ .s = s, .pane = pane } }, pane.master, c.POLLIN | if (pane.input.len() > 0) @as(c_int, c.POLLOUT) else 0);
@@ -349,6 +447,9 @@ pub const Owner = struct {
 
         var timeout = timeout_ms;
         const now = nowMs();
+        for (self.clients.items) |client| if (!client.dead) {
+            if (client.flush_deadline) |deadline| timeout = clampTimeout(timeout, deadline - now);
+        };
         for (self.doomed.items) |d| if (!d.killed) {
             timeout = clampTimeout(timeout, d.deadline - now);
         };
@@ -381,16 +482,38 @@ pub const Owner = struct {
                 .launch => |pane| if (!pane.removed) self.readLaunch(pane),
             }
         };
-        self.reap();
+        if (self.signal_fd < 0 or self.reap_pending) {
+            self.reap_pending = false;
+            self.reap();
+        }
         self.escalate();
         for (self.sessions.items) |s| for (s.panes.items) |pane| if (!pane.removed) {
             flushInput(pane);
             // Exit deadlines expire without any fd activity.
             if (pane.status != null and !pane.stream.exit_sent) self.flushPane(s, pane);
         };
+        var post_now: ?i64 = null;
         for (self.clients.items) |client| if (!client.dead) {
             self.serveSnapshots(client);
-            self.flushClient(client);
+            if (client.dead) continue;
+            if (client.out.len() == 0) {
+                client.flush_now = false;
+                client.flush_deadline = null;
+                continue;
+            }
+            const t = post_now orelse blk: {
+                const v = nowMs();
+                post_now = v;
+                break :blk v;
+            };
+            if (client.shouldFlush(t)) {
+                client.flush_now = false;
+                client.flush_deadline = null;
+                self.flushClient(client);
+                if (!client.dead and client.out.len() > 0) client.flush_now = true;
+            } else if (client.flush_deadline == null) {
+                client.flush_deadline = t + coalesce_ms;
+            }
         };
         self.collect();
         // A pane still waiting for its exec status would lose the pipe.
@@ -423,6 +546,9 @@ pub const Owner = struct {
                 _ = c.close(fd);
                 continue;
             }
+            const buf_size: c_int = 512 * 1024;
+            _ = c.setsockopt(fd, c.SOL_SOCKET, c.SO_SNDBUF, &buf_size, @sizeOf(c_int));
+            _ = c.setsockopt(fd, c.SOL_SOCKET, c.SO_RCVBUF, &buf_size, @sizeOf(c_int));
             _ = self.addClient(fd) catch {
                 _ = c.close(fd);
                 return;
@@ -440,11 +566,13 @@ pub const Owner = struct {
                 if (errno() == c.EAGAIN) return;
                 return self.dropClient(client);
             }
-            client.reader.push(self.a, self.read_buf[0..@intCast(n)]) catch return self.dropClient(client);
+            const got: usize = @intCast(n);
+            client.reader.push(self.a, self.read_buf[0..got]) catch return self.dropClient(client);
             while (!client.dead and !client.closing) {
                 const frame = (client.reader.next() catch return self.protocolError(client, error.PayloadTooLarge)) orelse break;
                 self.handleFrame(client, frame.header, frame.payload) catch |err| return self.protocolError(client, err);
             }
+            if (got < self.read_buf.len) return;
         }
     }
 
@@ -471,6 +599,10 @@ pub const Owner = struct {
             }
             client.out.consume(@intCast(n));
         }
+        if (client.out.len() == 0) {
+            client.flush_now = false;
+            client.flush_deadline = null;
+        }
         if (client.out.len() > client_out_limit) return self.dropClient(client);
         if (client.closing and client.out.len() == 0) self.dropClient(client);
     }
@@ -490,6 +622,7 @@ pub const Owner = struct {
             self.dropClient(client);
             return false;
         };
+        if (kind != .output) client.flush_now = true;
         return true;
     }
 
@@ -749,10 +882,11 @@ pub const Owner = struct {
                 client.hello = !hello.value.owner_probe;
                 client.binary = std.mem.eql(u8, hello.value.ghostty, self.identity);
                 client.foreground_events = hello.value.foreground_events;
+                client.window = p.negotiatedWindow(hello.value.window);
                 client.trace_identity = trace.Identity.capture(hello.value.trace);
                 const identity = client.trace_identity.wire();
                 std.log.info("session.client.hello instance={s} build={s} connection={s} role={s} pid={d} probe={any}", .{ identity.instance, identity.build, identity.connection, identity.role, identity.pid, hello.value.owner_probe });
-                self.sendJson(client, .welcome, p.Welcome{ .ghostty = self.identity, .snapshot = if (client.binary) .binary else .vt, .owner_pid = c.getpid(), .host = self.host, .features = &p.posix_owner_features, .owner_build = self.upgrade.identity(), .retiring = (hello.value.owner_probe and self.handoff != null) or self.upgrade.ready(self.sessionsEmpty()), .handoff = self.recentHandoff() });
+                self.sendJson(client, .welcome, p.Welcome{ .ghostty = self.identity, .snapshot = if (client.binary) .binary else .vt, .owner_pid = c.getpid(), .host = self.host, .features = &p.posix_owner_features, .owner_build = self.upgrade.identity(), .retiring = (hello.value.owner_probe and self.handoff != null) or self.upgrade.ready(self.sessionsEmpty()), .handoff = self.recentHandoff(), .window = if (hello.value.window != 0) client.window else 0 });
             },
             .request => {
                 const parsed = try p.parse(p.Request, self.a, payload);
@@ -776,7 +910,7 @@ pub const Owner = struct {
                 try resizePane(pane, size.cols, size.rows);
             },
             .credit => {
-                const grant = try p.decodeCredit(payload);
+                const grant = try p.decodeCreditLimit(payload, client.window);
                 const s = client.session orelse return;
                 const pane = s.find(h.stream) orelse return;
                 pane.stream.grant(grant);
@@ -856,6 +990,7 @@ pub const Owner = struct {
             .spawn => {
                 const s = client.session orelse return error.NotAttached;
                 const pane = try self.spawnPane(s, req.spawn orelse .{}, true);
+                pane.stream.setWindow(client.window);
                 self.reply(client, .{ .id = req.id, .pane = pane.id, .revision = s.meta.revision, .close_on_exit = pane.close_on_exit });
                 self.saveState(s);
             },
@@ -928,7 +1063,7 @@ pub const Owner = struct {
             };
             pane.id = mapping.to;
             pane.stream.detach();
-            pane.stream.attach();
+            pane.stream.attachWindow(client.window);
             destination.panes.appendAssumeCapacity(pane);
         }
         plan.commit(&source.meta, &destination.meta);
@@ -964,7 +1099,7 @@ pub const Owner = struct {
         self.reply(client, .{ .id = id, .session = session_info });
         if (client.dead) return;
         for (s.panes.items) |pane| if (!pane.removed) {
-            pane.stream.attach();
+            pane.stream.attachWindow(client.window);
         };
         self.serveSnapshots(client);
         self.saveState(s);
@@ -1142,20 +1277,26 @@ pub const Owner = struct {
     }
 
     fn readPane(self: *Owner, s: *Session, pane: *Pane) void {
-        while (true) {
-            const n = c.read(pane.master, &self.read_buf, self.read_buf.len);
+        var filled: usize = 0;
+        var eof = false;
+        while (filled < self.read_buf.len) {
+            const n = c.read(pane.master, self.read_buf[filled..].ptr, self.read_buf.len - filled);
             if (n > 0) {
-                self.feed(s, pane, self.read_buf[0..@intCast(n)]);
-                return;
+                filled += @intCast(n);
+                continue;
             }
             if (n < 0 and errno() == c.EINTR) continue;
-            if (n < 0 and errno() == c.EAGAIN) return;
+            if (n < 0 and errno() == c.EAGAIN) break;
             // EIO: every slave fd is closed.
+            eof = true;
+            break;
+        }
+        if (filled > 0) self.feed(s, pane, self.read_buf[0..filled]);
+        if (eof) {
             _ = c.close(pane.master);
             pane.master = -1;
             pane.input.clear();
             self.flushPane(s, pane);
-            return;
         }
     }
 
@@ -1169,9 +1310,25 @@ pub const Owner = struct {
         }
         // Output after the exit status only updates the VT (and so the next
         // snapshot); the client has already been told the pane is dead.
-        if (s.client == null) return;
-        pane.stream.appendOutput(self.a, bytes);
-        self.flushPane(s, pane);
+        const client = s.client orelse return;
+        client.noteOutput(bytes.len, nowMs());
+        if (replies.items.len > 0 or pane.status != null) client.flush_now = true;
+        var remaining = bytes;
+        if (s.meta.offer == null and !pane.stream.snapshot_pending and !pane.stream.stale and !pane.stream.exit_sent and pane.stream.unsent.len() == 0) {
+            while (remaining.len > 0 and pane.stream.credit > 0) {
+                const n = @min(@min(remaining.len, p.max_data), pane.stream.credit);
+                if (!self.send(client, .output, pane.id, remaining[0..n])) return;
+                pane.stream.credit -= @intCast(n);
+                remaining = remaining[n..];
+            }
+        }
+        if (pane.stream.credit == 0 or pane.stream.stale) client.flush_now = true;
+        if (remaining.len > 0) {
+            pane.stream.appendOutput(self.a, remaining);
+            self.flushPane(s, pane);
+        } else if (pane.status != null and !pane.stream.exit_sent) {
+            self.flushPane(s, pane);
+        }
     }
 
     /// Sends output within the pane's credit, then the exit status once all
@@ -1191,6 +1348,7 @@ pub const Owner = struct {
             if (!self.send(client, .output, pane.id, bytes)) return;
             pane.stream.consumeOutput(bytes.len);
         }
+        if (pane.stream.credit == 0 or pane.stream.stale) client.flush_now = true;
         if (pane.status) |status| if (pane.stream.exitReady(pane.master < 0 or nowMs() >= pane.exit_deadline)) {
             if (self.send(client, .exit, pane.id, &p.encodeExit(status))) pane.stream.exit_sent = true;
         };
@@ -1220,6 +1378,7 @@ pub const Owner = struct {
 
     /// SIGKILL closed panes that ignored SIGHUP for the grace period.
     fn escalate(self: *Owner) void {
+        if (self.doomed.items.len == 0) return;
         const now = nowMs();
         for (self.doomed.items) |*d| if (!d.killed and now >= d.deadline) {
             signalGroup(d.pid, c.SIGKILL);
@@ -1315,12 +1474,13 @@ pub const Owner = struct {
     fn drainSignals(self: *Owner) void {
         var si: c.struct_signalfd_siginfo = undefined;
         while (c.read(self.signal_fd, &si, @sizeOf(c.struct_signalfd_siginfo)) == @sizeOf(c.struct_signalfd_siginfo)) {
-            if (si.ssi_signo == c.SIGTERM or si.ssi_signo == c.SIGINT) {
+            if (si.ssi_signo == c.SIGCHLD) {
+                self.reap_pending = true;
+            } else if (si.ssi_signo == c.SIGTERM or si.ssi_signo == c.SIGINT) {
                 for (self.sessions.items) |s| self.endSession(s);
                 self.stop = .kill;
             }
-            // SIGCHLD is handled by the reap after every round; SIGHUP is
-            // ignored (the owner has no controlling terminal).
+            // SIGHUP is ignored (the owner has no controlling terminal).
         }
     }
 
