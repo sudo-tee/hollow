@@ -1452,6 +1452,8 @@ fn paneControls(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) ?P
         const scale = @max(1, c.sapp_dpi_scale());
         const reveal = layout_drag.handleReveal(leaf.bounds, scale);
         if (!layout_drag.contains(reveal, g_mouse_x, g_mouse_y)) return null;
+        // Context menus capture the pointer even outside their painted bounds.
+        if (menuSurfaces(app) != null) return null;
         const right_inset = @max(9 * scale, @as(f32, @floatFromInt(scroll.paneScrollbarGutter(app, leaf.pane))) + 2 * scale);
         const handle = layout_drag.handle(leaf.bounds, scale);
         const available = bounds.x + bounds.width - right_inset - (handle.x + handle.width + 2 * scale);
@@ -6772,6 +6774,9 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         destination.action.colors[0].load_action = c.SG_LOADACTION_DONTCARE;
         c.sg_begin_pass(&destination);
         c.sgl_draw_layer(2);
+        // The blur layer ends with a panel scissor. Native UI on layer 1
+        // can start drawing before the overlay sets its own clip.
+        c.sg_apply_scissor_rect(0, 0, @intFromFloat(width), @intFromFloat(height), true);
     }
     c.sgl_draw_layer(1);
     c.sg_end_pass();
