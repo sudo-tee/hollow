@@ -542,6 +542,8 @@ function M.setup(hollow, host_api)
       end
       hollow.ui.input.open({
         prompt = "Rename tab",
+        placeholder = "Tab name",
+        confirm_label = "Rename",
         default = tab.title,
         on_confirm = function(new_title)
           if not targeted or host_api.get_tab_index_by_id(tab.id) ~= nil then

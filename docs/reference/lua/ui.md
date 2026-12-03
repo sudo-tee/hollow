@@ -899,6 +899,9 @@ hollow.ui.input.close()
 `Enter` confirms, `Escape` cancels, `Backspace` deletes, printable
 keys append. A visible caret is rendered.
 
+Set `placeholder` to show a hint in an empty field.
+Set `confirm_label` to show Cancel and a primary button with that label.
+
 ### `hollow.ui.confirm`
 
 ```lua

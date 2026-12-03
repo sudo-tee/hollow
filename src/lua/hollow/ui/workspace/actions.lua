@@ -142,6 +142,8 @@ local function open_rename_input(workspace, opts)
   local input_opts = hollow.util.clone_value(opts)
   input_opts.prompt = opts.prompt or "Rename workspace"
   input_opts.default = target_name
+  input_opts.placeholder = opts.placeholder or "Workspace name"
+  input_opts.confirm_label = opts.confirm_label or "Rename"
   input_opts.on_confirm = function(value)
     if type(target) == "table" then
       local id = target.workspace_id or target.id

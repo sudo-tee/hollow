@@ -1233,6 +1233,8 @@
 ---@class HollowUiInputOptions
 ---@field prompt? string
 ---@field default? string
+---@field placeholder? string Hint shown when the input is empty.
+---@field confirm_label? string Show Cancel and a primary button with this label.
 ---@field backdrop? HollowOverlayBackdropValue
 ---@field width? integer
 ---@field height? integer

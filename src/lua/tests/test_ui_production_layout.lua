@@ -2,9 +2,10 @@ package.path = "src/lua/?.lua;src/lua/?/init.lua;" .. package.path
 local harness = require("tests.harness")
 
 describe("production Clay pickers", function()
-  local ui, hollow
+  local env, ui, hollow
   before_each(function()
-    hollow = harness.boot().hollow
+    env = harness.boot()
+    hollow = env.hollow
     ui = hollow.ui
   end)
 
@@ -197,12 +198,33 @@ describe("production Clay pickers", function()
     ui.dispatch_overlay_key(key, mods)
     assert.is_true(ui._overlay_state()[1].clay)
     assert.is_not_nil(text("Rename workspace"))
+    assert.equals(44, ui._layout_frame.width)
+    assert.is_not_nil(find(":input:confirm"))
+    assert.is_not_nil(find(":input:cancel"))
     ui.dispatch_overlay_key("escape", 0)
     ui.workspace.open_switcher()
     key, mods = hollow.keymap.parse_chord("<C-n>")
     ui.dispatch_overlay_key(key, mods)
     assert.is_true(ui._overlay_state()[1].clay)
     assert.is_not_nil(text("New workspace name"))
+  end)
+
+  it("gives tab rename a wider field and working Rename and Cancel buttons", function()
+    hollow.term.set_title("", 201)
+    env.recorded.set_tab_title_by_id = nil
+    hollow.action.rename_tab()
+    assert.is_not_nil(text("Rename tab"))
+    assert.equals(44, ui._layout_frame.width)
+    assert.is_not_nil(text("Rename"))
+    click(find(":input:cancel"))
+    assert.equals(0, ui.overlay.depth())
+    assert.is_nil(env.recorded.set_tab_title_by_id)
+
+    hollow.action.rename_tab()
+    assert.is_true(ui.dispatch_overlay_key("x", 0))
+    click(find(":input:confirm"))
+    assert.same({ tab_id = 201, title = "x" }, env.recorded.set_tab_title_by_id)
+    assert.equals(0, ui.overlay.depth())
   end)
 
   it("uses Clay for every production dialog", function()
