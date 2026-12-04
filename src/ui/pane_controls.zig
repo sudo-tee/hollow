@@ -52,6 +52,7 @@ const defaults = [_]Button{
         button.alternate_icon = Text.init("\u{f0615}").?;
         break :zoom button;
     },
+    standard(.minimize, "\u{eaba}", "Minimize", "", ""),
     standard(.close, "\u{eab8}", "Close Pane", "close_pane", ""),
 };
 
@@ -79,4 +80,24 @@ pub const Settings = struct {
     pub fn items(self: *const Settings) []const Button {
         return if (self.use_defaults) &defaults else self.buttons[0..self.len];
     }
+
+    pub fn visibleButtonIndices(self: *const Settings, floating: bool, out: *[max_buttons]u8) []const u8 {
+        var count: usize = 0;
+        for (self.items(), 0..) |button, index| {
+            if (!floating and button.action == .builtin and button.action.builtin == .minimize) continue;
+            out[count] = @intCast(index);
+            count += 1;
+        }
+        return out[0..count];
+    }
 };
+
+test "minimize is omitted on tiled panes without renumbering other controls" {
+    var settings: Settings = .{ .use_defaults = false, .len = 3 };
+    settings.buttons[0] = builtin("minimize").?;
+    settings.buttons[1] = .{ .action = .{ .callback = 2 } };
+    settings.buttons[2] = builtin("close").?;
+    var indices: [Settings.max_buttons]u8 = undefined;
+    try std.testing.expectEqualSlices(u8, &.{ 1, 2 }, settings.visibleButtonIndices(false, &indices));
+    try std.testing.expectEqualSlices(u8, &.{ 0, 1, 2 }, settings.visibleButtonIndices(true, &indices));
+}

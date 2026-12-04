@@ -441,7 +441,7 @@ pub fn confirmBlockedPaste(self: *App, pane_id: usize, generation: usize, allow:
 }
 
 fn paneVisible(self: *App, pane: *Pane) bool {
-    if (pane.is_hidden) return false;
+    if (pane.is_hidden or pane.floating_minimized) return false;
     const mux = if (self.mux) |*value| value else return self.activePane() == pane;
     return mux.activeTabContainsPane(pane) or mux.dockIsShown(pane);
 }
@@ -1335,6 +1335,32 @@ pub fn setFloatingPaneBoundsById(self: *App, pane_id: usize, x: f32, y: f32, wid
     }
 }
 
+pub fn setFloatingMinimizedById(self: *App, pane_id: usize, minimized: bool) void {
+    const mux = if (self.mux) |*value| value else return;
+    const pane = self.findPaneById(pane_id) orelse return;
+    const tab = mux.tabContainingPane(pane) orelse return;
+    const previous = mux.activePane();
+    if (!tab.setFloatingMinimized(pane, minimized)) return;
+    if (!minimized and mux.activeTab() == tab) mux.focusTab();
+    self.markSessionLayoutsDirty();
+    const current = mux.activePane();
+    self.syncActivePaneChange(previous, current);
+    if (previous != current) {
+        self.refreshActivePaneDisplay();
+        if (current) |active| self.emitLuaBuiltInEvent("term:pane_focused", .{ .pane_id = active.id });
+    }
+    self.requestLayoutResize(false);
+    self.emitLuaBuiltInEvent("term:pane_layout_changed", .{ .pane_layout_changed = .{ .pane_id = pane_id } });
+}
+
+pub fn setFloatingPillPosition(self: *App, pane: *Pane, position: Pane.PillPosition) void {
+    const mux = if (self.mux) |*value| value else return;
+    const tab = mux.activeTab() orelse return;
+    if (!mux.activeTabContainsPane(pane) or !tab.setFloatingPillPosition(pane, position)) return;
+    self.markActiveSessionLayoutDirty();
+    self.requestRedraw();
+}
+
 pub fn movePaneById(self: *App, pane_id: usize, direction: FocusDirection, amount: f32) void {
     const pane = self.findPaneById(pane_id) orelse return;
     if (self.mux) |*mux| {
@@ -1351,11 +1377,22 @@ pub fn movePaneById(self: *App, pane_id: usize, direction: FocusDirection, amoun
 }
 
 pub fn focusPane(self: *App, direction: FocusDirection) void {
+    if (self.floating_pill_selection != null) {
+        if (self.focus_floating_pill) |focus| {
+            if (focus(self, direction)) return;
+        }
+    }
     if (self.mux) |*mux| {
         const previous = mux.activePane();
         mux.focusPaneInDirection(direction, self.config.window_width, self.config.window_height);
-        self.syncActivePaneChange(previous, mux.activePane());
-        if (mux.activePane()) |pane| {
+        const current = mux.activePane();
+        if (current == previous) {
+            if (self.focus_floating_pill) |focus| {
+                if (focus(self, direction)) return;
+            }
+        }
+        self.syncActivePaneChange(previous, current);
+        if (current) |pane| {
             if (previous != pane) self.emitLuaBuiltInEvent("term:pane_focused", .{ .pane_id = pane.id });
         }
     }

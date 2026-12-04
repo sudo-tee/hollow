@@ -228,6 +228,16 @@ describe("term test suite", function()
   end)
 
   describe("pane visibility", function()
+    it("queues minimizing and restoring a floating frame", function()
+      hollow.term.set_pane_minimized(101, true)
+      assert.same({ id = 101, minimized = true }, recorded.set_pane_minimized)
+      hollow.term.set_pane_minimized(101, false)
+      assert.same({ id = 101, minimized = false }, recorded.set_pane_minimized)
+      assert.has_error(function()
+        hollow.term.set_pane_minimized(101, "true")
+      end)
+    end)
+
     it("forwards visibility without closing the pane", function()
       local previous = env.host_api.set_pane_visible
       env.host_api.set_pane_visible = function(id, visible)

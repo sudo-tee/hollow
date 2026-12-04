@@ -14,6 +14,7 @@ pub const Pane = struct {
     is_focused: bool,
     is_hidden: bool,
     is_floating: bool,
+    is_minimized: bool = false,
     is_maximized: bool,
     /// Window edge the pane is still docked to; absent otherwise.
     edge: ?[]const u8 = null,

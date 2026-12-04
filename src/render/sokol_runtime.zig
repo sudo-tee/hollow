@@ -1053,6 +1053,12 @@ const FloatingDrag = struct {
     mouse_x: f32,
     mouse_y: f32,
     bounds: [4]f32,
+    pill: bool = false,
+    moved: bool = false,
+
+    fn shouldMove(self: FloatingDrag, x: f32, y: f32, scale: f32) bool {
+        return !self.pill or self.moved or @max(@abs(x - self.mouse_x), @abs(y - self.mouse_y)) >= 4 * scale;
+    }
 
     fn movedBounds(self: FloatingDrag, dx: f32, dy: f32) [4]f32 {
         const x, const y, const width, const height = self.bounds;
@@ -1116,15 +1122,39 @@ fn updateFloatingDrag(app: *App, drag: FloatingDrag, x: f32, y: f32) void {
     const mux = if (app.mux) |*m| m else return;
     const tab = mux.activeTab() orelse return;
     const pane = app.findPaneById(drag.pane_id) orelse return;
-    if (pane.is_hidden or !pane.is_floating or tab.maximized_pane == pane or !mux.activeTabContainsPane(pane)) return;
+    if (pane.is_hidden or !pane.is_floating or pane.floating_minimized != drag.pill or
+        tab.maximized_pane == pane or !mux.activeTabContainsPane(pane)) return;
     const region = app.activeLayoutBounds();
     if (region.width == 0 or region.height == 0) return;
     const dx = (x - drag.mouse_x) / @as(f32, @floatFromInt(region.width));
     const dy = (y - drag.mouse_y) / @as(f32, @floatFromInt(region.height));
     const bx, const by, const w, const h = drag.movedBounds(dx, dy);
+    if (drag.pill) {
+        mux_ops.setFloatingPillPosition(app, pane, .{ .x = bx, .y = by });
+        return;
+    }
     if (@abs(pane.floating_x - bx) < 0.000001 and @abs(pane.floating_y - by) < 0.000001 and
         @abs(pane.floating_width - w) < 0.000001 and @abs(pane.floating_height - h) < 0.000001) return;
     @import("../app/session_controller.zig").setFloatingPaneBoundsById(app, pane.id, bx, by, w, h);
+}
+
+fn beginFloatingDrag(event: c.sapp_event, pane: *Pane, grip: FloatingDrag.Grip, pill_bounds: ?[4]f32) void {
+    g_floating_drag = .{
+        .pane_id = pane.id,
+        .grip = grip,
+        .mouse_x = event.mouse_x,
+        .mouse_y = event.mouse_y,
+        .bounds = pill_bounds orelse .{ pane.floating_x, pane.floating_y, pane.floating_width, pane.floating_height },
+        .pill = pill_bounds != null,
+    };
+    g_mouse_button_down = null;
+    g_scrollbar_hover_pane = null;
+    g_terminal_pointer_mods = null;
+    setMouseCursor(if (pill_bounds != null) c.SAPP_MOUSECURSOR_POINTING_HAND else grip.cursor());
+    if (builtin.os.tag == .windows) {
+        if (c.sapp_win32_get_hwnd()) |hwnd| _ = win32.SetCapture(@ptrCast(@constCast(hwnd)));
+    }
+    c.sapp_consume_event();
 }
 
 fn stopFloatingDrag() void {
@@ -1421,7 +1451,8 @@ fn setPaneDragHover(app: *App, hover: ?PaneDragHover) void {
 }
 
 const pane_actions = @import("../app/context_menu.zig");
-const PaneControlButton = @import("../ui/pane_controls.zig").Button;
+const pane_controls_mod = @import("../ui/pane_controls.zig");
+const PaneControlButton = pane_controls_mod.Button;
 const pane_control_hold_ns = 500 * std.time.ns_per_ms;
 const pane_control_tooltip_delay_ns = 500 * std.time.ns_per_ms;
 
@@ -1449,12 +1480,20 @@ const PaneControls = struct {
     grip: ?ui_semantics.Bounds,
     size: f32,
     first: usize,
+    end: usize,
+    indices: [pane_controls_mod.Settings.max_buttons]u8,
     buttons: []const PaneControlButton,
     revision: u64,
 
+    fn buttonIndices(self: *const PaneControls) []const u8 {
+        return self.indices[self.first..self.end];
+    }
+
     fn buttonAt(self: PaneControls) ?usize {
         if (!layout_drag.contains(self.rect, g_mouse_x, g_mouse_y)) return null;
-        return @min(self.buttons.len - 1, self.first + @as(usize, @intFromFloat((g_mouse_x - self.rect.x) / self.size)));
+        const indices = self.buttonIndices();
+        const slot: usize = @intFromFloat((g_mouse_x - self.rect.x) / self.size);
+        return indices[@min(indices.len - 1, slot)];
     }
 
     fn targetAt(self: PaneControls, app: *App) ?PaneControlTarget {
@@ -1517,7 +1556,9 @@ fn paneControls(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) ?P
         // Wider than tall so the glyphs breathe without growing the strip's height.
         const button_width = size + 6 * scale;
         const available = bounds.width - right_inset - 9 * scale - grip_width;
-        const count: usize = @intFromFloat(@min(@as(f32, @floatFromInt(buttons.len)), @max(0, @floor(available / button_width))));
+        var indices: [pane_controls_mod.Settings.max_buttons]u8 = undefined;
+        const eligible = app.config.pane_controls.visibleButtonIndices(leaf.pane.is_floating, &indices).len;
+        const count: usize = @intFromFloat(@min(@as(f32, @floatFromInt(eligible)), @max(0, @floor(available / button_width))));
         if (count == 0 or height < renderer.ui_cell_h) return null;
         const width = button_width * @as(f32, @floatFromInt(count));
         const rect: ui_semantics.Bounds = .{
@@ -1537,7 +1578,9 @@ fn paneControls(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) ?P
             .rect = rect,
             .grip = if (grip_width > 0) .{ .x = strip_x, .y = rect.y, .width = grip_width, .height = height } else null,
             .size = button_width,
-            .first = buttons.len - count,
+            .first = eligible - count,
+            .end = eligible,
+            .indices = indices,
             .buttons = buttons,
             .revision = app.config.pane_controls.revision,
         };
@@ -1597,8 +1640,9 @@ fn renderPaneControls(app: *App, renderer: *FtRenderer, controls: PaneControls) 
         const fg = color_math.mixColor(bg, theme.foreground, if (hot) 0.85 else 0.35);
         drawCenteredUiIcon(renderer, grip, pane_control_grip_icon, fg);
     }
-    for (controls.buttons[controls.first..], controls.first..) |*button, i| {
-        const left = rect.x + controls.size * @as(f32, @floatFromInt(i - controls.first));
+    for (controls.buttonIndices(), 0..) |i, slot| {
+        const button = &controls.buttons[i];
+        const left = rect.x + controls.size * @as(f32, @floatFromInt(slot));
         const value = paneControlValue(app, controls.pane, button.*);
         const enabled = value != null;
         const fg = color_math.mixColor(bg, theme.foreground, if (!enabled) 0.2 else if (hover == i) 0.92 else 0.42);
@@ -1638,6 +1682,7 @@ fn renderPaneControlTooltip(app: *App, renderer: *FtRenderer, controls: PaneCont
     const runtime = if (app.lua) |*lua| lua else return;
     const hover = g_pane_control_hover orelse return;
     const index = hover.button orelse return;
+    const slot = std.mem.indexOfScalar(u8, controls.buttonIndices(), @intCast(index)) orelse return;
     const button = &controls.buttons[index];
     const toggled = paneControlToggled(button.*, if (hover.target) |target| target.value else null);
     const label = if (toggled and button.alternate.len != 0)
@@ -1651,7 +1696,7 @@ fn renderPaneControlTooltip(app: *App, renderer: *FtRenderer, controls: PaneCont
         .placement = if (viewport) |size| .{
             .viewport = size,
             .anchor = .{
-                .x = controls.rect.x + @as(f32, @floatFromInt(index - controls.first)) * controls.size,
+                .x = controls.rect.x + @as(f32, @floatFromInt(slot)) * controls.size,
                 .y = controls.rect.y,
                 .width = controls.size,
                 .height = controls.rect.height,
@@ -1755,6 +1800,259 @@ fn paneLabel(pane: *const Pane, buf: []u8) []const u8 {
     const base = cwd[if (std.mem.lastIndexOfAny(u8, cwd, "/\\")) |i| i + 1 else 0..];
     if (base.len > 0) return base;
     return std.fmt.bufPrint(buf, "Pane {d}", .{pane.id}) catch "Pane";
+}
+
+const floating_pill_icon = "\u{ea85}"; // Codicon terminal
+
+const PillTiling = struct {
+    advance: f32 = 0,
+    cross: f32 = 0,
+    line_size: f32 = 0,
+
+    fn place(self: *PillTiling, region: PaneBounds, width: f32, height: f32, position: ?Pane.PillPosition, settings: Config.FloatingPane.Pills, scale: f32) ui_semantics.Bounds {
+        const area = layout_drag.rect(region);
+        const w = @min(width, area.width);
+        const h = @min(height, area.height);
+        const x, const y = if (position) |p|
+            .{ p.x * area.width, p.y * area.height }
+        else blk: {
+            const horizontal = settings.flow == .horizontal;
+            const size = if (horizontal) w else h;
+            const gap = settings.gap * scale;
+            const span = if (horizontal) area.width else area.height;
+            if (self.line_size > 0 and gap + self.advance + size + gap > span) {
+                self.cross += self.line_size + gap;
+                self.advance = 0;
+                self.line_size = 0;
+            }
+            const dx = gap + if (horizontal) self.advance else self.cross;
+            const dy = gap + if (horizontal) self.cross else self.advance;
+            self.line_size = @max(self.line_size, if (horizontal) h else w);
+            self.advance += size + gap;
+            const right = settings.anchor == .bottom_right or settings.anchor == .top_right;
+            const bottom = settings.anchor == .bottom_right or settings.anchor == .bottom_left;
+            break :blk .{ if (right) area.width - w - dx else dx, if (bottom) area.height - h - dy else dy };
+        };
+        return .{
+            .x = area.x + std.math.clamp(x, 0, area.width - w),
+            .y = area.y + std.math.clamp(y, 0, area.height - h),
+            .width = w,
+            .height = h,
+        };
+    }
+};
+
+const FloatingPill = struct {
+    pane: *Pane,
+    rect: ui_semantics.Bounds,
+    region: PaneBounds,
+
+    fn normalizedBounds(self: FloatingPill) [4]f32 {
+        const area = layout_drag.rect(self.region);
+        return .{ (self.rect.x - area.x) / area.width, (self.rect.y - area.y) / area.height, self.rect.width / area.width, self.rect.height / area.height };
+    }
+};
+
+fn pillDirectionScore(direction: @import("../mux.zig").FocusDirection, from: ui_semantics.Bounds, to: ui_semantics.Bounds) [3]f32 {
+    const dx = to.x + to.width / 2 - from.x - from.width / 2;
+    const dy = to.y + to.height / 2 - from.y - from.height / 2;
+    const advance, const across = switch (direction) {
+        .left => .{ -dx, dy },
+        .right => .{ dx, dy },
+        .up => .{ -dy, dx },
+        .down => .{ dy, dx },
+    };
+    // Prefer a pill in the requested half-plane. At the edge, wrap to
+    // the opposite side, breaking ties by distance across that axis.
+    if (advance < 0) return .{ 1, advance, @abs(across) };
+    if (advance == 0) {
+        // A single row or column can still be cycled using either axis.
+        const along_line = if (direction == .left or direction == .up) -across else across;
+        return .{ if (along_line > 0) 2 else 3, along_line, 0 };
+    }
+    return .{ 0, advance * advance + across * across, @abs(across) };
+}
+
+fn pillScoreLess(a: [3]f32, b: [3]f32) bool {
+    for (a, b) |left, right| {
+        if (left != right) return left < right;
+    }
+    return false;
+}
+
+fn visiblePaneFromPill(direction: @import("../mux.zig").FocusDirection, origin: ui_semantics.Bounds, leaves: []const LayoutLeaf, best: [3]f32) ?*Pane {
+    var nearest: ?*Pane = null;
+    var nearest_score = best;
+    for (leaves) |leaf| {
+        if (leaf.bounds.width == 0 or leaf.bounds.height == 0) continue;
+        const score = pillDirectionScore(direction, origin, layout_drag.rect(leaf.bounds));
+        if (score[0] != 0 or !pillScoreLess(score, nearest_score)) continue;
+        nearest = leaf.pane;
+        nearest_score = score;
+    }
+    return nearest;
+}
+
+const FloatingPills = struct {
+    tab: *@import("../mux.zig").Tab,
+    region: PaneBounds,
+    index: usize = 0,
+    tiling: PillTiling = .{},
+    settings: Config.FloatingPane.Pills,
+    scale: f32,
+
+    fn init(app: *App) ?FloatingPills {
+        const tab = if (app.mux) |*mux| mux.activeTab() orelse return null else return null;
+        for (tab.panes.items) |pane| {
+            if (tab.floatingPillPane(pane)) break;
+        } else return null;
+        return .{ .tab = tab, .region = app.activeLayoutBounds(), .settings = app.config.floating_pane.pills, .scale = @max(1, c.sapp_dpi_scale()) };
+    }
+
+    fn next(self: *FloatingPills, renderer: *FtRenderer) ?FloatingPill {
+        while (self.index < self.tab.panes.items.len) {
+            const pane = self.tab.panes.items[self.index];
+            self.index += 1;
+            if (!self.tab.floatingPillPane(pane)) continue;
+            var fallback: [32]u8 = undefined;
+            const label = paneLabel(pane, &fallback);
+            const width = @ceil(std.math.clamp(renderer.measureUiLabel(label, false) + pillLabelInset(self.scale) + 12 * self.scale, 110 * self.scale, 280 * self.scale));
+            const height = @ceil(@max(36 * self.scale, renderer.ui_cell_h + 14 * self.scale));
+            const rect = self.tiling.place(self.region, width, height, pane.floating_pill_position, self.settings, self.scale);
+            return .{ .pane = pane, .rect = rect, .region = self.region };
+        }
+        return null;
+    }
+};
+
+fn pillLabelInset(scale: f32) f32 {
+    return 36 * scale;
+}
+
+fn floatingPillAt(app: *App, x: f32, y: f32) ?FloatingPill {
+    const renderer = if (g_ft_renderer) |*renderer| renderer else return null;
+    var pills = FloatingPills.init(app) orelse return null;
+    var hit: ?FloatingPill = null;
+    while (pills.next(renderer)) |pill| {
+        if (layout_drag.contains(pill.rect, x, y)) hit = pill;
+    }
+    return hit;
+}
+
+fn selectedFloatingPill(app: *App) ?*Pane {
+    const target = app.floating_pill_selection orelse return null;
+    if (app.mux) |*mux| if (mux.activeTab()) |tab| {
+        if (tab.id == target.tab_id) for (tab.panes.items) |pane| {
+            if (pane.id == target.pane_id and tab.floatingPillPane(pane)) return pane;
+        };
+    };
+    app.floating_pill_selection = null;
+    return null;
+}
+
+fn focusFloatingPill(app: *App, direction: @import("../mux.zig").FocusDirection) bool {
+    const selected = selectedFloatingPill(app);
+    const renderer = if (g_ft_renderer) |*value| value else return selected != null;
+    var pills = FloatingPills.init(app) orelse return false;
+    const origin = if (selected) |pane| blk: {
+        while (pills.next(renderer)) |pill| {
+            if (pill.pane == pane) break :blk pill.rect;
+        }
+        return false;
+    } else if (app.activePane()) |pane| blk: {
+        var leaves: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
+        for (app.computeActiveLayout(&leaves)) |leaf| {
+            if (leaf.pane == pane) break :blk layout_drag.rect(leaf.bounds);
+        }
+        return false;
+    } else {
+        const latest = pills.tab.latestFloatingPill() orelse return false;
+        app.floating_pill_selection = .{ .tab_id = pills.tab.id, .pane_id = latest.id };
+        app.requestRedraw();
+        return true;
+    };
+    pills.index = 0;
+    pills.tiling = .{};
+    var next = selected;
+    // Enter from a regular pane only when a pill is in the requested direction.
+    // Once among pills, allow wrapping in every direction.
+    var best: [3]f32 = .{ if (selected == null) 1 else 4, 0, 0 };
+    while (pills.next(renderer)) |pill| {
+        if (pill.pane == selected) continue;
+        const score = pillDirectionScore(direction, origin, pill.rect);
+        if (pillScoreLess(score, best)) {
+            best = score;
+            next = pill.pane;
+        }
+    }
+    if (selected != null) {
+        var leaves: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
+        if (visiblePaneFromPill(direction, origin, app.computeActiveLayout(&leaves), best)) |pane| {
+            cancelPillSelection(app);
+            mux_ops.focusPaneById(app, pane.id);
+            return true;
+        }
+    }
+    const target = next orelse return false;
+    app.floating_pill_selection = .{ .tab_id = pills.tab.id, .pane_id = target.id };
+    app.requestRedraw();
+    return true;
+}
+
+var g_pill_keys: std.StaticBitSet(512) = .empty;
+
+fn cancelPillSelection(app: *App) void {
+    if (app.floating_pill_selection == null) return;
+    app.floating_pill_selection = null;
+    app.requestRedraw();
+}
+
+fn pillKeyDown(app: *App, event: c.sapp_event, key: ghostty.Key) bool {
+    if (key == .tab) {
+        cancelPillSelection(app);
+        return false;
+    }
+    const index = event.key_code;
+    if (index < g_pill_keys.capacity() and event.key_repeat and g_pill_keys.isSet(index) and app.floating_pill_selection == null) return true;
+    if (key != .enter and key != .numpad_enter and key != .escape) return false;
+    const pane = selectedFloatingPill(app) orelse return false;
+    if (index < g_pill_keys.capacity()) g_pill_keys.set(index);
+    cancelPillSelection(app);
+    if (key != .escape) mux_ops.setFloatingMinimizedById(app, pane.id, false);
+    return true;
+}
+
+fn renderFloatingPills(app: *App, renderer: *FtRenderer, draw: bool) void {
+    const selected = selectedFloatingPill(app);
+    var pills = FloatingPills.init(app) orelse return;
+    const label_inset = pillLabelInset(pills.scale);
+    while (pills.next(renderer)) |pill| {
+        var fallback: [32]u8 = undefined;
+        var cut: [256]u8 = undefined;
+        const label = paneLabel(pill.pane, &fallback);
+        const rect = pill.rect;
+        const text = fitUiLabel(renderer, label, false, @max(0, rect.width - label_inset - 12 * pills.scale), &cut);
+        if (!draw) {
+            renderer.preRasterizeUiLabel(floating_pill_icon, false);
+            renderer.preRasterizeUiLabel(text, false);
+            continue;
+        }
+        const colors = app.config.terminal_theme;
+        const fg = colors.foreground;
+        const highlighted = pill.pane == selected;
+        const border = if (highlighted) colors.palette[4] else app.config.floating_active_color;
+        const bg = color_math.mixColor(colors.background, border, if (highlighted) 0.42 else 0.16);
+        const radius = rect.height / 2;
+        drawRoundedRect(rect.x, rect.y, rect.width, rect.height, radius, bg.r, bg.g, bg.b, 255);
+        drawRoundedRectOutline(rect.x, rect.y, rect.width, rect.height, radius, if (highlighted) 2 * pills.scale else 1, border.r, border.g, border.b, 255);
+        if (rect.height >= renderer.ui_cell_h) {
+            if (rect.width >= label_inset) {
+                drawCenteredUiIcon(renderer, .{ .x = rect.x, .y = rect.y, .width = label_inset, .height = rect.height }, floating_pill_icon, fg);
+            }
+            renderer.drawUiLabel(rect.x + label_inset, rect.y + (rect.height - renderer.ui_cell_h) / 2, text, fg.r, fg.g, fg.b, false);
+            c.sgl_load_default_pipeline();
+        }
+    }
 }
 
 fn dockHeaderText(item: DockHeaderItem, header: *const DockHeader, buf: []u8) []const u8 {
@@ -2099,6 +2397,93 @@ fn drawLayoutDrag(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf, 
         };
         break;
     }
+}
+
+test "floating pills pack right to left and wrap upward" {
+    var tiling: PillTiling = .{};
+    const region: PaneBounds = .{ .x = 20, .y = 30, .width = 340, .height = 600 };
+    const first = tiling.place(region, 140, 36, null, .{}, 1);
+    const second = tiling.place(region, 120, 36, null, .{}, 1);
+    const third = tiling.place(region, 110, 36, null, .{}, 1);
+    try std.testing.expectEqual(ui_semantics.Bounds{ .x = 210, .y = 584, .width = 140, .height = 36 }, first);
+    try std.testing.expectEqual(ui_semantics.Bounds{ .x = 80, .y = 584, .width = 120, .height = 36 }, second);
+    try std.testing.expectEqual(ui_semantics.Bounds{ .x = 240, .y = 538, .width = 110, .height = 36 }, third);
+    tiling = .{};
+    const settings: Config.FloatingPane.Pills = .{ .anchor = .top_left, .flow = .vertical, .gap = 8 };
+    const top = tiling.place(region, 140, 36, null, settings, 1);
+    _ = tiling.place(region, 140, 36, .{ .x = 0.5, .y = 0.5 }, settings, 1);
+    const below = tiling.place(region, 120, 36, null, settings, 1);
+    try std.testing.expectEqual(ui_semantics.Bounds{ .x = 28, .y = 38, .width = 140, .height = 36 }, top);
+    try std.testing.expectEqual(ui_semantics.Bounds{ .x = 28, .y = 82, .width = 120, .height = 36 }, below);
+}
+
+test "pill navigation prefers the requested direction and wraps at the edge" {
+    const left: ui_semantics.Bounds = .{ .x = 20, .y = 80, .width = 110, .height = 36 };
+    const middle: ui_semantics.Bounds = .{ .x = 140, .y = 80, .width = 110, .height = 36 };
+    const right: ui_semantics.Bounds = .{ .x = 260, .y = 80, .width = 110, .height = 36 };
+    const above: ui_semantics.Bounds = .{ .x = 260, .y = 30, .width = 110, .height = 36 };
+    try std.testing.expect(pillScoreLess(pillDirectionScore(.left, right, middle), pillDirectionScore(.left, right, left)));
+    try std.testing.expect(pillScoreLess(pillDirectionScore(.left, left, right), pillDirectionScore(.left, left, middle)));
+    try std.testing.expect(pillScoreLess(pillDirectionScore(.right, right, left), pillDirectionScore(.right, right, middle)));
+    try std.testing.expect(pillScoreLess(pillDirectionScore(.up, above, right), pillDirectionScore(.up, above, left)));
+    try std.testing.expect(pillScoreLess(pillDirectionScore(.down, left, middle), pillDirectionScore(.down, left, right)));
+    try std.testing.expect(pillScoreLess(pillDirectionScore(.down, right, left), pillDirectionScore(.down, right, middle)));
+}
+
+test "focus can leave a pill for a visible pane before wrapping" {
+    const origin: ui_semantics.Bounds = .{ .x = 200, .y = 400, .width = 100, .height = 36 };
+    const other_pill: ui_semantics.Bounds = .{ .x = 80, .y = 400, .width = 100, .height = 36 };
+    var terminal = Pane.init(std.testing.allocator);
+    const leaves: []const LayoutLeaf = &.{.{ .pane = &terminal, .bounds = .{
+        .x = 0,
+        .y = 0,
+        .width = 500,
+        .height = 450,
+    } }};
+    try std.testing.expectEqual(&terminal, visiblePaneFromPill(.up, origin, leaves, pillDirectionScore(.up, origin, other_pill)).?);
+    try std.testing.expect(visiblePaneFromPill(.left, origin, leaves, pillDirectionScore(.left, origin, other_pill)) == null);
+}
+
+test "pill selection leaves directional bindings and Tab to normal key routing" {
+    var app = App.init(std.testing.allocator);
+    app.floating_pill_selection = .{ .tab_id = 1, .pane_id = 2 };
+    var event = std.mem.zeroes(c.sapp_event);
+    event.key_code = c.SAPP_KEYCODE_LEFT;
+    try std.testing.expect(!pillKeyDown(&app, event, .arrow_left));
+    try std.testing.expectEqual(@as(usize, 2), app.floating_pill_selection.?.pane_id);
+    event.key_code = c.SAPP_KEYCODE_TAB;
+    event.modifiers = c.SAPP_MODIFIER_SHIFT;
+    try std.testing.expect(!pillKeyDown(&app, event, .tab));
+    try std.testing.expect(app.floating_pill_selection == null);
+    try std.testing.expect(!g_pill_keys.isSet(c.SAPP_KEYCODE_TAB));
+}
+
+test "floating pills drag using their own height" {
+    const region: PaneBounds = .{ .x = 20, .y = 30, .width = 800, .height = 600 };
+    var tiling: PillTiling = .{};
+    const first = tiling.place(region, 140, 36, null, .{}, 1);
+    var pane = Pane.init(std.testing.allocator);
+    const pill: FloatingPill = .{ .pane = &pane, .rect = first, .region = region };
+    const drag: FloatingDrag = .{ .pane_id = 1, .grip = .move, .mouse_x = 0, .mouse_y = 0, .bounds = pill.normalizedBounds(), .pill = true };
+    const x, const y, _, _ = drag.movedBounds(0, 0.5);
+    const bottom = tiling.place(region, 140, 36, .{ .x = x, .y = y }, .{}, 1);
+    try std.testing.expectApproxEqAbs(@as(f32, 594), bottom.y, 0.001);
+    try std.testing.expect(layout_drag.contains(bottom, 700, 629));
+}
+
+test "a pill click stays below the drag threshold even at high DPI" {
+    var drag: FloatingDrag = .{
+        .pane_id = 1,
+        .grip = .move,
+        .mouse_x = 20,
+        .mouse_y = 40,
+        .bounds = .{ 0.25, 0.25, 0.5, 0.5 },
+        .pill = true,
+    };
+    try std.testing.expect(!drag.shouldMove(27, 42, 2));
+    try std.testing.expect(drag.shouldMove(28, 42, 2));
+    drag.moved = true;
+    try std.testing.expect(drag.shouldMove(20, 40, 2));
 }
 
 test "floating drag clamps movement and keeps opposite resize edges anchored" {
@@ -3473,7 +3858,8 @@ fn panePointerBlocked(app: *App, x: f32, y: f32) bool {
         g_drag_node != null or g_scrollbar_drag_pane != null or g_overlay_scrollbar_drag_id_len > 0 or
         g_selection_pointer_active or quick_select.inputActive(app) or sidebarContains(x, y) or
         topBarHitTest(app, x, y, c.sapp_widthf()).inBar() or bottomBarHitTest(app, x, y, c.sapp_widthf()).inBar() or
-        hitTestOverlayWheel(x, y) != null or (g_clay_surface.active and g_clay_surface.owner_index == 0);
+        hitTestOverlayWheel(x, y) != null or (g_clay_surface.active and g_clay_surface.owner_index == 0) or
+        floatingPillAt(app, x, y) != null;
 }
 
 fn luaPanePointerBlocked(app: *App, x: f32, y: f32) bool {
@@ -5228,6 +5614,8 @@ fn shouldUseIdleFrameCap(app: *App, visually_active: bool, now_ns: i128) bool {
 }
 
 pub fn run(app: *App) !void {
+    app.focus_floating_pill = focusFloatingPill;
+    defer app.focus_floating_pill = null;
     g_renderer_ready = false;
     g_logged_first_frame = false;
     g_frame_index = 0;
@@ -5293,6 +5681,7 @@ pub fn run(app: *App) !void {
     g_last_frame_swapchain_submit_ms = 0;
     g_drag_node = null;
     g_floating_drag = null;
+    g_pill_keys = .empty;
     g_layout_drag = null;
     g_layout_drag_escape_up = false;
     g_pane_drag_hover = null;
@@ -5758,11 +6147,15 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     // Layout changes can put a different pane under a stationary pointer.
     _ = setPaneControlHover(if (pane_controls) |controls| controls.hover(app) else null, after_tick_ns);
     if (g_ft_renderer) |*renderer| {
+        renderFloatingPills(app, renderer, false);
         for (leaves) |leaf| if (leaf.header > 0) renderDockHeader(app, renderer, leaf, false);
         renderDockHeaderTooltip(app, renderer, leaves, false);
         if (pane_controls) |controls| {
             if (controls.revision == app.config.pane_controls.revision) {
-                for (controls.buttons[controls.first..]) |*button| renderer.preRasterizeUiLabel(paneControlIcon(button, paneControlValue(app, controls.pane, button.*)), false);
+                for (controls.buttonIndices()) |index| {
+                    const button = &controls.buttons[index];
+                    renderer.preRasterizeUiLabel(paneControlIcon(button, paneControlValue(app, controls.pane, button.*)), false);
+                }
                 renderer.preRasterizeUiLabel(pane_control_grip_icon, false);
                 renderer.preRasterizeUiLabel("…", false);
                 renderPaneControlTooltip(app, renderer, controls, null);
@@ -6784,6 +7177,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                 drawRoundedRectOutline(b.x, b.y, b.width, b.height, radius, app.config.split_width, border.r, border.g, border.b, 255);
             }
         }
+        renderFloatingPills(app, renderer, true);
         if (app.config.debug_overlay) {
             drawDebugOverlay(app, renderer, width, height);
         }
@@ -7946,20 +8340,36 @@ fn eventCb(ev: [*c]const c.sapp_event, user_data: ?*anyopaque) callconv(.c) void
     const app = appFromUserData(user_data) orelse return;
     const event = ev.*;
 
+    switch (event.type) {
+        c.SAPP_EVENTTYPE_MOUSE_DOWN => cancelPillSelection(app),
+        c.SAPP_EVENTTYPE_UNFOCUSED, c.SAPP_EVENTTYPE_ICONIFIED => {
+            cancelPillSelection(app);
+            g_pill_keys = .empty;
+        },
+        else => {},
+    }
     if (layoutDragEvent(app, event)) return;
-    if (g_floating_drag) |drag| {
+    if (g_floating_drag) |*drag| {
         switch (event.type) {
             c.SAPP_EVENTTYPE_MOUSE_MOVE => {
                 g_mouse_x = event.mouse_x;
                 g_mouse_y = event.mouse_y;
-                updateFloatingDrag(app, drag, event.mouse_x, event.mouse_y);
+                if (drag.shouldMove(event.mouse_x, event.mouse_y, @max(1, c.sapp_dpi_scale()))) {
+                    drag.moved = true;
+                    updateFloatingDrag(app, drag.*, event.mouse_x, event.mouse_y);
+                    setMouseCursor(drag.grip.cursor());
+                }
                 c.sapp_consume_event();
                 return;
             },
             c.SAPP_EVENTTYPE_MOUSE_UP => if (event.mouse_button == c.SAPP_MOUSEBUTTON_LEFT) {
                 g_mouse_x = event.mouse_x;
                 g_mouse_y = event.mouse_y;
-                updateFloatingDrag(app, drag, event.mouse_x, event.mouse_y);
+                if (drag.shouldMove(event.mouse_x, event.mouse_y, @max(1, c.sapp_dpi_scale()))) {
+                    updateFloatingDrag(app, drag.*, event.mouse_x, event.mouse_y);
+                } else if (floatingPillAt(app, event.mouse_x, event.mouse_y)) |pill| {
+                    if (pill.pane.id == drag.pane_id) mux_ops.setFloatingMinimizedById(app, pill.pane.id, false);
+                }
                 stopFloatingDrag();
                 setMouseCursor(c.SAPP_MOUSECURSOR_ARROW);
                 c.sapp_consume_event();
@@ -8240,6 +8650,11 @@ fn handleKeyDown(app: *App, event: c.sapp_event) void {
     // Windows closes the window on Alt+F4; the pane must not also get F4.
     if (builtin.os.tag == .windows and isWindowCloseChord(key, mods)) return;
 
+    if (pillKeyDown(app, event, key)) {
+        c.sapp_consume_event();
+        return;
+    }
+
     if (quick_select.inputActive(app)) {
         if (key == .escape) {
             enqueueQuickSelectInput(app, .cancel);
@@ -8390,6 +8805,12 @@ fn handleKeyUp(app: *App, event: c.sapp_event) void {
         _ = updateBarHover(app, g_mouse_x, g_mouse_y, c.sapp_widthf(), modifiers);
     }
     if (quick_select.inputActive(app)) {
+        c.sapp_consume_event();
+        return;
+    }
+    const index = event.key_code;
+    if (index < g_pill_keys.capacity() and g_pill_keys.isSet(index)) {
+        g_pill_keys.unset(index);
         c.sapp_consume_event();
         return;
     }
@@ -8899,6 +9320,19 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
         return;
     }
 
+    if (action == .press and hitTestOverlayWheel(event.mouse_x, event.mouse_y) == null) {
+        if (floatingPillAt(app, event.mouse_x, event.mouse_y)) |pill| {
+            if (event.mouse_button == c.SAPP_MOUSEBUTTON_LEFT) {
+                beginFloatingDrag(event, pill.pane, .move, pill.normalizedBounds());
+            } else {
+                g_menu_gesture.held |= mask;
+                g_mouse_button_down = previous_button;
+                c.sapp_consume_event();
+            }
+            return;
+        }
+    }
+
     if (action == .press and event.mouse_button != c.SAPP_MOUSEBUTTON_LEFT) {
         if (hitTestLuaPane(app, event.mouse_x, event.mouse_y)) |target| {
             if (button) |b| {
@@ -9001,22 +9435,7 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
             }
         }
         if (floatingGrip(app, event.mouse_x, event.mouse_y)) |hit| {
-            const pane = hit.pane;
-            g_floating_drag = .{
-                .pane_id = pane.id,
-                .grip = hit.grip,
-                .mouse_x = event.mouse_x,
-                .mouse_y = event.mouse_y,
-                .bounds = .{ pane.floating_x, pane.floating_y, pane.floating_width, pane.floating_height },
-            };
-            g_mouse_button_down = null;
-            g_scrollbar_hover_pane = null;
-            g_terminal_pointer_mods = null;
-            setMouseCursor(hit.grip.cursor());
-            if (builtin.os.tag == .windows) {
-                if (c.sapp_win32_get_hwnd()) |hwnd| _ = win32.SetCapture(@ptrCast(@constCast(hwnd)));
-            }
-            c.sapp_consume_event();
+            beginFloatingDrag(event, hit.pane, hit.grip, null);
             return;
         }
         if (dockHeaderAt(app, event.mouse_x, event.mouse_y)) |header| {
@@ -9382,6 +9801,12 @@ fn handleMouseMove(app: *App, event: c.sapp_event) void {
     }
 
     if (g_mouse_button_down == null) {
+        if (floatingPillAt(app, event.mouse_x, event.mouse_y) != null) {
+            g_scrollbar_hover_pane = null;
+            setDockHeaderHover(app, null);
+            setTextSelectionCursor(.hand);
+            return;
+        }
         if (ghosttyMods(event.modifiers) == 0) {
             pane_hover = paneDragHoverAt(app, event.mouse_x, event.mouse_y);
             if (pane_hover) |hover| if (hover.hot) {
@@ -9512,6 +9937,10 @@ fn handleScroll(app: *App, event: c.sapp_event) void {
     }
 
     if (g_scrollbar_drag_pane != null) return;
+    if (floatingPillAt(app, event.mouse_x, event.mouse_y) != null) {
+        c.sapp_consume_event();
+        return;
+    }
     if (hitTestLuaPane(app, event.mouse_x, event.mouse_y)) |target| {
         if (event.scroll_y == 0 or target.surface.ref < 0) return;
         var hit = target;
@@ -9611,6 +10040,7 @@ fn mapKey(key_code: c.sapp_keycode) ghostty.Key {
         c.SAPP_KEYCODE_8 => .digit_8,
         c.SAPP_KEYCODE_9 => .digit_9,
         c.SAPP_KEYCODE_ENTER => .enter,
+        c.SAPP_KEYCODE_KP_ENTER => .numpad_enter,
         c.SAPP_KEYCODE_TAB => .tab,
         c.SAPP_KEYCODE_BACKSPACE => .backspace,
         c.SAPP_KEYCODE_DELETE => .delete,

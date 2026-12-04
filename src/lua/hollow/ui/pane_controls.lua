@@ -11,6 +11,7 @@ function M.defaults()
     { action = "split_down", icon = icons.split_down },
     { action = "float", icon = icons.window_float },
     { action = "zoom", icon = icons.window_zoom, alternate_icon = icons.window_unzoom },
+    { action = "minimize", icon = icons.window_minimize },
     { action = "close", icon = icons.window_close },
   }
 end

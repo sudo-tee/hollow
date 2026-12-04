@@ -12,7 +12,7 @@ pub fn contentInfo(context: *anyopaque, id: usize) ?bridge.PaneContentInfo {
     const mux = if (app.mux) |*value| value else null;
     const edge: ?[]const u8 = if (mux) |m| if (m.paneEdge(pane)) |value| @tagName(value) else null else null;
     const dock = if (mux) |m| m.paneDock(pane) else null;
-    var info: bridge.PaneContentInfo = .{ .kind = .terminal, .hidden = pane.is_hidden, .edge = edge };
+    var info: bridge.PaneContentInfo = .{ .kind = .terminal, .hidden = pane.is_hidden, .minimized = pane.floating_minimized, .edge = edge };
     if (dock) |location| {
         info.dock_edge = @tagName(location.edge);
         info.dock_scope = @tagName(location.scope);

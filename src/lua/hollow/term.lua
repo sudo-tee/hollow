@@ -1204,6 +1204,15 @@ function M.setup(hollow, host_api)
     end
   end
 
+  --- Minimize a floating pane's frame to a pill, or restore it.
+  function hollow.term.set_pane_minimized(pane_id, minimized)
+    check_pane_id(pane_id, "set_pane_minimized(pane_id, minimized)")
+    if type(minimized) ~= "boolean" then
+      error("hollow.term.set_pane_minimized: minimized must be a boolean")
+    end
+    host_api.set_pane_minimized(pane_id, minimized)
+  end
+
   --- Queue a move into another tab in the same workspace, without restarting the pane.
   function hollow.term.move_pane_to_tab(pane_id, tab_id, opts)
     check_pane_id(pane_id, "move_pane_to_tab(pane_id, tab_id, opts)")

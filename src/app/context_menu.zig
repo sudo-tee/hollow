@@ -19,7 +19,7 @@ fn target(app: *App, id: usize) ?*Pane {
     if (!app.window_focused) return null;
     const mux = if (app.mux) |*value| value else return null;
     const pane = app.findPaneById(id) orelse return null;
-    if (!pane.isTerminal() or pane.is_hidden) return null;
+    if (!pane.isTerminal() or pane.is_hidden or pane.floating_minimized) return null;
     if (!mux.activeTabContainsPane(pane) and !mux.dockIsShown(pane)) return null;
     if (mux.activeTab()) |tab| {
         if (tab.maximized_pane != null and tab.maximized_pane != pane and !tab.maximized_show_background and !mux.dockIsShown(pane)) return null;
@@ -40,11 +40,12 @@ pub fn query(app: *App, id: usize, action: Action) ?usize {
         .copy => if (selection.selectionHistoryRange(app, pane) != null) @intCast(app.selection_generation) else null,
         .split_right, .split_down => if (dock == null and can_write) 1 else null,
         .float => if (dock == null) (if (pane.is_floating) 2 else 1) else null,
+        .minimize => if (dock == null and pane.is_floating) 1 else null,
         .zoom => if (dock == null) (if (mux.paneIsMaximized(pane)) 2 else 1) else null,
         .hide => blk: {
             if (dock != null) break :blk 1;
             for ((tab orelse break :blk null).panes.items) |other| {
-                if (other != pane and !other.is_hidden) break :blk 1;
+                if (other != pane and !other.is_hidden and !other.floating_minimized) break :blk 1;
             }
             break :blk null;
         },
@@ -113,6 +114,7 @@ pub fn dispatch(app: *App, request: Request) void {
         },
         .split_right, .split_down => mux_ops.splitPaneTarget(app, id, if (request.action == .split_right) .vertical else .horizontal, 0.5, null, null, null, .send, false, false, false, null, null, null, null, -2, null, null),
         .float => mux_ops.setPaneFloatingById(app, id, value == 1),
+        .minimize => mux_ops.setFloatingMinimizedById(app, id, true),
         .hide => mux_ops.setPaneVisibleById(app, id, false),
         .zoom => if (value == 2) mux_ops.restorePaneLayoutById(app, id) else mux_ops.togglePaneMaximizedById(app, id, false),
         .dock => if (value == 2) mux_ops.undockPaneById(app, id),

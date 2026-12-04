@@ -450,6 +450,10 @@ local function make_host_api()
     end
   end
 
+  function host_api.set_pane_minimized(pane_id, minimized)
+    recorded.set_pane_minimized = { id = pane_id, minimized = minimized }
+  end
+
   function host_api.pane_has_bell(pane_id)
     return panes[pane_id].has_bell or false
   end

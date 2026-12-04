@@ -453,6 +453,12 @@
 ---@field border_radius? number Corner radius in pixels (0–64, default 8; 0 makes square corners)
 ---@field shadow_size? number Shadow spread in pixels (0–64, default 16; 0 hides the shadow)
 ---@field shadow_opacity? number Shadow opacity (0–1, default 0.45; 0 hides the shadow)
+---@field pills? HollowFloatingPillConfig Automatic placement for minimized frames.
+
+---@class HollowFloatingPillConfig
+---@field anchor? "bottom_right"|"bottom_left"|"top_right"|"top_left" Default: "bottom_right".
+---@field flow? "horizontal"|"vertical" Default: "horizontal".
+---@field gap? number Gap between pills and inset from the tab edges (0–64, default 10).
 
 ---@class HollowDockHeaderConfig
 ---@field enabled? boolean Reserve a title strip above docked panes (default true)
@@ -673,6 +679,7 @@
 ---@field is_focused boolean
 ---@field is_floating boolean
 ---@field is_hidden boolean True when excluded from layout and focus; PTY continues running.
+---@field is_minimized boolean True when the floating frame is shown as a pill.
 ---@field edge? "left"|"right"|"top"|"bottom" Window edge the pane is still docked to, when created with `split_pane({ edge = ... })`.
 ---@field dock? HollowPaneDock Window dock holding the pane; docked panes are in no tab.
 ---@field is_maximized boolean
@@ -984,14 +991,14 @@
 ---@field shifted boolean
 ---@field bounds? HollowUiMenuAnchor Rendered bounds in window pixels, when available
 
----@alias HollowTerminalMenuID "copy"|"paste"|"split_right"|"split_down"|"float"|"hide"|"zoom"|"dock"|"move"|"close"|"separator"
+---@alias HollowTerminalMenuID "copy"|"paste"|"split_right"|"split_down"|"float"|"minimize"|"hide"|"zoom"|"dock"|"move"|"close"|"separator"
 
 ---@class HollowTerminalMenuCallback
 ---@field label string
 ---@field icon? string Optional leading glyph
 ---@field action fun(pane: HollowPane)
 
----@alias HollowPaneControlID "split_right"|"split_down"|"float"|"zoom"|"close"|"copy"|"paste"|"hide"
+---@alias HollowPaneControlID "split_right"|"split_down"|"float"|"minimize"|"zoom"|"close"|"copy"|"paste"|"hide"
 
 ---@class HollowPaneControlButton
 ---@field action HollowPaneControlID|fun(pane: HollowPane)
@@ -1991,6 +1998,11 @@ function term.set_pane_floating(pane_id, floating) end
 ---@param pane_id integer
 ---@param visible boolean
 function term.set_pane_visible(pane_id, visible) end
+
+---Minimize a floating pane's frame to a pill, or restore it.
+---@param pane_id integer
+---@param minimized boolean
+function term.set_pane_minimized(pane_id, minimized) end
 
 ---Move a pane into a window-edge dock that stays visible across tab switches.
 ---A tab's last pane and occupied dock slots are refused; docked panes may be re-docked.
@@ -3628,6 +3640,7 @@ function plugins.sync() end
 ---@field copy_mode_search_next fun()
 ---@field copy_mode_search_prev fun()
 ---@field quick_select_start fun(action: "open"|"copy")
+---@field select_minimized_pane fun()
 ---@field quick_select_handlers fun(match_handler:fun(row_text:string):table[], action_handler:fun(kind:string, pattern_index:integer, text:string, fallback:string):string)
 ---@field link_route_handler fun(handler:fun(request:table):any)
 ---@field platform HollowPlatformInfo

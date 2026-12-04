@@ -7,6 +7,7 @@ The buttons appear in this order:
 - **Split Down**
 - **Float / Unfloat**
 - **Zoom / Restore**
+- **Minimize** (floating frames)
 - **Close Pane**
 
 Drag the grip on the left of the strip to split, swap, tile, or dock the pane.

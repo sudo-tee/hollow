@@ -952,6 +952,14 @@ function M.setup(hollow, host_api)
     category = "general",
   })
 
+  register(hollow, "select_minimized_pane", {
+    run = function()
+      host_api.select_minimized_pane()
+    end,
+    desc = "Select Minimized Pane",
+    category = "pane",
+  })
+
   register(hollow, "mux_navigator", {
     run = function()
       hollow.ui.mux_navigator.open()

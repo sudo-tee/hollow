@@ -18,6 +18,7 @@ return {
   window_float = "", -- Codicon multiple-windows: matches the native pane controls.
   window_zoom = "󰘖", -- Diagonal arrows: matches the native pane controls.
   window_unzoom = "󰘕", -- Inverse of window_zoom: restores the layout.
+  window_minimize = "", -- Codicon chrome-minimize: horizontal line.
   window_close = "", -- Codicon chrome-close: matches the top-bar close and native pane controls.
   pin = "",
   pin_off = "󰐄", -- Matches the native dock header's Undock glyph.

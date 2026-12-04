@@ -20,6 +20,7 @@ The full list, grouped by intent:
 | `toggle_pane_floating` | Toggle the active pane between floating and tiled |
 | `float_pane` | Make the active pane floating |
 | `tile_pane` | Return a floating pane to the tiled layout |
+| `select_minimized_pane` | Select a minimized floating frame with the keyboard |
 | `close_pane` | Close the active pane |
 | `respawn_pane` | Restart the exited process of the active persistent pane, keeping its screen |
 

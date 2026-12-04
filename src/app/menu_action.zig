@@ -7,6 +7,7 @@ pub const MenuAction = enum {
     split_right,
     split_down,
     float,
+    minimize,
     hide,
     zoom,
     dock,

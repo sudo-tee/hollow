@@ -83,6 +83,11 @@ pub fn luaSetPaneVisibleCallback(app_ptr: *anyopaque, pane_id: usize, visible: b
     _ = app.enqueueMouse(.{ .set_pane_visible = .{ .pane_id = pane_id, .visible = visible } });
 }
 
+pub fn luaSetPaneMinimizedCallback(app_ptr: *anyopaque, pane_id: usize, minimized: bool) void {
+    const app: *App = @ptrCast(@alignCast(app_ptr));
+    _ = app.enqueueMouse(.{ .set_pane_minimized = .{ .pane_id = pane_id, .minimized = minimized } });
+}
+
 pub fn luaDockPaneCallback(app_ptr: *anyopaque, pane_id: usize, edge: []const u8, scope: []const u8, ratio: f32) void {
     const app: *App = @ptrCast(@alignCast(app_ptr));
     const edge_value = std.meta.stringToEnum(mux_mod.PaneEdge, edge) orelse return;
@@ -916,6 +921,15 @@ pub fn luaTerminalFindCallback(app_ptr: *anyopaque, pane_id: usize, session: usi
     if (app.enqueueMouse(event)) return true;
     input.deinitPendingInputEvent(app.allocator, &event);
     return false;
+}
+
+pub fn luaSelectMinimizedPaneCallback(app_ptr: *anyopaque) void {
+    const app: *App = @ptrCast(@alignCast(app_ptr));
+    const mux = if (app.mux) |*value| value else return;
+    const tab = mux.activeTab() orelse return;
+    const pill = tab.latestFloatingPill() orelse return;
+    app.floating_pill_selection = .{ .tab_id = tab.id, .pane_id = pill.id };
+    app.requestRedraw();
 }
 
 pub fn luaQuickSelectStartCallback(app_ptr: *anyopaque, action: []const u8) void {

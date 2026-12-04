@@ -130,6 +130,40 @@ tiled split tree.
 Bounds are normalized from 0 to 1 within the tab area, excluding docks.
 Split Right and Split Down add a divider inside the current floating frame.
 Drag the top edge to move the whole frame, another outer edge to resize it, or the divider to resize the panes inside.
+Choose **Minimize** in the floating pane's hover controls or right-click menu
+to collapse the frame into a named pill at the bottom-right of the tab area.
+Pills tile right to left and wrap upward when a row fills.
+Click an untouched pill to restore its original frame position, or drag the pill
+to a new location before restoring.
+The restored frame keeps its size and splits and stays inside the tab area.
+The terminals keep running while minimized.
+Use `hollow.term.set_pane_minimized(pane_id, minimized)` from Lua.
+
+Change automatic pill placement in Lua:
+
+```lua
+hollow.config.set({
+  floating_pane = {
+    pills = { anchor = "bottom_right", flow = "horizontal", gap = 10 },
+  },
+})
+```
+
+Use any corner (`bottom_right`, `bottom_left`, `top_right`, `top_left`) and
+either `horizontal` or `vertical` flow.
+Pills you drag by hand keep their position.
+
+Press **Leader → M** (`Ctrl+Space`, then `m` by default) to highlight the
+most recently minimized pill in the current tab.
+Use your normal pane-focus shortcuts (**Ctrl+Shift+Arrow** by default) to move
+between pills and back to visible panes.
+If nothing is in that direction while a pill is selected, navigation wraps
+to a pill at the opposite edge.
+The same shortcuts can select a pill directly when no visible pane is in
+the requested direction.
+**Tab** and **Shift+Tab** leave pill selection and keep their usual behavior.
+Press **Enter** to restore and focus the highlighted frame or **Esc** to cancel.
+The action is also available in the command palette as **Select Minimized Pane**.
 Use `floating = true` to open a separate floating pane without resizing the source.
 Press Ctrl+Shift+F to float the active pane or return it to the tiled layout.
 Drag the top edge to move the pane, or drag a side, the bottom edge, or a corner to resize it.

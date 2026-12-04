@@ -247,6 +247,10 @@ hollow.term.set_pane_visible(pane_id, false) -- hide; keep session running
 hollow.term.set_pane_visible(pane_id, true)  -- show same session
 ```
 
+Use `hollow.term.set_pane_minimized(pane_id, true)` to minimize a floating frame
+to a pill, and `false` to restore it.
+Pane snapshots report `is_minimized` for the entire floating frame.
+
 Hidden panes remain in the mux and keep their terminal process, but are
 excluded from layout, input hit testing and focus navigation. Tiled layouts
 expand into the freed area. Hiding the last visible pane in a tab is ignored.

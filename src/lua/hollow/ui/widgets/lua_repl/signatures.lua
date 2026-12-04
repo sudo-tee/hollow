@@ -168,6 +168,7 @@ return {
   ["hollow.term.set_floating_pane_bounds"] = "fun(pane_id: integer, opts: HollowFloatingPaneBounds)",
   ["hollow.term.set_pane_floating"] = "fun(pane_id: integer|{ pane_id?: integer, id?: integer, floating?: boolean }, floating?: boolean)",
   ["hollow.term.set_pane_foreground_process"] = "fun(pane_id: integer|nil, process: string|nil)",
+  ["hollow.term.set_pane_minimized"] = "fun(pane_id: integer, minimized: boolean)",
   ["hollow.term.set_pane_tags"] = "fun(tags?: string[], pane_id?: integer)",
   ["hollow.term.set_pane_visible"] = "fun(pane_id: integer, visible: boolean)",
   ["hollow.term.set_theme"] = "fun(name: string)",

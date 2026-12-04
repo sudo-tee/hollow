@@ -149,6 +149,7 @@ pub const PaneContentInfo = struct {
     descriptor_json: ?[]const u8 = null,
     floating: bool = false,
     hidden: bool = false,
+    minimized: bool = false,
     /// "left"/"right"/"top"/"bottom" while the pane is docked to that edge.
     edge: ?[]const u8 = null,
     /// Window-edge dock slot ("left"/...) and scope ("global"/"workspace").
@@ -179,6 +180,7 @@ pub const AppCallbacks = struct {
     toggle_pane_maximized: *const fn (app: *anyopaque, pane_id: usize, show_background: bool) void,
     restore_pane_layout: ?*const fn (app: *anyopaque, pane_id: usize) void = null,
     set_pane_visible: *const fn (app: *anyopaque, pane_id: usize, visible: bool) void,
+    set_pane_minimized: ?*const fn (app: *anyopaque, pane_id: usize, minimized: bool) void = null,
     dock_pane: ?*const fn (app: *anyopaque, pane_id: usize, edge: []const u8, scope: []const u8, ratio: f32) void = null,
     undock_pane: ?*const fn (app: *anyopaque, pane_id: usize) void = null,
     get_dock_pane_count: ?*const fn (app: *anyopaque) usize = null,
@@ -298,6 +300,7 @@ pub const AppCallbacks = struct {
     copy_mode_search_prev: *const fn (app: *anyopaque) void,
     terminal_find: *const fn (app: *anyopaque, pane_id: usize, session: usize, operation: []const u8, query: []const u8) bool,
     quick_select_start: *const fn (app: *anyopaque, action: []const u8) void,
+    select_minimized_pane: ?*const fn (app: *anyopaque) void = null,
 };
 
 // LUA_REGISTRYINDEX / LUA_GLOBALSINDEX constants (match the LuaJIT 2.1 ABI)
@@ -2561,6 +2564,9 @@ pub const Runtime = struct {
         api.push_light_userdata(self.state, self.context);
         api.push_cclosure(self.state, l_set_pane_visible, 1);
         api.set_field(self.state, -2, "set_pane_visible");
+        api.push_light_userdata(self.state, self.context);
+        api.push_cclosure(self.state, l_set_pane_minimized, 1);
+        api.set_field(self.state, -2, "set_pane_minimized");
         inline for (.{ .{ l_dock_pane, "dock_pane" }, .{ l_undock_pane, "undock_pane" }, .{ l_get_dock_pane_count, "get_dock_pane_count" }, .{ l_get_dock_pane_id_at, "get_dock_pane_id_at" } }) |entry| {
             api.push_light_userdata(self.state, self.context);
             api.push_cclosure(self.state, entry[0], 1);
@@ -2864,6 +2870,9 @@ pub const Runtime = struct {
         api.push_light_userdata(self.state, self.context);
         api.push_cclosure(self.state, l_quick_select_start, 1);
         api.set_field(self.state, -2, "quick_select_start");
+        api.push_light_userdata(self.state, self.context);
+        api.push_cclosure(self.state, l_select_minimized_pane, 1);
+        api.set_field(self.state, -2, "select_minimized_pane");
 
         api.push_light_userdata(self.state, self.context);
         api.push_cclosure(self.state, l_quick_select_handlers, 1);
@@ -5092,6 +5101,28 @@ fn applyFloatingPaneTable(settings: *config.Config.FloatingPane, api: Api, state
             }
         }
     }
+    api.get_field(state, table_idx, "pills");
+    defer pop(api, state, 1);
+    if (api.value_type(state, -1) != @backingInt(LuaType.table)) return;
+    const pills = absoluteIndex(api, state, -1);
+    inline for (.{ "anchor", "flow" }) |key| {
+        api.get_field(state, pills, key);
+        defer pop(api, state, 1);
+        if (api.value_type(state, -1) == @backingInt(LuaType.string)) {
+            var len: usize = 0;
+            if (api.to_lstring(state, -1, &len)) |text| {
+                if (std.meta.stringToEnum(@TypeOf(@field(settings.pills, key)), text[0..len])) |value| {
+                    @field(settings.pills, key) = value;
+                }
+            }
+        }
+    }
+    api.get_field(state, pills, "gap");
+    defer pop(api, state, 1);
+    if (api.value_type(state, -1) == @backingInt(LuaType.number)) {
+        const gap = api.to_number(state, -1);
+        if (std.math.isFinite(gap)) settings.pills.gap = @floatCast(std.math.clamp(gap, 0, 64));
+    }
 }
 
 fn applyDockHeaderTable(cfg: *config.Config, api: Api, state: *State, table_idx: c_int) void {
@@ -6883,6 +6914,8 @@ fn pushPaneContent(allocator: std.mem.Allocator, api: Api, state: *State, info: 
     }
     api.push_boolean(state, if (info.hidden) 1 else 0);
     api.set_field(state, -2, "is_hidden");
+    api.push_boolean(state, if (info.minimized) 1 else 0);
+    api.set_field(state, -2, "is_minimized");
     if (info.edge) |edge| {
         api.push_lstring(state, edge.ptr, edge.len);
         api.set_field(state, -2, "edge");
@@ -7094,6 +7127,17 @@ fn l_set_pane_visible(state: *State) callconv(.c) c_int {
     if (api.value_type(state, 2) != @backingInt(LuaType.boolean)) return 0;
     const visible = api.to_boolean(state, 2) != 0;
     cbs.set_pane_visible(cbs.app, pane_id, visible);
+    return 0;
+}
+
+fn l_set_pane_minimized(state: *State) callconv(.c) c_int {
+    const ctx = bridgeContext(state);
+    const api = ctx.api;
+    const cbs = ctx.app_callbacks orelse return 0;
+    const callback = cbs.set_pane_minimized orelse return 0;
+    const pane_id = luaPaneIdArg(api, state, 1) orelse return 0;
+    if (api.value_type(state, 2) != @backingInt(LuaType.boolean)) return 0;
+    callback(cbs.app, pane_id, api.to_boolean(state, 2) != 0);
     return 0;
 }
 
@@ -8813,6 +8857,12 @@ fn l_terminal_find(state: *State) callconv(.c) c_int {
     return 1;
 }
 
+fn l_select_minimized_pane(state: *State) callconv(.c) c_int {
+    const cbs = bridgeContext(state).app_callbacks orelse return 0;
+    if (cbs.select_minimized_pane) |callback| callback(cbs.app);
+    return 0;
+}
+
 fn l_quick_select_start(state: *State) callconv(.c) c_int {
     const ctx = bridgeContext(state);
     const api = ctx.api;
@@ -9788,7 +9838,8 @@ test "set_config replaces pane controls and retains original Lua callback indice
     defer cfg.deinit();
     var runtime = try Runtime.init(std.testing.allocator, &cfg);
     defer runtime.deinit();
-    try std.testing.expectEqual(@as(usize, 5), cfg.pane_controls.items().len);
+    try std.testing.expectEqual(@as(usize, 6), cfg.pane_controls.items().len);
+    try std.testing.expectEqual(.minimize, cfg.pane_controls.items()[4].action.builtin);
     try runtime.runString(
         \\hollow = { term = { pane_by_id = function(id) return { id = id } end } }
         \\host_api.set_config({ pane_controls = {
@@ -9816,7 +9867,23 @@ test "set_config replaces pane controls and retains original Lua callback indice
     runtime.clickPaneControl(3, 42);
     try runtime.runString("assert(clicked == nil)");
     try runtime.runString("host_api.set_config({ pane_controls = true })");
-    try std.testing.expectEqual(@as(usize, 5), cfg.pane_controls.items().len);
+    try std.testing.expectEqual(@as(usize, 6), cfg.pane_controls.items().len);
+}
+
+test "set_config supports floating pill tiling options" {
+    var cfg = config.Config.init(std.testing.allocator);
+    defer cfg.deinit();
+    var runtime = try Runtime.init(std.testing.allocator, &cfg);
+    defer runtime.deinit();
+
+    try runtime.runString("host_api.set_config({ floating_pane = { pills = { anchor = 'top_left', flow = 'vertical', gap = 8 } } })");
+    try std.testing.expectEqual(.top_left, cfg.floating_pane.pills.anchor);
+    try std.testing.expectEqual(.vertical, cfg.floating_pane.pills.flow);
+    try std.testing.expectEqual(@as(f32, 8), cfg.floating_pane.pills.gap);
+    try runtime.runString("host_api.set_config({ floating_pane = { pills = { flow = 'invalid', gap = 100 } } })");
+    try std.testing.expectEqual(.top_left, cfg.floating_pane.pills.anchor);
+    try std.testing.expectEqual(.vertical, cfg.floating_pane.pills.flow);
+    try std.testing.expectEqual(@as(f32, 64), cfg.floating_pane.pills.gap);
 }
 
 test "set_config clamps floating pane decoration values and keeps unset fields" {

@@ -595,6 +595,13 @@ pub const Config = struct {
         border_radius: f32 = 8,
         shadow_size: f32 = 16,
         shadow_opacity: f32 = 0.45,
+        pills: Pills = .{},
+
+        pub const Pills = struct {
+            anchor: enum { bottom_right, bottom_left, top_right, top_left } = .bottom_right,
+            flow: enum { horizontal, vertical } = .horizontal,
+            gap: f32 = 10,
+        };
 
         pub fn radius(self: FloatingPane, width: f32, height: f32) f32 {
             return @min(self.border_radius, @min(width, height) * 0.5);

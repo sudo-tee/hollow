@@ -401,6 +401,8 @@ pub const App = struct {
     quick_select_pending_inputs: [64]quick_select.Input = undefined,
     quick_select_pending_input_len: usize = 0,
     quick_select_layout_generation: u32 = 0,
+    floating_pill_selection: ?struct { tab_id: usize, pane_id: usize } = null,
+    focus_floating_pill: ?*const fn (*App, FocusDirection) bool = null,
     pending_session_borrowers: session_borrowers.PendingBorrowers = .{},
     /// App-owned session controllers outlive pane views until close replies
     /// settle. Their connections are destroyed only after mux views unbind.
@@ -663,6 +665,7 @@ pub const App = struct {
             try putJsonField(self.allocator, &object, "dock", .{ .object = dock });
         };
         try object.put(self.allocator, try self.allocator.dupe(u8, "is_floating"), .{ .bool = pane.is_floating });
+        try object.put(self.allocator, try self.allocator.dupe(u8, "is_minimized"), .{ .bool = pane.floating_minimized });
         try object.put(self.allocator, try self.allocator.dupe(u8, "is_maximized"), .{ .bool = if (self.mux) |*mux| mux.paneIsMaximized(pane) else false });
         try object.put(self.allocator, try self.allocator.dupe(u8, "frame"), try self.paneFrameValue(pane));
         try object.put(self.allocator, try self.allocator.dupe(u8, "size"), try self.paneSizeValue(pane));
@@ -1288,6 +1291,7 @@ pub const App = struct {
             .toggle_pane_maximized = lua_callbacks.luaTogglePaneMaximizedCallback,
             .restore_pane_layout = lua_callbacks.luaRestorePaneLayoutCallback,
             .set_pane_visible = lua_callbacks.luaSetPaneVisibleCallback,
+            .set_pane_minimized = lua_callbacks.luaSetPaneMinimizedCallback,
             .dock_pane = lua_callbacks.luaDockPaneCallback,
             .undock_pane = lua_callbacks.luaUndockPaneCallback,
             .get_dock_pane_count = lua_callbacks.luaGetDockPaneCountCallback,
@@ -1404,6 +1408,7 @@ pub const App = struct {
             .copy_mode_search_prev = lua_callbacks.luaCopyModeSearchPrevCallback,
             .terminal_find = lua_callbacks.luaTerminalFindCallback,
             .quick_select_start = lua_callbacks.luaQuickSelectStartCallback,
+            .select_minimized_pane = lua_callbacks.luaSelectMinimizedPaneCallback,
         });
     }
 
@@ -1742,7 +1747,7 @@ pub const App = struct {
         self.signalWake();
     }
 
-    fn markActiveSessionLayoutDirty(self: *App) void {
+    pub fn markActiveSessionLayoutDirty(self: *App) void {
         if (self.session_layout_suppressed) return;
         const mux = if (self.mux) |*value| value else return;
         if (mux.session_workspace_count == 0) return;
