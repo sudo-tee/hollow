@@ -1091,10 +1091,11 @@ fn floatingGrip(app: *App, x: f32, y: f32) ?struct { pane: *Pane, grip: Floating
     while (i > 0) {
         i -= 1;
         const leaf = leaves[i];
-        const w: f32 = @floatFromInt(leaf.bounds.width);
-        const h: f32 = @floatFromInt(leaf.bounds.height);
-        const px = x - @as(f32, @floatFromInt(leaf.bounds.x));
-        const py = y - @as(f32, @floatFromInt(leaf.bounds.y));
+        const bounds = if (leaf.floating_frame) |frame| frame.bounds else leaf.bounds;
+        const w: f32 = @floatFromInt(bounds.width);
+        const h: f32 = @floatFromInt(bounds.height);
+        const px = x - @as(f32, @floatFromInt(bounds.x));
+        const py = y - @as(f32, @floatFromInt(bounds.y));
         if (px < 0 or px >= w or py < 0 or py >= h) continue;
         if (!leaf.pane.is_floating or leaf.pane == tab.maximized_pane) return null;
         const edge_x = @min(6, w * 0.2);
@@ -3829,6 +3830,21 @@ fn drawFloatingShadow(b: ui_semantics.Bounds, radius: f32, size: f32, opacity: f
     }
     c.sgl_end();
     c.sgl_load_default_pipeline();
+}
+
+fn drawFloatingPaneContent(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf, width: f32, height: f32, radius: f32, dim: u8, bell_now: ?i128) void {
+    if (leaf.pane.asTerminalConst()) |term| if (!term.render_state_ready) return;
+    const b = layout_drag.rect(leaf.bounds);
+    if (b.width <= 0 or b.height <= 0) return;
+    const entry = getOrCreatePaneCacheEntry(leaf.pane, leaf.bounds.width, leaf.bounds.height) orelse return;
+    renderer.blitCache(&entry.cache, b.x, b.y, b.width, b.height, width, height, .{
+        .radius = radius,
+        .dim = dim,
+        .frame = if (leaf.floating_frame) |frame| frame.bounds else null,
+    });
+    c.sgl_load_default_pipeline();
+    if (bell_now) |now_ns| drawPaneBell(app, leaf, if (leaf.floating_frame == null) radius else 0, now_ns);
+    if (scroll.paneScrollbarMetrics(app, leaf.pane, leaf.bounds)) |metrics| drawScrollbar(app, metrics);
 }
 
 fn drawPaneBell(app: *App, leaf: LayoutLeaf, radius: f32, now_ns: i128) void {
@@ -6739,21 +6755,34 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
             }
         }
         const style = app.config.floating_pane;
-        for (floating_leaves) |leaf| {
-            if (leaf.pane.asTerminalConst()) |term| if (!term.render_state_ready) continue;
-            const b = layout_drag.rect(leaf.bounds);
-            if (b.width <= 0 or b.height <= 0) continue;
-            const entry = getOrCreatePaneCacheEntry(leaf.pane, leaf.bounds.width, leaf.bounds.height) orelse continue;
-            const radius = style.radius(b.width, b.height);
-            const dim = if (active != null and leaf.pane != active) dim_alpha else 0;
-            const border = if (leaf.pane == active) app.config.floating_active_color else app.config.floating_inactive_color;
-
-            drawFloatingShadow(b, radius, style.shadow_size, style.shadow_opacity);
-            renderer.blitCache(&entry.cache, b.x, b.y, b.width, b.height, width, height, .{ .radius = radius, .dim = dim });
-            c.sgl_load_default_pipeline();
-            if (bell_now) |now_ns| drawPaneBell(app, leaf, radius, now_ns);
-            if (scroll.paneScrollbarMetrics(app, leaf.pane, leaf.bounds)) |metrics| drawScrollbar(app, metrics);
-            drawRoundedRectOutline(b.x, b.y, b.width, b.height, radius, app.config.split_width, border.r, border.g, border.b, 255);
+        var frame_has_focus = false;
+        for (floating_leaves, 0..) |leaf, i| {
+            if (leaf.floating_frame) |frame| {
+                const previous = if (i > 0) floating_leaves[i - 1].floating_frame else null;
+                const next = if (i + 1 < floating_leaves.len) floating_leaves[i + 1].floating_frame else null;
+                const outer = layout_drag.rect(frame.bounds);
+                const radius = style.radius(outer.width, outer.height);
+                if (previous == null or previous.?.root != frame.root) {
+                    frame_has_focus = false;
+                    drawFloatingShadow(outer, radius, style.shadow_size, style.shadow_opacity);
+                    const seam = app.config.split_inactive_color;
+                    drawRoundedRect(outer.x, outer.y, outer.width, outer.height, radius, seam.r, seam.g, seam.b, 255);
+                }
+                frame_has_focus = frame_has_focus or leaf.pane == active;
+                drawFloatingPaneContent(app, renderer, leaf, width, height, radius, if (active != null and leaf.pane != active) dim_alpha else 0, bell_now);
+                if (next == null or next.?.root != frame.root) {
+                    const border = if (frame_has_focus) app.config.floating_active_color else app.config.floating_inactive_color;
+                    drawRoundedRectOutline(outer.x, outer.y, outer.width, outer.height, radius, app.config.split_width, border.r, border.g, border.b, 255);
+                }
+            } else {
+                const b = layout_drag.rect(leaf.bounds);
+                if (b.width <= 0 or b.height <= 0) continue;
+                const radius = style.radius(b.width, b.height);
+                const border = if (leaf.pane == active) app.config.floating_active_color else app.config.floating_inactive_color;
+                drawFloatingShadow(b, radius, style.shadow_size, style.shadow_opacity);
+                drawFloatingPaneContent(app, renderer, leaf, width, height, radius, if (active != null and leaf.pane != active) dim_alpha else 0, bell_now);
+                drawRoundedRectOutline(b.x, b.y, b.width, b.height, radius, app.config.split_width, border.r, border.g, border.b, 255);
+            }
         }
         if (app.config.debug_overlay) {
             drawDebugOverlay(app, renderer, width, height);

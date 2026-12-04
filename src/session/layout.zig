@@ -33,8 +33,26 @@ pub const Tab = struct {
     root: ?usize = null,
     nodes: []const Node = &.{},
     floating: []const Floating = &.{},
+    /// Version 2: independent split trees whose leaves reference `floating`.
+    floating_splits: ?[]const FloatingSplit = null,
     maximized_pane: ?u32 = null,
     maximized_show_background: bool = false,
+
+    pub fn jsonStringify(self: Tab, writer: anytype) !void {
+        try writer.beginObject();
+        inline for (@typeInfo(Tab).@"struct".field_names) |name| {
+            if (!std.mem.eql(u8, name, "floating_splits") or self.floating_splits != null) {
+                try writer.objectField(name);
+                try writer.write(@field(self, name));
+            }
+        }
+        try writer.endObject();
+    }
+};
+
+pub const FloatingSplit = struct {
+    root: usize,
+    nodes: []const Node,
 };
 
 pub const Node = struct {
@@ -99,7 +117,7 @@ pub fn decodeReconciled(a: std.mem.Allocator, bytes: []const u8, panes: []const 
         else => return error.InvalidSessionLayout,
     };
     errdefer parsed.deinit();
-    if (parsed.value.version != 1) return error.UnsupportedSessionLayout;
+    if (!supportedVersion(parsed.value.version)) return error.UnsupportedSessionLayout;
     const arena = parsed.arena.allocator();
     var claimed: [max_panes]bool = @splat(false);
     var changed = false;
@@ -139,6 +157,32 @@ pub fn decodeReconciled(a: std.mem.Allocator, bytes: []const u8, panes: []const 
             result.nodes = pruner.nodes[0..pruner.used];
         }
         result.floating = floating.items;
+        if (tab.floating_splits) |frames| {
+            if (parsed.value.version < 2 or frames.len > max_tab_panes / 2) return error.InvalidSessionLayout;
+            var float_ids: [max_tab_panes]u32 = undefined;
+            for (floating.items, 0..) |item, i| float_ids[i] = item.pane;
+            var frame_claimed: [max_panes]bool = @splat(false);
+            var surviving: std.ArrayList(FloatingSplit) = .empty;
+            try surviving.ensureTotalCapacity(arena, frames.len);
+            for (frames) |frame| {
+                if (frame.nodes.len > max_nodes) return error.InvalidSessionLayout;
+                var frame_pruner: Pruner = .{
+                    .source = frame.nodes,
+                    .panes = float_ids[0..floating.items.len],
+                    .claimed = &frame_claimed,
+                    .nodes = try arena.alloc(Node, frame.nodes.len),
+                };
+                const frame_root = try frame_pruner.visit(frame.root, 1);
+                for (frame_pruner.visited[0..frame.nodes.len]) |reached| if (!reached) return error.InvalidSessionLayout;
+                changed = changed or frame_pruner.pruned or frame_pruner.count < 2;
+                if (frame_pruner.count < 2) continue;
+                surviving.appendAssumeCapacity(if (frame_pruner.pruned)
+                    .{ .root = frame_root.?, .nodes = frame_pruner.nodes[0..frame_pruner.used] }
+                else
+                    frame);
+            }
+            result.floating_splits = if (surviving.items.len == 0) null else surviving.items;
+        }
         if (std.mem.indexOfScalar(u32, members, tab.active_pane) == null) {
             result.active_pane = members[0];
             changed = true;
@@ -268,7 +312,7 @@ pub fn peekName(a: std.mem.Allocator, bytes: []const u8) !?[]u8 {
         else => return null,
     };
     defer parsed.deinit();
-    if (parsed.value.version != 1) return null;
+    if (!supportedVersion(parsed.value.version)) return null;
     return if (parsed.value.name) |name| try a.dupe(u8, name) else null;
 }
 
@@ -285,8 +329,12 @@ pub fn encode(a: std.mem.Allocator, value: Layout, panes: []const u32) ![]u8 {
 const max_nodes = 2 * max_tab_panes - 1;
 const Invalid = error{InvalidSessionLayout};
 
+fn supportedVersion(version: u32) bool {
+    return version == 1 or version == 2;
+}
+
 pub fn validate(value: Layout, panes: []const u32) !void {
-    if (value.version != 1) return error.UnsupportedSessionLayout;
+    if (!supportedVersion(value.version)) return error.UnsupportedSessionLayout;
     if (panes.len == 0 or panes.len > max_panes or value.tabs.len == 0 or
         value.tabs.len > max_panes or value.active_tab >= value.tabs.len)
         return error.InvalidSessionLayout;
@@ -315,6 +363,20 @@ pub fn validate(value: Layout, panes: []const u32) !void {
                 !inRange(floating.restore_ratio, 0.05, 0.95))
                 return error.InvalidSessionLayout;
             try addPane(floating.pane, &members, &count, panes, &seen);
+        }
+        if (tab.floating_splits) |frames| {
+            if (value.version < 2 or frames.len > max_tab_panes / 2) return error.InvalidSessionLayout;
+            const float_ids = members[count - tab.floating.len .. count];
+            var frame_seen: [max_panes]bool = @splat(false);
+            for (frames) |frame| {
+                if (frame.nodes.len > max_nodes) return error.InvalidSessionLayout;
+                var frame_visited: [max_nodes]bool = @splat(false);
+                var frame_members: [max_tab_panes]u32 = undefined;
+                var frame_count: usize = 0;
+                try visit(frame.nodes, frame.root, 1, &frame_visited, &frame_members, &frame_count, float_ids, &frame_seen);
+                if (frame_count < 2) return error.InvalidSessionLayout;
+                for (frame_visited[0..frame.nodes.len]) |reached| if (!reached) return error.InvalidSessionLayout;
+            }
         }
         const ids = members[0..count];
         if (std.mem.indexOfScalar(u32, ids, tab.active_pane) == null)
@@ -552,9 +614,9 @@ test "session pane layout strict JSON version and length" {
         "{\"tabs\":[],\"tabs\":[]}",
     };
     for (bad) |bytes| try std.testing.expectError(error.InvalidSessionLayout, decode(a, bytes, &.{1}));
-    try std.testing.expectError(error.UnsupportedSessionLayout, decode(a, "{\"version\":2,\"tabs\":[]}", &.{1}));
+    try std.testing.expectError(error.UnsupportedSessionLayout, decode(a, "{\"version\":3,\"tabs\":[]}", &.{1}));
     var value: Layout = .{ .tabs = &.{singleTab(&.{.{ .pane = 1 }})} };
-    value.version = 2;
+    value.version = 3;
     try std.testing.expectError(error.UnsupportedSessionLayout, encode(a, value, &.{1}));
     value.version = 1;
     const huge = try a.alloc(u8, max_bytes + 1);
@@ -675,7 +737,7 @@ test "session pane layout reconcile keeps exact layouts and rejects malformed on
         "{\"active_tab\":3,\"tabs\":[{\"active_pane\":1}]}",
     };
     for (bad) |item| try std.testing.expectError(error.InvalidSessionLayout, decodeReconciled(a, item, &.{1}));
-    try std.testing.expectError(error.UnsupportedSessionLayout, decodeReconciled(a, "{\"version\":2,\"tabs\":[]}", &.{1}));
+    try std.testing.expectError(error.UnsupportedSessionLayout, decodeReconciled(a, "{\"version\":3,\"tabs\":[]}", &.{1}));
     // Duplicate references keep the first and still cover every pane.
     const dup = try decodeReconciled(a, "{\"tabs\":[{\"active_pane\":1,\"root\":0,\"nodes\":[{\"pane\":1}]},{\"active_pane\":1,\"floating\":[{\"pane\":1}]}]}", &.{1});
     defer dup.deinit();
@@ -752,7 +814,7 @@ test "session pane layout name peek tolerates unusable blobs" {
     const named = (try peekName(a, "{\"name\":\"work\",\"tabs\":[{\"active_pane\":9}]}")).?;
     defer a.free(named);
     try std.testing.expectEqualStrings("work", named);
-    for ([_][]const u8{ "", "{", "{\"tabs\":[]}", "{\"version\":2,\"name\":\"new\"}", "[1]" }) |bytes|
+    for ([_][]const u8{ "", "{", "{\"tabs\":[]}", "{\"version\":3,\"name\":\"new\"}", "[1]" }) |bytes|
         try std.testing.expect(try peekName(a, bytes) == null);
 }
 

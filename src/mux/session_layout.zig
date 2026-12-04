@@ -48,6 +48,16 @@ pub fn restoreTab(tab: *Tab, value: codec.Tab) !void {
         pane.restore_split_horizontal = floating.restore_horizontal;
         pane.restore_place_first = floating.restore_first;
     }
+    if (value.floating_splits) |frames| {
+        try tab.floating_splits.ensureTotalCapacity(tab.allocator, frames.len);
+        for (frames) |frame| {
+            const root = try restoreNode(tab, frame.nodes, frame.root);
+            tab.floating_splits.appendAssumeCapacity(root);
+            var leaves = Tab.LeafIterator.init(root);
+            const source = leaves.next().?.pane;
+            while (leaves.next()) |leaf| Tab.copyFloatingBounds(leaf.pane, source);
+        }
+    }
     tab.active_pane = try find(tab, value.active_pane);
     tab.maximized_pane = if (value.maximized_pane) |id| try find(tab, id) else null;
     tab.maximized_show_background = value.maximized_show_background;
@@ -86,10 +96,18 @@ pub fn capture(a: std.mem.Allocator, workspace: *Workspace, global: ?*Docks) ![]
     var tabs: std.ArrayList(codec.Tab) = .empty;
     var docks: std.ArrayList(codec.Dock) = .empty;
     var hidden: std.ArrayList(u32) = .empty;
+    var version: u32 = 1;
     for (workspace.tabs.items) |tab| {
         var nodes: std.ArrayList(codec.Node) = .empty;
         var floating: std.ArrayList(codec.Floating) = .empty;
-        const root = if (tab.root_split) |node| try captureNode(temp, &nodes, node, 0) else null;
+        const root = if (tab.root_split) |node| try captureNode(temp, &nodes, node, 0, false) else null;
+        var floating_splits: std.ArrayList(codec.FloatingSplit) = .empty;
+        for (tab.floating_splits.items) |frame| {
+            var frame_nodes: std.ArrayList(codec.Node) = .empty;
+            const frame_root = (try captureNode(temp, &frame_nodes, frame, 0, true)).?;
+            try floating_splits.append(temp, .{ .root = frame_root, .nodes = frame_nodes.items });
+            version = 2;
+        }
         for (tab.panes.items) |pane| {
             const id = ownedId(pane, controller) orelse return error.InvalidSessionLayout;
             try ids.append(temp, id);
@@ -119,6 +137,7 @@ pub fn capture(a: std.mem.Allocator, workspace: *Workspace, global: ?*Docks) ![]
             .root = root,
             .nodes = nodes.items,
             .floating = floating.items,
+            .floating_splits = if (floating_splits.items.len > 0) floating_splits.items else null,
             .maximized_pane = if (tab.maximized_pane) |pane| try ownerId(pane) else null,
             .maximized_show_background = tab.maximized_show_background,
         });
@@ -126,6 +145,7 @@ pub fn capture(a: std.mem.Allocator, workspace: *Workspace, global: ?*Docks) ![]
     try captureDocks(temp, &docks, &ids, &hidden, &workspace.docks, .workspace, controller);
     if (global) |source| try captureDocks(temp, &docks, &ids, &hidden, source, .global, controller);
     return codec.encode(a, .{
+        .version = version,
         .name = workspace.name,
         .active_tab = workspace.activeTabIndex(),
         .tabs = tabs.items,
@@ -149,20 +169,20 @@ fn captureDocks(a: std.mem.Allocator, docks: *std.ArrayList(codec.Dock), ids: *s
     }
 }
 
-fn captureNode(a: std.mem.Allocator, nodes: *std.ArrayList(codec.Node), node: *SplitNode, depth: usize) anyerror!?usize {
+fn captureNode(a: std.mem.Allocator, nodes: *std.ArrayList(codec.Node), node: *SplitNode, depth: usize, floating: bool) anyerror!?usize {
     if (depth >= codec.max_depth or nodes.items.len >= codec.max_panes * 2) return error.InvalidSessionLayout;
     const index = nodes.items.len;
     if (node.kind == .pane) {
         const pane = node.pane orelse return error.InvalidSessionLayout;
         // A floated tile can keep its original leaf as an unfloat shortcut.
         // The wire layout represents it only in the floating list.
-        if (pane.is_floating) return null;
+        if (pane.is_floating and !floating) return null;
         try nodes.append(a, .{ .pane = try ownerId(pane) });
         return index;
     }
     try nodes.append(a, .{});
-    const first = try captureNode(a, nodes, node.first orelse return error.InvalidSessionLayout, depth + 1);
-    const second = try captureNode(a, nodes, node.second orelse return error.InvalidSessionLayout, depth + 1);
+    const first = try captureNode(a, nodes, node.first orelse return error.InvalidSessionLayout, depth + 1, floating);
+    const second = try captureNode(a, nodes, node.second orelse return error.InvalidSessionLayout, depth + 1, floating);
     if (first == null or second == null) {
         // Drop the collapsed split. Only its descendants can refer to the
         // shifted indices; earlier nodes still precede this subtree.

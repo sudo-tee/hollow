@@ -151,12 +151,20 @@ test "session pane spawn mux split floating bounds fullscreen and captured focus
     try std.testing.expectEqual(@as(f32, 1), floating.floating_height);
     try std.testing.expectEqual(split, tab.active_pane.?);
     try std.testing.expect(tab.maximized_pane == null);
-    // A tiled spawn from a floating source reinserts that source atomically.
+    // A normal split of a floating source preserves one outer frame.
+    const root = tab.root_split.?.*;
     tab.active_pane = floating;
-    const tiled = try h.add(4, .{ .split = .{ .tab_id = tab.id, .source_id = floating.id, .direction = .vertical, .ratio = 0.5, .fullscreen = true } });
-    try std.testing.expect(!floating.is_floating);
-    try std.testing.expectEqual(tiled, tab.active_pane.?);
-    try std.testing.expectEqual(tiled, tab.maximized_pane.?);
+    const right = try h.add(4, .{ .split = .{ .tab_id = tab.id, .source_id = floating.id, .direction = .vertical, .ratio = 0.5, .fullscreen = true } });
+    try std.testing.expect(floating.is_floating and right.is_floating);
+    try std.testing.expectEqual(root.first, tab.root_split.?.first);
+    try std.testing.expectEqual(root.second, tab.root_split.?.second);
+    try std.testing.expectEqual(@as(f32, 0.8), floating.floating_x);
+    try std.testing.expectEqual(@as(f32, 0.2), floating.floating_width);
+    try std.testing.expectEqual(floating.floating_x, right.floating_x);
+    try std.testing.expectEqual(floating.floating_width, right.floating_width);
+    try std.testing.expectEqual(tab.floatingSplitRoot(floating).?, tab.floatingSplitRoot(right).?);
+    try std.testing.expectEqual(right, tab.active_pane.?);
+    try std.testing.expectEqual(right, tab.maximized_pane.?);
 }
 
 test "session pane spawn mux missing split target falls back in same workspace" {
@@ -174,23 +182,64 @@ test "session pane spawn mux missing split target falls back in same workspace" 
     try std.testing.expectEqual(active, h.mux.activePane());
 }
 
-test "session pane spawn mux floating-only tab builds tiled split transactionally" {
+test "session pane spawn mux split keeps a floating-only tab floating" {
+    var connection = try fixture.mockConnection();
+    defer fixture.freeMock(&connection);
+    var controller = Controller.init(a, &connection);
+    defer controller.deinit();
+    controller.session_id = try a.dupe(u8, "mock");
+    controller.generation = connection.client.generation;
     var h: Harness = undefined;
     try h.init();
     defer h.deinit();
     h.makeFloatingOnly();
     const tab = h.ws.active_tab.?;
     const source = tab.active_pane.?;
-    const pane = try h.add(2, .{ .split = .{ .tab_id = tab.id, .source_id = source.id, .direction = .horizontal, .ratio = 0.4 } });
+    const pane = try h.add(2, .{ .split = .{ .tab_id = tab.id, .source_id = source.id, .direction = .horizontal, .ratio = 0.25 } });
     try std.testing.expectEqual(@as(usize, 1), h.ws.tabs.items.len);
     try std.testing.expectEqual(@as(usize, 2), tab.panes.items.len);
-    try std.testing.expect(!source.is_floating and !pane.is_floating);
-    const root = tab.root_split.?;
-    try std.testing.expectEqual(source, root.first.?.pane.?);
-    try std.testing.expectEqual(pane, root.second.?.pane.?);
-    try std.testing.expectEqual(@as(f32, 0.6), root.ratio);
+    try std.testing.expect(source.is_floating and pane.is_floating);
+    try std.testing.expect(tab.root_split == null);
+    const frame = tab.floatingSplitRoot(source).?;
+    try std.testing.expectEqual(frame, tab.floatingSplitRoot(pane).?);
+    try std.testing.expectEqual(@as(f32, 0.75), frame.ratio);
+    try std.testing.expectEqual(source.floating_y, pane.floating_y);
+    try std.testing.expectEqual(source.floating_height, pane.floating_height);
+    try std.testing.expectEqual(source.floating_x, pane.floating_x);
+    try std.testing.expectEqual(source.floating_width, pane.floating_width);
     try std.testing.expectEqual(pane, h.mux.activePane().?);
     try std.testing.expect(pane.content.terminal.session_view != null);
+
+    const saved = try @import("mux/session_layout.zig").capture(a, h.ws, null);
+    defer a.free(saved);
+    const codec = @import("session/layout.zig");
+    const decoded = try codec.decode(a, saved, &.{ 1, 2 });
+    defer decoded.deinit();
+    try std.testing.expectEqual(@as(u32, 2), decoded.value.version);
+    try std.testing.expectEqual(@as(usize, 1), decoded.value.tabs[0].floating_splits.?.len);
+    const reduced = try codec.decodeReconciled(a, saved, &.{2});
+    defer reduced.deinit();
+    try std.testing.expect(reduced.changed);
+    try std.testing.expectEqual(@as(u32, 2), reduced.parsed.value.tabs[0].floating[0].pane);
+    try std.testing.expect(reduced.parsed.value.tabs[0].floating_splits == null);
+
+    h.controller.detached = true;
+    h.controller.taken = true;
+    const restored = try h.mux.replaceSessionWorkspace(&h.runtime, fixture.callbacks(), h.cfg, &controller, .{
+        .id = "mock",
+        .attached = true,
+        .revision = 1,
+        .layout = saved,
+        .panes = &.{ .{ .id = 1, .cols = 80, .rows = 24 }, .{ .id = 2, .cols = 80, .rows = 24 } },
+    }, "persistent", null, h.ws.id);
+    const restored_tab = restored.active_tab.?;
+    var buf: [2]@import("mux/types.zig").LayoutLeaf = undefined;
+    const leaves = restored_tab.computeLayout(800, 640, &buf);
+    try std.testing.expectEqual(@as(usize, 2), leaves.len);
+    const restored_frame = leaves[0].floating_frame.?;
+    try std.testing.expectEqual(restored_frame, leaves[1].floating_frame.?);
+    try std.testing.expectEqual(@as(f32, 0.75), restored_frame.root.ratio);
+    try std.testing.expectEqual(restored_frame.bounds.height, leaves[0].bounds.height + 1 + leaves[1].bounds.height);
 }
 
 test "session pane spawn mux duplicate binding rolls back and tab limit rejects mutation" {
@@ -277,7 +326,9 @@ fn reclaimAllocationCase(allocator: std.mem.Allocator) !void {
 }
 
 test "session pane reclaim atomically replaces frozen tabs and owned global docks under allocation failure" {
-    try std.testing.checkAllAllocationFailures(a, reclaimAllocationCase, .{});
+    // Arena growth must take the same allocation path on every pass.
+    var no_resize = std.testing.FailingAllocator.init(a, .{ .resize_fail_index = 0 });
+    try std.testing.checkAllAllocationFailures(no_resize.allocator(), reclaimAllocationCase, .{});
 }
 
 fn allocationCase(allocator: std.mem.Allocator, mode: u8) !void {

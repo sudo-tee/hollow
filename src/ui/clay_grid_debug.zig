@@ -276,9 +276,10 @@ pub const GridDebug = struct {
                     if (tab.maximized_show_background) if (tab.root_split) |node| self.pushTree(tab_index, tab, node, bounds, cell_w_px, cell_h_px);
                     self.pushPane(tab_index, tab, pane, bounds, tab.maximized_show_background);
                 } else if (tab.root_split) |node| self.pushTree(tab_index, tab, node, bounds, cell_w_px, cell_h_px);
-                for (tab.panes.items) |pane| {
-                    if (!pane.is_floating or pane.is_hidden or same(tab.maximized_pane, pane)) continue;
-                    self.pushPane(tab_index, tab, pane, mux.floatingPaneBounds(bounds, pane), true);
+                var leaves: [mux.MAX_LAYOUT_LEAVES]mux.LayoutLeaf = undefined;
+                for (tab.computeLayoutInBounds(bounds, &leaves, cell_w_px, cell_h_px)) |leaf| {
+                    if (!leaf.pane.is_floating or same(tab.maximized_pane, leaf.pane)) continue;
+                    self.pushPane(tab_index, tab, leaf.pane, leaf.bounds, true);
                 }
                 self.pushHidden(tab_index, tab, bounds);
             };

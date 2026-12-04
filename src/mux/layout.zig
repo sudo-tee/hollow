@@ -62,14 +62,18 @@ pub fn hitTestDivider(
     cell_w: u32,
     cell_h: u32,
 ) ?DividerHit {
+    return hitTestVisibleDivider(node, bounds, mx, my, radius, cell_w, cell_h, false);
+}
+
+pub fn hitTestVisibleDivider(node: *SplitNode, bounds: PaneBounds, mx: f32, my: f32, radius: f32, cell_w: u32, cell_h: u32, floating: bool) ?DividerHit {
     if (node.kind != .split) return null;
 
     const first = node.first orelse return null;
     const second = node.second orelse return null;
-    const first_visible = hasVisibleTiledPane(first, null);
-    const second_visible = hasVisibleTiledPane(second, null);
-    if (!first_visible) return if (second_visible) hitTestDivider(second, bounds, mx, my, radius, cell_w, cell_h) else null;
-    if (!second_visible) return hitTestDivider(first, bounds, mx, my, radius, cell_w, cell_h);
+    const first_visible = if (floating) hasVisiblePane(first) else hasVisibleTiledPane(first, null);
+    const second_visible = if (floating) hasVisiblePane(second) else hasVisibleTiledPane(second, null);
+    if (!first_visible) return if (second_visible) hitTestVisibleDivider(second, bounds, mx, my, radius, cell_w, cell_h, floating) else null;
+    if (!second_visible) return hitTestVisibleDivider(first, bounds, mx, my, radius, cell_w, cell_h, floating);
     const first_bounds, const second_bounds = splitChildBounds(node, bounds, cell_w, cell_h);
     const seam, const across, const along, const start, const span = switch (node.direction) {
         .vertical => .{ first_bounds.x + first_bounds.width, mx, my, bounds.y, bounds.height },
@@ -79,8 +83,8 @@ pub fn hitTestDivider(
     if (along >= @as(f32, @floatFromInt(start)) and along < @as(f32, @floatFromInt(start + span)) and
         @abs(across - center) <= radius) return .{ .node = node, .bounds = bounds, .seam = center };
 
-    if (hitTestDivider(first, first_bounds, mx, my, radius, cell_w, cell_h)) |hit| return hit;
-    if (hitTestDivider(second, second_bounds, mx, my, radius, cell_w, cell_h)) |hit| return hit;
+    if (hitTestVisibleDivider(first, first_bounds, mx, my, radius, cell_w, cell_h, floating)) |hit| return hit;
+    if (hitTestVisibleDivider(second, second_bounds, mx, my, radius, cell_w, cell_h, floating)) |hit| return hit;
     return null;
 }
 
@@ -206,30 +210,38 @@ pub fn layoutVisibleTree(
     cell_w: u32,
     cell_h: u32,
 ) void {
+    layoutVisible(node, bounds, out, written, skip_pane, cell_w, cell_h, null);
+}
+
+pub fn layoutFloatingTree(frame: types.FloatingFrame, out: []LayoutLeaf, written: *usize, cell_w: u32, cell_h: u32) void {
+    layoutVisible(frame.root, frame.bounds, out, written, null, cell_w, cell_h, frame);
+}
+
+fn layoutVisible(node: *SplitNode, bounds: PaneBounds, out: []LayoutLeaf, written: *usize, skip_pane: ?*Pane, cell_w: u32, cell_h: u32, frame: ?types.FloatingFrame) void {
     switch (node.kind) {
         .pane => {
             const pane = node.pane orelse return;
-            if (skip_pane == pane or pane.is_floating or pane.is_hidden) return;
+            if (skip_pane == pane or (frame == null and pane.is_floating) or pane.is_hidden) return;
             if (written.* >= out.len) return;
-            out[written.*] = .{ .pane = pane, .bounds = bounds };
+            out[written.*] = .{ .pane = pane, .bounds = bounds, .floating_frame = frame };
             written.* += 1;
         },
         .split => {
             const first = node.first orelse return;
             const second = node.second orelse return;
-            const first_visible = hasVisibleTiledPane(first, skip_pane);
-            const second_visible = hasVisibleTiledPane(second, skip_pane);
+            const first_visible = if (frame != null) hasVisiblePane(first) else hasVisibleTiledPane(first, skip_pane);
+            const second_visible = if (frame != null) hasVisiblePane(second) else hasVisibleTiledPane(second, skip_pane);
             if (!first_visible) {
-                if (second_visible) layoutVisibleTree(second, bounds, out, written, skip_pane, cell_w, cell_h);
+                if (second_visible) layoutVisible(second, bounds, out, written, skip_pane, cell_w, cell_h, frame);
                 return;
             }
             if (!second_visible) {
-                layoutVisibleTree(first, bounds, out, written, skip_pane, cell_w, cell_h);
+                layoutVisible(first, bounds, out, written, skip_pane, cell_w, cell_h, frame);
                 return;
             }
             const first_bounds, const second_bounds = splitChildBounds(node, bounds, cell_w, cell_h);
-            layoutVisibleTree(first, first_bounds, out, written, skip_pane, cell_w, cell_h);
-            layoutVisibleTree(second, second_bounds, out, written, skip_pane, cell_w, cell_h);
+            layoutVisible(first, first_bounds, out, written, skip_pane, cell_w, cell_h, frame);
+            layoutVisible(second, second_bounds, out, written, skip_pane, cell_w, cell_h, frame);
         },
     }
 }

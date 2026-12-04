@@ -29,6 +29,12 @@ pub const LayoutLeaf = struct {
     bounds: PaneBounds,
     /// Height of the dock title strip reserved directly above `bounds`.
     header: u32 = 0,
+    floating_frame: ?FloatingFrame = null,
+};
+
+pub const FloatingFrame = struct {
+    root: *SplitNode,
+    bounds: PaneBounds,
 };
 
 /// Maximum number of panes that layout supports in one pass.

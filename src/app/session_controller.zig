@@ -1084,7 +1084,10 @@ pub fn splitPaneTarget(self: *App, target: ?usize, direction: SplitDirection, ra
         }
         break :blk self.activeLayoutBounds();
     };
-    const snapped_ratio = if (edge != null) std.math.clamp(ratio, 0.05, 0.95) else snapSplitRatio(self, ratio, direction, split_bounds);
+    const snapped_ratio = if (edge != null or (source.is_floating and !floating))
+        std.math.clamp(ratio, 0.05, 0.95)
+    else
+        snapSplitRatio(self, ratio, direction, split_bounds);
     if (mux.activeWorkspace()) |workspace| if (workspace.session_controller != null) {
         if (dock) |scope| {
             // An ordinary domain's pane cannot join the session; a global
@@ -1134,7 +1137,7 @@ pub fn splitPaneTarget(self: *App, target: ?usize, direction: SplitDirection, ra
         if (self.lua) |*lua| lua.invokeOperationCallback(callback_ref, false, .none);
         return;
     };
-    if (!floating and edge == null) {
+    if (!floating and edge == null and !source.is_floating) {
         if (if (target != null) source else previous) |prev| {
             if (mux.splitContainingPane(prev, direction)) |node| {
                 self.pending_post_split_snap = .{

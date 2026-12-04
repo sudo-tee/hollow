@@ -2159,14 +2159,26 @@ pub const App = struct {
         return null;
     }
 
-    /// Hit-test the divider seams of the active tab's split tree.
+    /// Hit-test the active tab's tiled and floating dividers, and dock dividers.
     /// `radius` is the pixel slop on each side of the 2px seam line.
     /// Returns the matching DividerHit (node + its bounds) or null.
     pub fn hitTestDividerAt(self: *App, x: f32, y: f32, radius: f32) ?DividerHit {
-        if (self.hitTestPane(x, y)) |hit| {
-            if (hit.pane.is_floating) return null;
-        }
         const mux = if (self.mux) |*m| m else return null;
+        var buf: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
+        const leaves = self.computeActiveLayout(&buf);
+        var i = leaves.len;
+        while (i > 0) {
+            i -= 1;
+            const leaf = leaves[i];
+            const bounds = if (leaf.floating_frame) |frame| frame.bounds else leaf.bounds;
+            if (x < @as(f32, @floatFromInt(bounds.x)) or x >= @as(f32, @floatFromInt(bounds.x + bounds.width)) or
+                y < @as(f32, @floatFromInt(bounds.y)) or y >= @as(f32, @floatFromInt(bounds.y + bounds.height))) continue;
+            if (leaf.floating_frame) |frame| {
+                return @import("mux/layout.zig").hitTestVisibleDivider(frame.root, bounds, x, y, radius, self.cell_width_px, self.cell_height_px, true);
+            }
+            if (leaf.pane.is_floating) return null;
+            break;
+        }
         if (mux.hitTestDockDivider(self.contentBounds(), x, y, radius, self.cell_width_px, self.cell_height_px)) |hit| return hit;
         const tab = mux.activeTab() orelse return null;
         const root = tab.root_split orelse return null;
@@ -2182,8 +2194,11 @@ pub const App = struct {
         const mux = if (self.mux) |*m| m else return false;
         if (mux.dockContainsNode(node)) return true;
         const tab = mux.activeTab() orelse return false;
-        const root = tab.root_split orelse return false;
-        return nodeIsInTree(root, node);
+        if (tab.root_split) |root| if (nodeIsInTree(root, node)) return true;
+        for (tab.floating_splits.items) |root| {
+            if (nodeIsInTree(root, node)) return true;
+        }
+        return false;
     }
 
     /// Directly set the ratio of a split node and schedule a layout re-flow.

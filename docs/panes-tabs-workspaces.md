@@ -128,6 +128,9 @@ hollow.term.split_pane({
 A _floating_ pane is a child of the tab but does not participate in the
 tiled split tree.
 Bounds are normalized from 0 to 1 within the tab area, excluding docks.
+Split Right and Split Down add a divider inside the current floating frame.
+Drag the top edge to move the whole frame, another outer edge to resize it, or the divider to resize the panes inside.
+Use `floating = true` to open a separate floating pane without resizing the source.
 Press Ctrl+Shift+F to float the active pane or return it to the tiled layout.
 Drag the top edge to move the pane, or drag a side, the bottom edge, or a corner to resize it.
 Dragging inside the frame still selects text or goes to the running app.

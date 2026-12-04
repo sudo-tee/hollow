@@ -19,6 +19,7 @@ const ft = @import("ft_c");
 const fastmem = @import("../fastmem.zig");
 const box_draw = @import("box_draw.zig");
 const rounded_border = @import("rounded_border.zig");
+const PaneBounds = @import("../mux/types.zig").PaneBounds;
 const ghostty = @import("../term/ghostty.zig");
 const fonts = @import("fonts");
 const glyph_shader = @import("shaders/glyph_shader.zig");
@@ -1349,7 +1350,7 @@ pub const FtRenderer = struct {
         ph: f32,
         fb_w: f32,
         fb_h: f32,
-        options: struct { radius: f32 = 0, dim: u8 = 0 },
+        options: struct { radius: f32 = 0, dim: u8 = 0, frame: ?PaneBounds = null },
     ) void {
         c.sgl_defaults();
         c.sgl_viewport(0, 0, @intFromFloat(fb_w), @intFromFloat(fb_h), true);
@@ -1369,22 +1370,35 @@ pub const FtRenderer = struct {
         const shade = 255 - options.dim;
         const radius = options.radius;
         if (radius > 0.5) {
-            const mesh = rounded_border.Border.init(pw, ph, radius, 0);
+            // Each cache fills a child rectangle, but its outer corners
+            // follow the shape of the entire floating frame.
+            const frame = options.frame;
+            const x = if (frame) |rect| @as(f32, @floatFromInt(rect.x)) else ox;
+            const y = if (frame) |rect| @as(f32, @floatFromInt(rect.y)) else oy;
+            const w = if (frame) |rect| @as(f32, @floatFromInt(rect.width)) else pw;
+            const h = if (frame) |rect| @as(f32, @floatFromInt(rect.height)) else ph;
+            if (frame != null) c.sgl_scissor_rect(@intFromFloat(ox), @intFromFloat(oy), @intFromFloat(pw), @intFromFloat(ph), true);
+            const mesh = rounded_border.Border.init(w, h, radius, 0);
             const emit = struct {
-                fn vertex(point: rounded_border.Point, x: f32, y: f32, w: f32, h: f32, gray: u8, alpha: u8) void {
+                fn vertex(point: rounded_border.Point, pos: [2]f32, pane: [4]f32, gray: u8, alpha: u8) void {
+                    const px = pos[0] + point.x;
+                    const py = pos[1] + point.y;
+                    const u = (px - pane[0]) / pane[2];
+                    const row = (py - pane[1]) / pane[3];
                     c.sgl_c4b(gray, gray, gray, alpha);
-                    const v = if (builtin.os.tag == .linux) 1 - point.y / h else point.y / h;
-                    c.sgl_v2f_t2f(x + point.x, y + point.y, point.x / w, v);
+                    c.sgl_v2f_t2f(px, py, u, if (builtin.os.tag == .linux) 1 - row else row);
                 }
             }.vertex;
-            const center = rounded_border.Point{ .x = pw / 2, .y = ph / 2 };
+            const pos = [2]f32{ x, y };
+            const pane_rect = [4]f32{ ox, oy, pw, ph };
+            const center = rounded_border.Point{ .x = w / 2, .y = h / 2 };
             var previous = mesh.point(mesh.count() - 1, 0.5);
             c.sgl_begin_triangles();
             for (0..mesh.count()) |index| {
                 const current = mesh.point(index, 0.5);
-                emit(center, ox, oy, pw, ph, shade, 255);
-                emit(previous, ox, oy, pw, ph, shade, 255);
-                emit(current, ox, oy, pw, ph, shade, 255);
+                emit(center, pos, pane_rect, shade, 255);
+                emit(previous, pos, pane_rect, shade, 255);
+                emit(current, pos, pane_rect, shade, 255);
                 previous = current;
             }
             c.sgl_end();
@@ -1395,15 +1409,16 @@ pub const FtRenderer = struct {
             for (0..mesh.count()) |index| {
                 const current = mesh.point(index, 0.5);
                 const outer = mesh.point(index, -0.5);
-                emit(previous, ox, oy, pw, ph, shade, 255);
-                emit(previous_outer, ox, oy, pw, ph, 0, 0);
-                emit(outer, ox, oy, pw, ph, 0, 0);
-                emit(current, ox, oy, pw, ph, shade, 255);
+                emit(previous, pos, pane_rect, shade, 255);
+                emit(previous_outer, pos, pane_rect, 0, 0);
+                emit(outer, pos, pane_rect, 0, 0);
+                emit(current, pos, pane_rect, shade, 255);
                 previous = current;
                 previous_outer = outer;
             }
             c.sgl_end();
             c.sgl_disable_texture();
+            if (frame != null) c.sgl_scissor_rect(0, 0, @intFromFloat(fb_w), @intFromFloat(fb_h), true);
             return;
         }
 
