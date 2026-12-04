@@ -11,7 +11,7 @@ The buttons appear in this order:
 
 Drag the grip on the left of the strip to split, swap, tile, or dock the pane.
 Narrow panes show fewer buttons.
-Without the strip, the drag handle stays centered on the top edge.
+Tiled and floating panes can only be dragged into a new layout when the grip is visible.
 Pause over a button to see its name and any current keyboard shortcut.
 Drag the divider outside the strip to resize the pane.
 Right-click opens the full pane menu.

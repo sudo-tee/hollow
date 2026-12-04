@@ -1,6 +1,6 @@
 # Drag panes and tabs
 
-Move the pointer near the top of a tiled pane to reveal its handle, then grab it at the top center.
+Hover near the top of a tiled pane to reveal the [pane controls](pane-controls.md), then grab the grip on the left of the strip.
 Drag over another pane's left or right edge to split beside it, or over the top or bottom edge to split above or below it.
 Drag to the center to swap the panes.
 The highlight covers the chosen half of the target pane for a split, or an inset rectangle for a swap.
@@ -16,8 +16,8 @@ Tab dragging only reorders tabs in the current workspace.
 
 ## Floating panes
 
-Hover near the top of a floating pane to reveal its top-center handle.
-Drag the handle to the edge of a tiled pane to turn it into a split.
+Hover near the top of a floating pane to reveal the pane controls.
+Drag the grip to the edge of a tiled pane to turn it into a split.
 Drop it on another tab's label to tile it there.
 Drop it on a window edge to dock it.
 If the tab has no visible tiles, drop where the `Tile` preview appears.
@@ -84,7 +84,8 @@ hollow.config.set({ dock_header = false })
 
 ![Docks with the title strip removed](assets/dock-ux/dock-strip-off.png)
 
-Docks then use a hover handle at the top center, with a chip naming the dock, such as `Right dock · Global`.
+Docks then use the pane controls grip when available, or a hover handle at the top center.
+A chip names the dock, such as `Right dock · Global`.
 Narrow docks show only the scope in the chip.
 Drag a dock to another edge to move it; it keeps its scope and size, and Shift flips the scope.
 Drag it onto a tiled pane's edge zone to undock it there as a split.

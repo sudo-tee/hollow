@@ -1387,16 +1387,9 @@ fn paneDragTab(app: *App, pane: *Pane) ?usize {
     return tab.id;
 }
 
-/// The pane controls strip carries the grip while it is shown.
-fn paneHandle(app: *App, leaves: []const LayoutLeaf, leaf: LayoutLeaf, scale: f32) ui_semantics.Bounds {
-    if (g_ft_renderer) |*renderer| if (paneControls(app, renderer, leaves)) |controls| {
-        if (controls.pane == leaf.pane.id) if (controls.grip) |grip| return grip;
-    };
-    return if (leaf.pane.is_floating) layout_drag.floatingHandle(leaf.bounds, scale) else layout_drag.handle(leaf.bounds, scale);
-}
-
 fn paneDragHoverAt(app: *App, x: f32, y: f32) ?PaneDragHover {
     if (layoutDragBlocked(x, y)) return null;
+    const mux = if (app.mux) |*m| m else return null;
     var buffer: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
     const leaves = app.computeActiveLayout(&buffer);
     const scale = @max(1, c.sapp_dpi_scale());
@@ -1409,7 +1402,11 @@ fn paneDragHoverAt(app: *App, x: f32, y: f32) ?PaneDragHover {
         if (leaf.header > 0) return null;
         const tab = paneDragTab(app, leaf.pane) orelse return null;
         if (leaf.bounds.width < 20 or !layout_drag.contains(layout_drag.handleReveal(leaf.bounds, scale), x, y)) return null;
-        const h = paneHandle(app, leaves, leaf, scale);
+        const controls = if (g_ft_renderer) |*renderer| paneControls(app, renderer, leaves) else null;
+        const h = paneControlGrip(controls, leaf.pane.id) orelse dock: {
+            if (mux.paneDock(leaf.pane) == null) return null;
+            break :dock layout_drag.dockHandle(leaf.bounds, scale);
+        };
         if (layoutDragBlocked(h.x + h.width / 2, h.y + h.height / 2)) return null;
         return .{ .pane = leaf.pane.id, .tab = tab, .hot = layout_drag.contains(h, x, y) };
     }
@@ -1468,6 +1465,11 @@ const PaneControls = struct {
         return .{ .pane = self.pane, .revision = self.revision, .button = self.buttonAt(), .target = self.targetAt(app) };
     }
 };
+
+fn paneControlGrip(controls: ?PaneControls, pane: usize) ?ui_semantics.Bounds {
+    const strip = controls orelse return null;
+    return if (strip.pane == pane) strip.grip else null;
+}
 
 /// Float and Zoom report 2 while active; they then show their alternate label and icon.
 fn paneControlToggled(button: PaneControlButton, value: ?usize) bool {
@@ -2000,7 +2002,7 @@ fn renderDockHeaderTooltip(app: *App, renderer: *FtRenderer, leaves: []const Lay
     c.sgl_load_default_pipeline();
 }
 
-fn drawLayoutDrag(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) void {
+fn drawLayoutDrag(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf, controls: ?PaneControls) void {
     const mux = if (app.mux) |*m| m else return;
     const ws = mux.activeWorkspace() orelse return;
     const tab = ws.active_tab orelse return;
@@ -2074,28 +2076,26 @@ fn drawLayoutDrag(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) 
     if (!g_mouse_over_window or tab.id != hover.tab or tab.maximized_pane != null) return;
     for (leaves) |leaf| {
         if (leaf.pane.id != hover.pane or leaf.header > 0 or leaf.bounds.width < 20) continue;
+        const location = mux.paneDock(leaf.pane) orelse break;
         if (!layout_drag.contains(layout_drag.handleReveal(leaf.bounds, scale), g_mouse_x, g_mouse_y)) break;
-        const pill = if (leaf.pane.is_floating) layout_drag.floatingHandle(leaf.bounds, scale) else layout_drag.handle(leaf.bounds, scale);
-        const h = paneHandle(app, leaves, leaf, scale);
+        const grip = paneControlGrip(controls, leaf.pane.id);
+        const h = grip orelse layout_drag.dockHandle(leaf.bounds, scale);
         if (layoutDragBlocked(h.x + h.width / 2, h.y + h.height / 2)) break;
-        // The pane controls strip draws its own grip.
-        if (std.meta.eql(h, pill)) drawRoundedRect(h.x + h.width / 4, h.y + 3 * scale, h.width / 2, 3 * scale, 1.5 * scale, fg.r, fg.g, fg.b, if (hover.hot) 220 else 145);
+        if (grip == null) drawRoundedRect(h.x + h.width / 4, h.y + 3 * scale, h.width / 2, 3 * scale, 1.5 * scale, fg.r, fg.g, fg.b, if (hover.hot) 220 else 145);
         // Name the dock so it does not read as another split.
-        if (mux.paneDock(leaf.pane)) |location| {
-            var text: [48]u8 = undefined;
-            const full = std.fmt.bufPrint(&text, "{s} dock · {s}", .{ dock_drop.label(location.edge), dock_drop.scopeLabel(location.scope) }) catch break;
-            const box = layout_drag.rect(leaf.bounds);
-            // Beside the handle when there is room, else below it; narrow
-            // docks fall back to the scope alone.
-            const spots = [_][2]f32{ .{ h.x + h.width + 4 * scale, box.y + 1 * scale }, .{ box.x + 2 * scale, h.y + h.height + 2 * scale } };
-            const first: usize = if (std.meta.eql(h, pill)) 0 else 1;
-            place: for (spots[first..]) |spot| for ([_][]const u8{ full, dock_drop.scopeLabel(location.scope) }) |label| {
-                const w = chipWidth(renderer, label);
-                if (spot[0] + w > box.x + box.width or spot[1] + renderer.ui_cell_h > box.y + box.height) continue;
-                drawDropChip(renderer, .{ .x = spot[0], .y = spot[1], .width = w, .height = renderer.ui_cell_h }, label, scale, bg, dockColor(app, location.scope, true));
-                break :place;
-            };
-        }
+        var text: [48]u8 = undefined;
+        const full = std.fmt.bufPrint(&text, "{s} dock · {s}", .{ dock_drop.label(location.edge), dock_drop.scopeLabel(location.scope) }) catch break;
+        const box = layout_drag.rect(leaf.bounds);
+        // Beside the handle when there is room, else below it; narrow
+        // docks fall back to the scope alone.
+        const spots = [_][2]f32{ .{ h.x + h.width + 4 * scale, box.y + 1 * scale }, .{ box.x + 2 * scale, h.y + h.height + 2 * scale } };
+        const first: usize = if (grip == null) 0 else 1;
+        place: for (spots[first..]) |spot| for ([_][]const u8{ full, dock_drop.scopeLabel(location.scope) }) |label| {
+            const w = chipWidth(renderer, label);
+            if (spot[0] + w > box.x + box.width or spot[1] + renderer.ui_cell_h > box.y + box.height) continue;
+            drawDropChip(renderer, .{ .x = spot[0], .y = spot[1], .width = w, .height = renderer.ui_cell_h }, label, scale, bg, dockColor(app, location.scope, true));
+            break :place;
+        };
         break;
     }
 }
@@ -6813,7 +6813,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
             g_overlay_has_modal = false;
         }
         c.sgl_layer(1);
-        drawLayoutDrag(app, renderer, leaves);
+        drawLayoutDrag(app, renderer, leaves, pane_controls);
         c.sgl_layer(0);
         if (g_clay_surface.owner_index == 0) {
             const pressed = pressedClayNode(&g_clay_surface, .{ .clay = g_clay_surface.surface_id }, .clickable_root);
