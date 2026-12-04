@@ -1377,12 +1377,26 @@ fn layoutDragEvent(app: *App, event: c.sapp_event) bool {
     return true;
 }
 
-fn paneDragHoverAt(app: *App, x: f32, y: f32) ?PaneDragHover {
-    if (layoutDragBlocked(x, y)) return null;
+/// Returns the active tab id when the pane can start a layout drag.
+fn paneDragTab(app: *App, pane: *Pane) ?usize {
     const mux = if (app.mux) |*m| m else return null;
     const ws = mux.activeWorkspace() orelse return null;
     if (!mux_ops.canArrangeWorkspace(ws)) return null;
     const tab = ws.active_tab orelse return null;
+    if (!pane_drop.eligible(tab, pane) and !pane_drop.floatingSource(tab, pane) and !mux.dockIsShown(pane)) return null;
+    return tab.id;
+}
+
+/// The pane controls strip carries the grip while it is shown.
+fn paneHandle(app: *App, leaves: []const LayoutLeaf, leaf: LayoutLeaf, scale: f32) ui_semantics.Bounds {
+    if (g_ft_renderer) |*renderer| if (paneControls(app, renderer, leaves)) |controls| {
+        if (controls.pane == leaf.pane.id) if (controls.grip) |grip| return grip;
+    };
+    return if (leaf.pane.is_floating) layout_drag.floatingHandle(leaf.bounds, scale) else layout_drag.handle(leaf.bounds, scale);
+}
+
+fn paneDragHoverAt(app: *App, x: f32, y: f32) ?PaneDragHover {
+    if (layoutDragBlocked(x, y)) return null;
     var buffer: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
     const leaves = app.computeActiveLayout(&buffer);
     const scale = @max(1, c.sapp_dpi_scale());
@@ -1393,11 +1407,11 @@ fn paneDragHoverAt(app: *App, x: f32, y: f32) ?PaneDragHover {
         if (!layout_drag.contains(layout_drag.rect(leaf.bounds), x, y)) continue;
         // A dock title strip is its drag handle.
         if (leaf.header > 0) return null;
-        const draggable = pane_drop.eligible(tab, leaf.pane) or pane_drop.floatingSource(tab, leaf.pane) or mux.dockIsShown(leaf.pane);
-        if (leaf.bounds.width < 20 or !draggable or !layout_drag.contains(layout_drag.handleReveal(leaf.bounds, scale), x, y)) return null;
-        const h = if (leaf.pane.is_floating) layout_drag.floatingHandle(leaf.bounds, scale) else layout_drag.handle(leaf.bounds, scale);
+        const tab = paneDragTab(app, leaf.pane) orelse return null;
+        if (leaf.bounds.width < 20 or !layout_drag.contains(layout_drag.handleReveal(leaf.bounds, scale), x, y)) return null;
+        const h = paneHandle(app, leaves, leaf, scale);
         if (layoutDragBlocked(h.x + h.width / 2, h.y + h.height / 2)) return null;
-        return .{ .pane = leaf.pane.id, .tab = tab.id, .hot = layout_drag.contains(h, x, y) };
+        return .{ .pane = leaf.pane.id, .tab = tab, .hot = layout_drag.contains(h, x, y) };
     }
     return null;
 }
@@ -1432,7 +1446,9 @@ var g_pane_control_tooltip_at: ?i128 = null;
 
 const PaneControls = struct {
     pane: usize,
+    /// Buttons only; the grip sits immediately to the left.
     rect: ui_semantics.Bounds,
+    grip: ?ui_semantics.Bounds,
     size: f32,
     first: usize,
     buttons: []const PaneControlButton,
@@ -1480,28 +1496,32 @@ fn paneControls(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) ?P
         // Context menus capture the pointer even outside their painted bounds.
         if (menuSurfaces(app) != null) return null;
         const right_inset = @max(9 * scale, @as(f32, @floatFromInt(scroll.paneScrollbarGutter(app, leaf.pane))) + 2 * scale);
-        const handle = layout_drag.handle(leaf.bounds, scale);
-        const available = bounds.x + bounds.width - right_inset - (handle.x + handle.width + 2 * scale);
-        const size = @ceil(@max(22 * scale, renderer.ui_cell_h + 4 * scale));
+        const size = @ceil(@max(18 * scale, renderer.ui_cell_h + scale));
         const height = @min(reveal.height, size);
-        const count: usize = @intFromFloat(@min(@as(f32, @floatFromInt(buttons.len)), @max(0, @floor(available / size))));
+        const grip_width: f32 = if (leaf.bounds.width >= 20 and paneDragTab(app, leaf.pane) != null) @ceil(size * 0.75) else 0;
+        // Wider than tall so the glyphs breathe without growing the strip's height.
+        const button_width = size + 6 * scale;
+        const available = bounds.width - right_inset - 9 * scale - grip_width;
+        const count: usize = @intFromFloat(@min(@as(f32, @floatFromInt(buttons.len)), @max(0, @floor(available / button_width))));
         if (count == 0 or height < renderer.ui_cell_h) return null;
-        const width = size * @as(f32, @floatFromInt(count));
+        const width = button_width * @as(f32, @floatFromInt(count));
         const rect: ui_semantics.Bounds = .{
             .x = bounds.x + bounds.width - right_inset - width,
             .y = bounds.y,
             .width = width,
             .height = height,
         };
+        const strip_x = rect.x - grip_width;
         for (leaves[i + 1 ..]) |above| {
             const b = layout_drag.rect(above.bounds);
-            if (b.x < rect.x + rect.width and b.x + b.width > rect.x and
+            if (b.x < rect.x + rect.width and b.x + b.width > strip_x and
                 b.y < rect.y + rect.height and b.y + b.height > rect.y) return null;
         }
         return .{
             .pane = leaf.pane.id,
             .rect = rect,
-            .size = size,
+            .grip = if (grip_width > 0) .{ .x = strip_x, .y = rect.y, .width = grip_width, .height = height } else null,
+            .size = button_width,
             .first = buttons.len - count,
             .buttons = buttons,
             .revision = app.config.pane_controls.revision,
@@ -1551,25 +1571,40 @@ fn renderPaneControls(app: *App, renderer: *FtRenderer, controls: PaneControls) 
     const rect = controls.rect;
     const scale = @max(1, c.sapp_dpi_scale());
     const hover = controls.buttonAt();
-    const bg = color_math.mixColor(theme.background, theme.palette[4], 0.10);
-    drawRoundedRect(rect.x, rect.y, rect.width, rect.height, 4 * scale, bg.r, bg.g, bg.b, 255);
-    drawBorderRect(rect.x, rect.y, rect.width, 4 * scale, bg.r, bg.g, bg.b, 255);
+    // Opaque so terminal text never shows through, but barely tinted.
+    const bg = color_math.mixColor(theme.background, theme.palette[4], 0.04);
+    const strip_x = if (controls.grip) |grip| grip.x else rect.x;
+    const strip_w = rect.x + rect.width - strip_x;
+    drawRoundedRect(strip_x, rect.y, strip_w, rect.height, 4 * scale, bg.r, bg.g, bg.b, 255);
+    drawBorderRect(strip_x, rect.y, strip_w, 4 * scale, bg.r, bg.g, bg.b, 255);
+    if (controls.grip) |grip| {
+        const hot = layout_drag.contains(grip, g_mouse_x, g_mouse_y);
+        const fg = color_math.mixColor(bg, theme.foreground, if (hot) 0.85 else 0.35);
+        drawCenteredUiIcon(renderer, grip, pane_control_grip_icon, fg);
+    }
     for (controls.buttons[controls.first..], controls.first..) |*button, i| {
         const left = rect.x + controls.size * @as(f32, @floatFromInt(i - controls.first));
         const enabled = paneControlValue(app, controls.pane, button.*) != null;
-        const fg = color_math.mixColor(bg, theme.foreground, if (!enabled) 0.35 else if (hover == i) 0.92 else 0.72);
+        const fg = color_math.mixColor(bg, theme.foreground, if (!enabled) 0.2 else if (hover == i) 0.92 else 0.42);
         if (enabled and hover == i) {
             const pressed = if (g_pane_control_press) |press| !press.canceled else false;
             drawRoundedRect(left + scale, rect.y + scale, controls.size - 2 * scale, rect.height - 2 * scale, 3 * scale, fg.r, fg.g, fg.b, if (pressed) 75 else 40);
         }
-        var icon_buf: [64]u8 = undefined;
-        const icon = fitUiLabel(renderer, button.icon.slice(), false, @max(0, controls.size - 4 * scale), &icon_buf);
-        const ink = renderer.labelInkStyled(icon, false, false) orelse FtRenderer.LabelInk{ .left = 0, .right = renderer.ui_cell_w, .bottom = renderer.ui_cell_h };
-        const x = @round(left + controls.size / 2 - (ink.left + ink.right) / 2);
-        const y = @round(rect.y + rect.height / 2 - (ink.top + ink.bottom) / 2);
-        renderer.drawUiLabel(x, y, icon, fg.r, fg.g, fg.b, false);
+        drawCenteredUiIcon(renderer, .{ .x = left, .y = rect.y, .width = controls.size, .height = rect.height }, button.icon.slice(), fg);
     }
     c.sgl_load_default_pipeline();
+}
+
+const pane_control_grip_icon = "\u{eb04}"; // nf-cod-gripper
+
+fn drawCenteredUiIcon(renderer: *FtRenderer, box: ui_semantics.Bounds, text: []const u8, fg: ghostty.ColorRgb) void {
+    const scale = @max(1, c.sapp_dpi_scale());
+    var icon_buf: [64]u8 = undefined;
+    const icon = fitUiLabel(renderer, text, false, @max(0, box.width - 4 * scale), &icon_buf);
+    const ink = renderer.labelInkStyled(icon, false, false) orelse FtRenderer.LabelInk{ .left = 0, .right = renderer.ui_cell_w, .bottom = renderer.ui_cell_h };
+    const x = @round(box.x + box.width / 2 - (ink.left + ink.right) / 2);
+    const y = @round(box.y + box.height / 2 - (ink.top + ink.bottom) / 2);
+    renderer.drawUiLabel(x, y, icon, fg.r, fg.g, fg.b, false);
 }
 
 const PaneTooltipCtx = struct {
@@ -2030,9 +2065,11 @@ fn drawLayoutDrag(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) 
     for (leaves) |leaf| {
         if (leaf.pane.id != hover.pane or leaf.header > 0 or leaf.bounds.width < 20) continue;
         if (!layout_drag.contains(layout_drag.handleReveal(leaf.bounds, scale), g_mouse_x, g_mouse_y)) break;
-        const h = if (leaf.pane.is_floating) layout_drag.floatingHandle(leaf.bounds, scale) else layout_drag.handle(leaf.bounds, scale);
+        const pill = if (leaf.pane.is_floating) layout_drag.floatingHandle(leaf.bounds, scale) else layout_drag.handle(leaf.bounds, scale);
+        const h = paneHandle(app, leaves, leaf, scale);
         if (layoutDragBlocked(h.x + h.width / 2, h.y + h.height / 2)) break;
-        drawRoundedRect(h.x + h.width / 4, h.y + 3 * scale, h.width / 2, 3 * scale, 1.5 * scale, fg.r, fg.g, fg.b, if (hover.hot) 220 else 145);
+        // The pane controls strip draws its own grip.
+        if (std.meta.eql(h, pill)) drawRoundedRect(h.x + h.width / 4, h.y + 3 * scale, h.width / 2, 3 * scale, 1.5 * scale, fg.r, fg.g, fg.b, if (hover.hot) 220 else 145);
         // Name the dock so it does not read as another split.
         if (mux.paneDock(leaf.pane)) |location| {
             var text: [48]u8 = undefined;
@@ -2041,7 +2078,8 @@ fn drawLayoutDrag(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) 
             // Beside the handle when there is room, else below it; narrow
             // docks fall back to the scope alone.
             const spots = [_][2]f32{ .{ h.x + h.width + 4 * scale, box.y + 1 * scale }, .{ box.x + 2 * scale, h.y + h.height + 2 * scale } };
-            place: for (spots) |spot| for ([_][]const u8{ full, dock_drop.scopeLabel(location.scope) }) |label| {
+            const first: usize = if (std.meta.eql(h, pill)) 0 else 1;
+            place: for (spots[first..]) |spot| for ([_][]const u8{ full, dock_drop.scopeLabel(location.scope) }) |label| {
                 const w = chipWidth(renderer, label);
                 if (spot[0] + w > box.x + box.width or spot[1] + renderer.ui_cell_h > box.y + box.height) continue;
                 drawDropChip(renderer, .{ .x = spot[0], .y = spot[1], .width = w, .height = renderer.ui_cell_h }, label, scale, bg, dockColor(app, location.scope, true));
@@ -5699,6 +5737,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         if (pane_controls) |controls| {
             if (controls.revision == app.config.pane_controls.revision) {
                 for (controls.buttons[controls.first..]) |*button| renderer.preRasterizeUiLabel(button.icon.slice(), false);
+                renderer.preRasterizeUiLabel(pane_control_grip_icon, false);
                 renderer.preRasterizeUiLabel("…", false);
                 renderPaneControlTooltip(app, renderer, controls, null);
             }

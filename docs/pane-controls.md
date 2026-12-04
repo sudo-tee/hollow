@@ -9,7 +9,9 @@ The buttons appear in this order:
 - **Zoom / Restore**
 - **Close Pane**
 
+Drag the grip on the left of the strip to split, swap, tile, or dock the pane.
 Narrow panes show fewer buttons.
+Without the strip, the drag handle stays centered on the top edge.
 Pause over a button to see its name and any current keyboard shortcut.
 Drag the divider outside the strip to resize the pane.
 Right-click opens the full pane menu.
