@@ -118,6 +118,8 @@ local function open_create_input(opts)
   local input_opts = hollow.util.clone_value(opts)
   input_opts.domain = nil
   input_opts.prompt = opts.prompt or "New workspace name"
+  input_opts.placeholder = opts.placeholder or "Workspace name"
+  input_opts.confirm_label = opts.confirm_label or "Create"
   input_opts.on_confirm = function(value)
     local name = trim_string(value)
     if name == "" then

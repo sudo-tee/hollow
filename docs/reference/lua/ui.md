@@ -884,8 +884,10 @@ Pass an ID to clear only toast with matching `id`.
 
 ```lua
 hollow.ui.input.open({
-  prompt = "Rename",
-  default = "value",
+  prompt = "Rename workspace",
+  default = "main",
+  placeholder = "Workspace name",
+  confirm_label = "Rename",
   width = 48, height = 8,
   backdrop = ...,
   chrome = ...,
@@ -902,6 +904,7 @@ keys append. A visible caret is rendered.
 
 Set `placeholder` to show a hint in an empty field.
 Set `confirm_label` to show Cancel and a primary button with that label.
+The new-workspace name prompt and both rename prompts use this dialog.
 
 ### `hollow.ui.confirm`
 
