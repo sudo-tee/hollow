@@ -348,7 +348,7 @@ test "session pane controller creates a mux workspace without native shell spawn
     try std.testing.expectError(error.UnsupportedSessionMutation, mux.newTab(&runtime, fixture.callbacks(), cfg, 8, 16, 640, 480, null, null, null, false));
     try std.testing.expectError(error.UnsupportedSessionMutation, mux.splitActivePane(&runtime, fixture.callbacks(), cfg, 8, 16, 640, 480, .horizontal, 0.5, null, null, false, null));
     var with_layout = info;
-    with_layout.layout = "{\"version\":3,\"tabs\":[]}";
+    with_layout.layout = "{\"version\":4,\"tabs\":[]}";
     try std.testing.expectError(error.UnsupportedSessionLayout, mux.addSessionWorkspace(&runtime, fixture.callbacks(), cfg, &controller, with_layout, null, null));
     try std.testing.expectEqual(@as(usize, 1), mux.workspaces.items.len);
     try std.testing.expectEqual(@as(usize, 1), mux.session_workspace_count);

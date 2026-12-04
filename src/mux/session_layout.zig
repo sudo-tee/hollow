@@ -39,6 +39,8 @@ pub fn restoreTab(tab: *Tab, value: codec.Tab) !void {
     for (value.floating) |floating| {
         const pane = try find(tab, floating.pane);
         pane.is_floating = true;
+        pane.floating_minimized = floating.minimized;
+        if (floating.pill_position) |position| pane.floating_pill_position = .{ .x = position.x, .y = position.y };
         pane.floating_x = floating.x;
         pane.floating_y = floating.y;
         pane.floating_width = floating.width;
@@ -55,12 +57,19 @@ pub fn restoreTab(tab: *Tab, value: codec.Tab) !void {
             tab.floating_splits.appendAssumeCapacity(root);
             var leaves = Tab.LeafIterator.init(root);
             const source = leaves.next().?.pane;
-            while (leaves.next()) |leaf| Tab.copyFloatingBounds(leaf.pane, source);
+            while (leaves.next()) |leaf| {
+                Tab.copyFloatingBounds(leaf.pane, source);
+                leaf.pane.floating_minimized = source.floating_minimized;
+                leaf.pane.floating_pill_position = source.floating_pill_position;
+            }
         }
     }
     tab.active_pane = try find(tab, value.active_pane);
     tab.maximized_pane = if (value.maximized_pane) |id| try find(tab, id) else null;
     tab.maximized_show_background = value.maximized_show_background;
+    if (tab.maximized_pane) |pane| {
+        if (pane.floating_minimized) _ = tab.setPaneMaximized(pane, false, false);
+    }
 }
 
 fn restoreNode(tab: *Tab, nodes: []const codec.Node, index: usize) anyerror!*SplitNode {
@@ -106,13 +115,14 @@ pub fn capture(a: std.mem.Allocator, workspace: *Workspace, global: ?*Docks) ![]
             var frame_nodes: std.ArrayList(codec.Node) = .empty;
             const frame_root = (try captureNode(temp, &frame_nodes, frame, 0, true)).?;
             try floating_splits.append(temp, .{ .root = frame_root, .nodes = frame_nodes.items });
-            version = 2;
+            version = @max(version, 2);
         }
         for (tab.panes.items) |pane| {
             const id = ownedId(pane, controller) orelse return error.InvalidSessionLayout;
             try ids.append(temp, id);
             if (pane.is_hidden) try hidden.append(temp, id);
             if (!pane.is_floating) continue;
+            if (pane.floating_minimized) version = 3;
             const anchor: ?u32 = if (pane.restore_anchor_id == 0) null else blk: {
                 for (tab.panes.items) |candidate| {
                     if (candidate.id == pane.restore_anchor_id) break :blk try ownerId(candidate);
@@ -130,6 +140,8 @@ pub fn capture(a: std.mem.Allocator, workspace: *Workspace, global: ?*Docks) ![]
                 .restore_ratio = pane.restore_ratio,
                 .restore_horizontal = pane.restore_split_horizontal,
                 .restore_first = pane.restore_place_first,
+                .minimized = pane.floating_minimized,
+                .pill_position = if (pane.floating_pill_position) |position| .{ .x = position.x, .y = position.y } else null,
             });
         }
         try tabs.append(temp, .{

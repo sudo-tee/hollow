@@ -24,7 +24,7 @@ pub fn hasVisibleTiledPane(node: *const SplitNode, skip_pane: ?*Pane) bool {
 fn hasVisiblePane(node: *const SplitNode) bool {
     if (node.kind == .pane) {
         const pane = node.pane orelse return false;
-        return !pane.is_hidden;
+        return !pane.is_hidden and !pane.floating_minimized;
     }
     return (if (node.first) |first| hasVisiblePane(first) else false) or
         (if (node.second) |second| hasVisiblePane(second) else false);

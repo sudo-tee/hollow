@@ -73,6 +73,21 @@ pub const Floating = struct {
     restore_ratio: f32 = 0.5,
     restore_horizontal: bool = false,
     restore_first: bool = false,
+    minimized: bool = false,
+    pill_position: ?struct { x: f32, y: f32 } = null,
+
+    pub fn jsonStringify(self: Floating, writer: anytype) !void {
+        try writer.beginObject();
+        inline for (@typeInfo(Floating).@"struct".field_names) |name| {
+            if ((!std.mem.eql(u8, name, "minimized") or self.minimized) and
+                (!std.mem.eql(u8, name, "pill_position") or self.pill_position != null))
+            {
+                try writer.objectField(name);
+                try writer.write(@field(self, name));
+            }
+        }
+        try writer.endObject();
+    }
 };
 
 /// The returned arena owns all strings and arrays, independent of input bytes.
@@ -330,7 +345,7 @@ const max_nodes = 2 * max_tab_panes - 1;
 const Invalid = error{InvalidSessionLayout};
 
 fn supportedVersion(version: u32) bool {
-    return version == 1 or version == 2;
+    return version >= 1 and version <= 3;
 }
 
 pub fn validate(value: Layout, panes: []const u32) !void {
@@ -358,10 +373,14 @@ pub fn validate(value: Layout, panes: []const u32) !void {
         }
         for (tab.floating) |floating| {
             if (!inRange(floating.x, 0, 1) or !inRange(floating.y, 0, 1) or
+                (floating.minimized and value.version < 3) or
                 !inRange(floating.width, 0, 1) or floating.width == 0 or
                 !inRange(floating.height, 0, 1) or floating.height == 0 or
                 !inRange(floating.restore_ratio, 0.05, 0.95))
                 return error.InvalidSessionLayout;
+            if (floating.pill_position) |position| {
+                if (!floating.minimized or !inRange(position.x, 0, 1) or !inRange(position.y, 0, 1)) return error.InvalidSessionLayout;
+            }
             try addPane(floating.pane, &members, &count, panes, &seen);
         }
         if (tab.floating_splits) |frames| {
@@ -614,9 +633,9 @@ test "session pane layout strict JSON version and length" {
         "{\"tabs\":[],\"tabs\":[]}",
     };
     for (bad) |bytes| try std.testing.expectError(error.InvalidSessionLayout, decode(a, bytes, &.{1}));
-    try std.testing.expectError(error.UnsupportedSessionLayout, decode(a, "{\"version\":3,\"tabs\":[]}", &.{1}));
+    try std.testing.expectError(error.UnsupportedSessionLayout, decode(a, "{\"version\":4,\"tabs\":[]}", &.{1}));
     var value: Layout = .{ .tabs = &.{singleTab(&.{.{ .pane = 1 }})} };
-    value.version = 3;
+    value.version = 4;
     try std.testing.expectError(error.UnsupportedSessionLayout, encode(a, value, &.{1}));
     value.version = 1;
     const huge = try a.alloc(u8, max_bytes + 1);
@@ -737,7 +756,7 @@ test "session pane layout reconcile keeps exact layouts and rejects malformed on
         "{\"active_tab\":3,\"tabs\":[{\"active_pane\":1}]}",
     };
     for (bad) |item| try std.testing.expectError(error.InvalidSessionLayout, decodeReconciled(a, item, &.{1}));
-    try std.testing.expectError(error.UnsupportedSessionLayout, decodeReconciled(a, "{\"version\":3,\"tabs\":[]}", &.{1}));
+    try std.testing.expectError(error.UnsupportedSessionLayout, decodeReconciled(a, "{\"version\":4,\"tabs\":[]}", &.{1}));
     // Duplicate references keep the first and still cover every pane.
     const dup = try decodeReconciled(a, "{\"tabs\":[{\"active_pane\":1,\"root\":0,\"nodes\":[{\"pane\":1}]},{\"active_pane\":1,\"floating\":[{\"pane\":1}]}]}", &.{1});
     defer dup.deinit();
@@ -814,7 +833,7 @@ test "session pane layout name peek tolerates unusable blobs" {
     const named = (try peekName(a, "{\"name\":\"work\",\"tabs\":[{\"active_pane\":9}]}")).?;
     defer a.free(named);
     try std.testing.expectEqualStrings("work", named);
-    for ([_][]const u8{ "", "{", "{\"tabs\":[]}", "{\"version\":3,\"name\":\"new\"}", "[1]" }) |bytes|
+    for ([_][]const u8{ "", "{", "{\"tabs\":[]}", "{\"version\":4,\"name\":\"new\"}", "[1]" }) |bytes|
         try std.testing.expect(try peekName(a, bytes) == null);
 }
 

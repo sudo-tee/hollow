@@ -672,7 +672,7 @@ pub const Mux = struct {
         return null;
     }
 
-    fn tabContainingPane(self: *Mux, needle: *Pane) ?*Tab {
+    pub fn tabContainingPane(self: *Mux, needle: *Pane) ?*Tab {
         for (self.workspaces.items) |ws| {
             for (ws.tabs.items) |tab| {
                 for (tab.panes.items) |pane| {
@@ -689,6 +689,7 @@ pub const Mux = struct {
                 for (tab.panes.items) |pane| {
                     if (pane.id != pane_id) continue;
                     if (pane.is_hidden) return false;
+                    if (pane.floating_minimized) _ = tab.setFloatingMinimized(pane, false);
                     self.active_workspace = ws;
                     ws.active_tab = tab;
                     tab.active_pane = pane;
@@ -710,7 +711,7 @@ pub const Mux = struct {
     }
 
     pub fn setActivePane(self: *Mux, pane: *Pane) void {
-        if (pane.is_hidden) return;
+        if (pane.is_hidden or pane.floating_minimized) return;
         if (self.paneDock(pane) != null) {
             if (self.dockIsShown(pane)) self.focused_dock = pane;
             return;
@@ -835,6 +836,8 @@ pub const Mux = struct {
             target.place(edge, pane, size) catch unreachable;
         }
         pane.is_floating = false;
+        pane.floating_minimized = false;
+        pane.floating_pill_position = null;
         pane.placed_edge = null;
         pane.is_hidden = false;
         if (self.dockIsShown(pane)) self.focused_dock = pane;
@@ -944,7 +947,7 @@ pub const Mux = struct {
     }
 
     pub fn togglePaneMaximized(self: *Mux, pane: *Pane, show_background: bool) bool {
-        if (pane.is_hidden) return false;
+        if (pane.is_hidden or pane.floating_minimized) return false;
         const tab = self.activeTab() orelse return false;
         if (!self.activeTabContainsPane(pane)) return false;
         _ = tab.togglePaneMaximized(pane, show_background);
@@ -980,7 +983,7 @@ pub const Mux = struct {
         const tab = self.activeTab() orelse return false;
         if (!self.activeTabContainsPane(pane)) return false;
         _ = tab.setPaneFloating(pane, floating);
-        if (floating) tab.active_pane = pane;
+        if (floating and !pane.floating_minimized) tab.active_pane = pane;
         return true;
     }
 
@@ -995,7 +998,7 @@ pub const Mux = struct {
         const tab = self.activeTab() orelse return false;
         if (!self.activeTabContainsPane(pane)) return false;
         const moved = tab.movePane(pane, direction, window_width, window_height, amount);
-        if (moved) tab.active_pane = pane;
+        if (moved and !pane.floating_minimized) tab.active_pane = pane;
         return moved;
     }
 
@@ -1626,6 +1629,8 @@ pub const Mux = struct {
             target.splitEdge(pane, direction, ratio, false) catch return false;
             source.detachPane(pane);
             pane.is_floating = false;
+            pane.floating_minimized = false;
+            pane.floating_pill_position = null;
             pane.is_hidden = false;
             if (source.panes.items.len == 0) {
                 ws.detachTab(source);

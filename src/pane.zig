@@ -50,6 +50,9 @@ pub const Pane = struct {
     height_px: u32 = 0,
     cwd_dirty: bool = false,
     is_floating: bool = false,
+    floating_minimized: bool = false,
+    floating_minimize_order: usize = 0,
+    floating_pill_position: ?PillPosition = null,
     /// Presentation only: hidden panes retain their PTY, mux identity, and split position.
     is_hidden: bool = false,
     /// Edge requested at creation. Only meaningful while the split tree still
@@ -63,6 +66,9 @@ pub const Pane = struct {
     restore_ratio: f32 = 0.5,
     restore_split_horizontal: bool = false,
     restore_place_first: bool = false,
+
+    /// Normalized top-left coordinates in the tab area; null uses the default stack.
+    pub const PillPosition = struct { x: f32, y: f32 };
 
     pub fn init(allocator: std.mem.Allocator) Pane {
         return .{ .allocator = allocator };

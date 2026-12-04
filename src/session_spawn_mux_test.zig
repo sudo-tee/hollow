@@ -210,17 +210,21 @@ test "session pane spawn mux split keeps a floating-only tab floating" {
     try std.testing.expectEqual(pane, h.mux.activePane().?);
     try std.testing.expect(pane.content.terminal.session_view != null);
 
+    try std.testing.expect(tab.setFloatingMinimized(pane, true));
+    try std.testing.expect(tab.setFloatingPillPosition(source, .{ .x = 0.25, .y = 0.9 }));
     const saved = try @import("mux/session_layout.zig").capture(a, h.ws, null);
     defer a.free(saved);
     const codec = @import("session/layout.zig");
     const decoded = try codec.decode(a, saved, &.{ 1, 2 });
     defer decoded.deinit();
-    try std.testing.expectEqual(@as(u32, 2), decoded.value.version);
+    try std.testing.expectEqual(@as(u32, 3), decoded.value.version);
     try std.testing.expectEqual(@as(usize, 1), decoded.value.tabs[0].floating_splits.?.len);
     const reduced = try codec.decodeReconciled(a, saved, &.{2});
     defer reduced.deinit();
     try std.testing.expect(reduced.changed);
     try std.testing.expectEqual(@as(u32, 2), reduced.parsed.value.tabs[0].floating[0].pane);
+    try std.testing.expect(reduced.parsed.value.tabs[0].floating[0].minimized);
+    try std.testing.expectEqual(@as(f32, 0.9), reduced.parsed.value.tabs[0].floating[0].pill_position.?.y);
     try std.testing.expect(reduced.parsed.value.tabs[0].floating_splits == null);
 
     h.controller.detached = true;
@@ -234,10 +238,15 @@ test "session pane spawn mux split keeps a floating-only tab floating" {
     }, "persistent", null, h.ws.id);
     const restored_tab = restored.active_tab.?;
     var buf: [2]@import("mux/types.zig").LayoutLeaf = undefined;
+    try std.testing.expectEqual(@as(usize, 0), restored_tab.computeLayout(800, 640, &buf).len);
+    const pill = restored_tab.panes.items[0];
+    try std.testing.expect(restored_tab.floatingPillPane(pill));
+    try std.testing.expect(restored_tab.setFloatingMinimized(pill, false));
     const leaves = restored_tab.computeLayout(800, 640, &buf);
     try std.testing.expectEqual(@as(usize, 2), leaves.len);
     const restored_frame = leaves[0].floating_frame.?;
     try std.testing.expectEqual(restored_frame, leaves[1].floating_frame.?);
+    try std.testing.expectEqual(@as(u32, 304), restored_frame.bounds.y);
     try std.testing.expectEqual(@as(f32, 0.75), restored_frame.root.ratio);
     try std.testing.expectEqual(restored_frame.bounds.height, leaves[0].bounds.height + 1 + leaves[1].bounds.height);
 }

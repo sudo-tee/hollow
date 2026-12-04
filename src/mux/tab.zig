@@ -84,6 +84,22 @@ test "floating split shares one frame and uses the normal divider" {
     try std.testing.expectEqual(@as(f32, 0.5), source.floating_width);
     try std.testing.expectEqual(@as(u32, 400), tab.computeLayout(800, 640, &buf)[0].floating_frame.?.bounds.width);
 
+    try std.testing.expect(tab.setFloatingMinimized(&right, true));
+    try std.testing.expectEqual(@as(usize, 0), tab.computeLayout(800, 640, &buf).len);
+    try std.testing.expect(tab.activePane() == null);
+    try std.testing.expect(tab.floatingPillPane(&source));
+    try std.testing.expect(!tab.floatingPillPane(&right));
+    try std.testing.expect(tab.setFloatingMinimized(&source, false));
+    try std.testing.expectEqual(&source, tab.activePane().?);
+    try std.testing.expectEqual(@as(f32, 0.25), source.floating_x);
+    try std.testing.expect(tab.setFloatingMinimized(&source, true));
+    try std.testing.expect(tab.setFloatingPillPosition(&source, .{ .x = 0.375, .y = 0.25 }));
+    try std.testing.expectEqual(@as(f32, 0.25), source.floating_x);
+    try std.testing.expect(tab.setFloatingMinimized(&source, false));
+    const restored = tab.computeLayout(800, 640, &buf);
+    try std.testing.expectEqual(@as(usize, 2), restored.len);
+    try std.testing.expectEqual(PaneBounds{ .x = 300, .y = 160, .width = 400, .height = 320 }, restored[0].floating_frame.?.bounds);
+
     try tab.splitPane(&right, &bottom, .horizontal, 0.5);
     try std.testing.expectEqual(frame.root, tab.floatingSplitRoot(&bottom).?);
     try std.testing.expectEqual(.horizontal, frame.root.second.?.direction);
@@ -123,6 +139,7 @@ pub const Tab = struct {
     id: usize,
     panes: std.ArrayList(*Pane),
     floating_splits: std.ArrayList(*SplitNode) = .empty,
+    next_minimize_order: usize = 0,
     active_pane: ?*Pane = null,
     /// App close-tab action waiting for remote session pane acknowledgements.
     close_after_session_ack: bool = false,
@@ -231,7 +248,8 @@ pub const Tab = struct {
     }
 
     pub fn activePane(self: *Tab) ?*Pane {
-        return self.active_pane;
+        const pane = self.active_pane orelse return null;
+        return if (pane.floating_minimized) null else pane;
     }
 
     pub fn paneIterator(self: *Tab) PaneIterator {
@@ -291,6 +309,9 @@ pub const Tab = struct {
         if (existing == null) self.floating_splits.appendAssumeCapacity(target);
         copyFloatingBounds(new_pane, source);
         new_pane.is_floating = true;
+        new_pane.floating_minimized = source.floating_minimized;
+        new_pane.floating_minimize_order = source.floating_minimize_order;
+        new_pane.floating_pill_position = source.floating_pill_position;
         new_pane.restore_anchor_id = source.id;
         new_pane.restore_ratio = ratio;
         new_pane.restore_split_horizontal = direction == .horizontal;
@@ -499,10 +520,17 @@ pub const Tab = struct {
 
     fn ensureVisibleActivePane(self: *Tab) void {
         if (self.active_pane) |active| {
-            if (!active.is_hidden) return;
+            if (!active.is_hidden and !active.floating_minimized) return;
         }
         for (self.panes.items) |candidate| {
-            if (candidate.is_hidden) continue;
+            if (candidate.is_hidden or candidate.floating_minimized) continue;
+            self.active_pane = candidate;
+            return;
+        }
+        // A tab with only pills has no focused terminal, but still has a
+        // member to use as its saved active pane.
+        for (self.panes.items) |candidate| {
+            if (candidate.is_hidden or !candidate.floating_minimized) continue;
             self.active_pane = candidate;
             return;
         }
@@ -543,7 +571,7 @@ pub const Tab = struct {
         }
 
         for (self.panes.items) |pane| {
-            if (!pane.is_floating or pane.is_hidden) continue;
+            if (!pane.is_floating or pane.is_hidden or pane.floating_minimized) continue;
             if (written >= out.len) break;
             const frame_bounds = layout.floatingPaneBounds(bounds, pane);
             if (self.floatingSplitRoot(pane)) |root| {
@@ -567,6 +595,69 @@ pub const Tab = struct {
         return out[0..written];
     }
 
+    pub fn floatingPillPane(self: *const Tab, pane: *Pane) bool {
+        if (!pane.is_floating or !pane.floating_minimized or pane.is_hidden) return false;
+        const root = self.floatingSplitRoot(pane) orelse return true;
+        var leaves = LeafIterator.init(root);
+        while (leaves.next()) |leaf| {
+            if (!leaf.pane.is_hidden) return leaf.pane == pane;
+        }
+        return false;
+    }
+
+    pub fn setFloatingMinimized(self: *Tab, pane: *Pane, minimized: bool) bool {
+        if (!pane.is_floating or pane.is_hidden or pane.floating_minimized == minimized) return false;
+        if (!minimized) {
+            if (pane.floating_pill_position) |position| {
+                _ = self.setFloatingPaneBounds(pane, position.x, position.y, pane.floating_width, pane.floating_height);
+            }
+        }
+        if (minimized) self.next_minimize_order += 1;
+        const order = if (minimized) self.next_minimize_order else 0;
+        pane.floating_minimized = minimized;
+        pane.floating_minimize_order = order;
+        pane.floating_pill_position = null;
+        if (self.floatingSplitRoot(pane)) |root| {
+            var leaves = LeafIterator.init(root);
+            while (leaves.next()) |leaf| {
+                leaf.pane.floating_minimized = minimized;
+                leaf.pane.floating_minimize_order = order;
+                leaf.pane.floating_pill_position = null;
+            }
+        }
+        if (minimized) {
+            if (self.maximized_pane) |maximized| {
+                if (maximized.floating_minimized) _ = self.setPaneMaximized(maximized, false, false);
+            }
+            self.ensureVisibleActivePane();
+        } else {
+            self.active_pane = pane;
+        }
+        return true;
+    }
+
+    pub fn latestFloatingPill(self: *const Tab) ?*Pane {
+        var latest: ?*Pane = null;
+        for (self.panes.items) |pane| {
+            if (!self.floatingPillPane(pane)) continue;
+            if (latest == null or pane.floating_minimize_order >= latest.?.floating_minimize_order) latest = pane;
+        }
+        return latest;
+    }
+
+    pub fn setFloatingPillPosition(self: *Tab, pane: *Pane, position: Pane.PillPosition) bool {
+        if (!pane.is_floating or !pane.floating_minimized or pane.is_hidden) return false;
+        if (pane.floating_pill_position) |current| {
+            if (current.x == position.x and current.y == position.y) return false;
+        }
+        pane.floating_pill_position = position;
+        if (self.floatingSplitRoot(pane)) |root| {
+            var leaves = LeafIterator.init(root);
+            while (leaves.next()) |leaf| leaf.pane.floating_pill_position = position;
+        }
+        return true;
+    }
+
     /// Hiding is a presentation operation, not a close/detach. Keep the last
     /// visible pane so this tab always has a usable focus target.
     pub fn setPaneVisible(self: *Tab, pane: *Pane, visible: bool) bool {
@@ -574,7 +665,7 @@ pub const Tab = struct {
         if (!visible) {
             var replacement: ?*Pane = null;
             for (self.panes.items) |candidate| {
-                if (candidate != pane and !candidate.is_hidden) {
+                if (candidate != pane and !candidate.is_hidden and !candidate.floating_minimized) {
                     replacement = candidate;
                     break;
                 }
@@ -600,6 +691,7 @@ pub const Tab = struct {
             self.maximized_show_background = false;
             return false;
         }
+        if (pane.floating_minimized) return false;
         self.maximized_pane = pane;
         self.maximized_show_background = show_background;
         self.active_pane = pane;
@@ -637,6 +729,8 @@ pub const Tab = struct {
             const previous_active = self.active_pane;
             self.removeFromFloatingSplit(pane);
             pane.is_floating = false;
+            pane.floating_minimized = false;
+            pane.floating_pill_position = null;
             pane.floating_x = Pane.default_floating_x;
             pane.floating_y = Pane.default_floating_y;
             pane.floating_width = Pane.default_floating_width;
