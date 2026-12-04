@@ -173,7 +173,7 @@ return {
   ["hollow.term.set_theme"] = "fun(name: string)",
   ["hollow.term.set_title"] = "fun(title: string, tab_id?: integer)",
   ["hollow.term.set_workspace_default_cwd"] = "fun(cwd: string)",
-  ["hollow.term.set_workspace_name"] = "fun(name: string)",
+  ["hollow.term.set_workspace_name"] = "fun(name: string, workspace_id?: integer Stable ID of an open workspace; defaults to the active workspace.)",
   ["hollow.term.split_pane"] = "fun(direction?: \"horizontal\"|\"vertical\"|HollowSplitPaneOpts, opts?: HollowSplitPaneOpts)",
   ["hollow.term.switch_workspace"] = "fun(index: integer)",
   ["hollow.term.tab_by_id"] = "fun(id: integer): HollowTabSnapshot|nil",

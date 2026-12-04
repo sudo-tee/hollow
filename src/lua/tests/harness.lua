@@ -568,8 +568,22 @@ local function make_host_api()
     return 0
   end
 
-  function host_api.set_workspace_name(name)
-    workspaces[1].name = name
+  function host_api.set_workspace_name(name, workspace_id)
+    local workspace
+    if workspace_id ~= nil then
+      for _, candidate in ipairs(workspaces) do
+        if candidate.id == workspace_id then
+          workspace = candidate
+          break
+        end
+      end
+    else
+      workspace = workspaces[(host_api.get_active_workspace_index() or 0) + 1]
+    end
+    if workspace then
+      workspace.name = name
+    end
+    recorded.set_workspace_name = { name = name, workspace_id = workspace_id }
   end
 
   function host_api.new_workspace(_opts)

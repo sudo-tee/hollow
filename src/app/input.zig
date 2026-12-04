@@ -128,7 +128,7 @@ pub const PendingInputEvent = union(enum) {
         direction: SplitDirection,
         ratio: f32,
     },
-    set_workspace_name: []const u8,
+    set_workspace_name: struct { name: []const u8, workspace_id: ?usize = null },
     set_workspace_default_cwd: []const u8,
     split_pane: struct {
         direction: SplitDirection,
@@ -306,7 +306,8 @@ pub fn deinitPendingInputEvent(allocator: std.mem.Allocator, event: *PendingInpu
             if (payload.domain_name) |value| allocator.free(value);
             if (payload.name) |value| allocator.free(value);
         },
-        .set_workspace_name, .set_workspace_default_cwd => |value| allocator.free(value),
+        .set_workspace_name => |value| allocator.free(value.name),
+        .set_workspace_default_cwd => |value| allocator.free(value),
         .split_pane => |payload| {
             if (payload.domain_name) |value| allocator.free(value);
             if (payload.cwd) |value| allocator.free(value);
@@ -562,8 +563,8 @@ pub fn processInputQueue(self: *App) void {
             .move_pane_to_tab => |move| {
                 mux_ops.movePaneToTab(self, move.pane_id, move.tab_id, move.direction, move.ratio);
             },
-            .set_workspace_name => |name| {
-                mux_ops.setWorkspaceName(self, name);
+            .set_workspace_name => |rename| {
+                mux_ops.setWorkspaceName(self, rename.name, rename.workspace_id);
             },
             .set_workspace_default_cwd => |cwd| {
                 mux_ops.setWorkspaceDefaultCwd(self, cwd);

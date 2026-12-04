@@ -52,6 +52,9 @@ HollowUiWorkspaceItem = {
 String items passed to `open` are normalized into `{ name = ... }`
 entries.
 
+`rename(workspace)` accepts any open workspace snapshot or picker item.
+It targets the workspace's stable ID without changing focus.
+
 ## Configuring the picker
 
 ```lua

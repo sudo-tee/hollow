@@ -328,10 +328,10 @@ pub fn luaSwitchWorkspaceCallback(app_ptr: *anyopaque, index: usize) void {
     _ = app.enqueueMouse(.{ .switch_workspace = index });
 }
 
-pub fn luaSetWorkspaceNameCallback(app_ptr: *anyopaque, name: []const u8) void {
+pub fn luaSetWorkspaceNameCallback(app_ptr: *anyopaque, name: []const u8, workspace_id: ?usize) void {
     const app: *App = @ptrCast(@alignCast(app_ptr));
     const owned = app.allocator.dupe(u8, name) catch return;
-    var event: input.PendingInputEvent = .{ .set_workspace_name = owned };
+    var event: input.PendingInputEvent = .{ .set_workspace_name = .{ .name = owned, .workspace_id = workspace_id } };
     if (!app.enqueueMouse(event)) input.deinitPendingInputEvent(app.allocator, &event);
 }
 

@@ -174,6 +174,48 @@ describe("UI workspace test suite", function()
         "SSH workspace opening should not inject cwd as a startup command"
       )
     end)
+
+    it("renames an inactive open workspace by its stable ID", function()
+      local active = hollow.term.current_workspace()
+      local inactive = { id = 42, name = "other", domain = "main", is_active = false }
+      local workspaces = hollow.term.workspaces
+      local set_workspace_name = hollow.term.set_workspace_name
+      local input_open = hollow.ui.input.open
+      local set_name_args
+      local input_opts
+
+      hollow.term.workspaces = function()
+        return { active, inactive }
+      end
+      hollow.term.set_workspace_name = function(name, workspace_id)
+        set_name_args = { name = name, workspace_id = workspace_id }
+      end
+      hollow.ui.input.open = function(opts)
+        input_opts = opts
+      end
+
+      workspace_actions.open_rename_input({
+        id = "main:/tmp/other",
+        workspace_id = inactive.id,
+        name = inactive.name,
+        cwd = "/tmp/other",
+        domain = "main",
+        is_open = true,
+      })
+      harness.assert_equal(input_opts.default, "other", "the selected workspace name is prefilled")
+      input_opts.on_confirm("renamed")
+
+      hollow.term.workspaces = workspaces
+      hollow.term.set_workspace_name = set_workspace_name
+      hollow.ui.input.open = input_open
+
+      harness.assert_equal(set_name_args.name, "renamed", "the selected workspace is renamed")
+      harness.assert_equal(
+        set_name_args.workspace_id,
+        inactive.id,
+        "rename targets the selected workspace without switching focus"
+      )
+    end)
   end)
 
   describe("workspace switcher overlay", function()

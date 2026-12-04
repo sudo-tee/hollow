@@ -372,11 +372,14 @@ function M.setup(hollow, host_api)
     return domain_snapshot(host_api.get_pane_domain(pane_id))
   end
 
-  function hollow.term.set_workspace_name(name)
+  function hollow.term.set_workspace_name(name, workspace_id)
     if type(name) ~= "string" then
       error("hollow.term.set_workspace_name(name) expects a string")
     end
-    host_api.set_workspace_name(name)
+    if workspace_id ~= nil and type(workspace_id) ~= "number" then
+      error("hollow.term.set_workspace_name(name, workspace_id) expects a number or nil")
+    end
+    host_api.set_workspace_name(name, workspace_id)
   end
 
   function hollow.term.set_workspace_default_cwd(cwd)

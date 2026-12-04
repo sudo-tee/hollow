@@ -2036,7 +2036,8 @@ function term.focus_pane_by_id(pane_id) end
 function term.resize_pane(axis_or_direction, delta) end
 
 ---@param name string
-function term.set_workspace_name(name) end
+---@param workspace_id? integer Stable ID of an open workspace; defaults to the active workspace.
+function term.set_workspace_name(name, workspace_id) end
 
 ---@param cwd string
 function term.set_workspace_default_cwd(cwd) end
@@ -3528,7 +3529,7 @@ function plugins.sync() end
 ---@field next_workspace fun()
 ---@field prev_workspace fun()
 ---@field switch_workspace fun(index: integer)
----@field set_workspace_name fun(name: string)
+---@field set_workspace_name fun(name: string, workspace_id?: integer)
 ---@field set_workspace_default_cwd fun(cwd: string)
 ---@field get_workspace_name fun(index: integer): string
 ---@field get_workspace_session_id fun(index: integer): string|nil

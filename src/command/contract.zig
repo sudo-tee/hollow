@@ -159,7 +159,7 @@ pub fn description(kind: Kind) []const u8 {
         .workspace_next => "Queue switching to the next workspace.",
         .workspace_prev => "Queue switching to the previous workspace.",
         .workspace_select => "Queue switching to a workspace by one-based index.",
-        .workspace_rename => "Queue renaming the active workspace; a supplied id must match it.",
+        .workspace_rename => "Queue renaming a workspace by id; defaults to the active workspace.",
         .tab_new => "Queue creation of a tab.",
         .tab_close => "Queue closing a tab in the active workspace; defaults to the active tab.",
         .tab_next => "Queue switching to the next tab.",

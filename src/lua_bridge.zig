@@ -201,7 +201,7 @@ pub const AppCallbacks = struct {
     focus_pane_by_id: *const fn (app: *anyopaque, pane_id: usize) bool,
     resize_pane: *const fn (app: *anyopaque, direction: []const u8, delta: f32) void,
     switch_tab: *const fn (app: *anyopaque, index: usize) void,
-    set_workspace_name: *const fn (app: *anyopaque, title: []const u8) void,
+    set_workspace_name: *const fn (app: *anyopaque, title: []const u8, workspace_id: ?usize) void,
     set_workspace_default_cwd: *const fn (app: *anyopaque, cwd: []const u8) void,
     set_tab_title: *const fn (app: *anyopaque, title: []const u8) void,
     set_tab_title_by_id: *const fn (app: *anyopaque, tab_id: usize, title: []const u8) bool,
@@ -1077,7 +1077,7 @@ pub const Runtime = struct {
         defer self.mutex.unlock();
         self.context.app_callbacks = callbacks;
         if (self.context.pending_workspace_name) |name| {
-            callbacks.set_workspace_name(callbacks.app, name);
+            callbacks.set_workspace_name(callbacks.app, name, null);
             self.allocator.free(name);
             self.context.pending_workspace_name = null;
         }
@@ -7523,7 +7523,7 @@ fn l_window_is_maximized(state: *State) callconv(.c) c_int {
     return 1;
 }
 
-/// hollow.set_workspace_name(title)  — override the active workspace name
+/// hollow.set_workspace_name(title, workspace_id?) — rename an open workspace
 fn l_set_workspace_name(state: *State) callconv(.c) c_int {
     const ctx = bridgeContext(state);
     const api = ctx.api;
@@ -7533,12 +7533,17 @@ fn l_set_workspace_name(state: *State) callconv(.c) c_int {
     else
         null;
     const title: []const u8 = if (ptr) |p| p[0..len] else "";
+    const workspace_id: ?usize = if (api.value_type(state, 2) == @backingInt(LuaType.number))
+        luaPaneIdArg(api, state, 2) orelse return 0
+    else
+        null;
 
     if (ctx.app_callbacks) |cbs| {
-        cbs.set_workspace_name(cbs.app, title);
+        cbs.set_workspace_name(cbs.app, title, workspace_id);
         return 0;
     }
 
+    if (workspace_id != null) return 0;
     if (ctx.pending_workspace_name) |existing| ctx.cfg.allocator.free(existing);
     ctx.pending_workspace_name = if (title.len > 0) ctx.cfg.allocator.dupe(u8, title) catch null else null;
     return 0;

@@ -384,11 +384,11 @@ fn enqueueWorkspaceNewCommand(self: *App, request: command_mod.WorkspaceNew) com
 fn enqueueWorkspaceRenameCommand(self: *App, request: command_mod.Rename) command_mod.Response {
     const name = request.name;
     if (request.id) |workspace_id| {
-        const active_id = self.currentWorkspaceIdValue() orelse return command_mod.Response.fail("invalid_args", "no active workspace");
-        if (active_id != workspace_id) return command_mod.Response.fail("invalid_args", "workspace rename only supports the active workspace");
+        const found = if (self.mux) |*mux| mux.workspaceById(workspace_id) != null else false;
+        if (!found) return command_mod.Response.fail("invalid_args", "unknown workspace id");
     }
     const owned_name = self.allocator.dupe(u8, name) catch return command_mod.Response.fail("internal", "oom");
-    if (!self.enqueueMouse(.{ .set_workspace_name = owned_name })) {
+    if (!self.enqueueMouse(.{ .set_workspace_name = .{ .name = owned_name, .workspace_id = request.id } })) {
         self.allocator.free(owned_name);
         return command_mod.Response.fail("error", "command queue full");
     }
@@ -843,10 +843,10 @@ fn execWorkspaceSelect(self: *App, request: command_mod.Args(.workspace_select))
 fn execWorkspaceRename(self: *App, request: command_mod.Rename) command_mod.Response {
     const name = request.name;
     if (request.id) |workspace_id| {
-        const active_id = self.currentWorkspaceIdValue() orelse return command_mod.Response.fail("invalid_args", "no active workspace");
-        if (active_id != workspace_id) return command_mod.Response.fail("invalid_args", "workspace rename only supports the active workspace");
+        const found = if (self.mux) |*mux| mux.workspaceById(workspace_id) != null else false;
+        if (!found) return command_mod.Response.fail("invalid_args", "unknown workspace id");
     }
-    mux_ops.setWorkspaceName(self, name);
+    mux_ops.setWorkspaceName(self, name, request.id);
     return okNull();
 }
 

@@ -394,12 +394,15 @@ hollow.term.close_workspace(id?)
 hollow.term.next_workspace()
 hollow.term.prev_workspace()
 hollow.term.switch_workspace(index)     -- 1-based
-hollow.term.set_workspace_name(name)
+hollow.term.set_workspace_name(name, workspace_id?)
 hollow.term.set_workspace_default_cwd(cwd)
 hollow.term.reload_config()
 hollow.term.scroll(where)               -- "top" | "bottom" | "page-up" | "page-down"
 hollow.term.set_theme(name)             -- switch active theme
 ```
+
+When `workspace_id` is omitted, `set_workspace_name` renames the active workspace.
+When supplied, it renames that open workspace without switching focus.
 
 `new_workspace` options:
 

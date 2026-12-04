@@ -168,6 +168,12 @@ describe("term test suite", function()
       )
     end)
 
+    it("forwards an optional workspace ID when setting its name", function()
+      hollow.term.set_workspace_name("renamed", 41)
+      harness.assert_equal(recorded.set_workspace_name.name, "renamed")
+      harness.assert_equal(recorded.set_workspace_name.workspace_id, 41)
+    end)
+
     it("forwards workspace ids when closing a workspace", function()
       hollow.term.close_workspace(41)
       harness.assert_equal(

@@ -129,6 +129,9 @@ hollow-cli workspace select <index>
 hollow-cli workspace rename <name> [--id ID|--index N]
 ```
 
+Rename targets the active workspace by default.
+`--id` or `--index` targets any open workspace.
+
 ### `tab`
 
 ```bash

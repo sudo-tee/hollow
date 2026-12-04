@@ -1362,8 +1362,9 @@ pub fn focusPane(self: *App, direction: FocusDirection) void {
 // Workspace metadata operations
 // ============================================================
 
-pub fn setWorkspaceName(self: *App, name: []const u8) void {
-    const ws = self.activeWorkspace() orelse return;
+pub fn setWorkspaceName(self: *App, name: []const u8, workspace_id: ?usize) void {
+    const mux = if (self.mux) |*value| value else return;
+    const ws = if (workspace_id) |id| mux.workspaceById(id) orelse return else mux.activeWorkspace() orelse return;
     ws.setName(name) catch |err| {
         std.log.err("app: setWorkspaceName failed: {s}", .{@errorName(err)});
         return;
@@ -1373,7 +1374,9 @@ pub fn setWorkspaceName(self: *App, name: []const u8) void {
         controller.layout_due_ns = io.nanoTimestamp() + 100 * std.time.ns_per_ms;
         self.signalWake();
     }
-    if (self.mux) |*mux| self.emitLuaBuiltInEvent("workspace:changed", .{ .workspace_index = mux.activeWorkspaceIndex() });
+    if (std.mem.indexOfScalar(*Workspace, mux.workspaces.items, ws)) |index| {
+        self.emitLuaBuiltInEvent("workspace:changed", .{ .workspace_index = index });
+    }
 }
 
 pub fn setWorkspaceDefaultCwd(self: *App, cwd: []const u8) void {

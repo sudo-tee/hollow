@@ -15,7 +15,11 @@ Focus a domain heading and press `<C-n>`, or click its trailing **+**, to name a
 For a domain with `persist = true`, this creates a persistent session.
 Other domains create ordinary workspaces; the picker never changes domain configuration automatically.
 `<C-n>` on an existing row uses that row's domain too.
-Headings and status rows cannot be renamed or closed.
+`<C-r>` renames any open workspace without changing focus.
+The footer's left side shows only the actions the selected row supports.
+Global hints such as new stay on the right.
+Projects must be opened before they can be renamed or closed.
+Session rows offer kill instead of close.
 
 ## Load an SSH domain
 

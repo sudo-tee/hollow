@@ -491,14 +491,17 @@ function M.setup(hollow_ref, host_api_ref)
     if type(workspace) == "table" and type(workspace.session_id) == "string" then
       local domain = workspace.domain or hollow.config.get("default_domain")
       M.set_name(domain, workspace.session_id, workspace.name)
-      M.activate(domain, workspace.session_id)
+      if workspace.is_active ~= false then
+        M.activate(domain, workspace.session_id)
+      end
     end
   end)
 
   local set_workspace_name = hollow.term.set_workspace_name
-  function hollow.term.set_workspace_name(name)
-    set_workspace_name(name)
-    local workspace = hollow.term.current_workspace()
+  function hollow.term.set_workspace_name(name, workspace_id)
+    set_workspace_name(name, workspace_id)
+    local workspace = workspace_id and hollow.term.workspace_by_id(workspace_id)
+      or hollow.term.current_workspace()
     if type(workspace) == "table" and type(workspace.session_id) == "string" then
       M.set_name(
         workspace.domain or hollow.config.get("default_domain"),
