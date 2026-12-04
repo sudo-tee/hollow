@@ -137,7 +137,8 @@ Click an untouched pill to restore its original frame position, or drag the pill
 to a new location before restoring.
 The restored frame keeps its size and splits and stays inside the tab area.
 The terminals keep running while minimized.
-Use `hollow.term.set_pane_minimized(pane_id, minimized)` from Lua.
+Use `hollow.term.set_pane_minimized(pane_id, minimized)` from Lua or
+`hollow-cli pane minimize|unminimize --id ID` from the CLI.
 
 Change automatic pill placement in Lua:
 

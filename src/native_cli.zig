@@ -714,6 +714,18 @@ const Runner = struct {
             try self.parseIdTag(rest, &id, &tag);
             return try self.emitToMatchingPanes(.{ .data = .{ .pane_show = .{ .id = 0 } } }, id, tag);
         }
+        if (isOneOf(sub, &.{ "minimize", "unminimize", "restore" })) {
+            var id: ?usize = null;
+            var tag: ?[]const u8 = null;
+            try self.parseIdTag(rest, &id, &tag);
+            if (!std.mem.eql(u8, sub, "minimize") and id == null and tag == null) {
+                return self.fail("pane unminimize requires --id or --tag", "invalid_args", 2);
+            }
+            return try self.emitToMatchingPanes(.{ .data = if (std.mem.eql(u8, sub, "minimize"))
+                .{ .pane_minimize = .{ .id = 0 } }
+            else
+                .{ .pane_unminimize = .{ .id = 0 } } }, id, tag);
+        }
         if (std.mem.eql(u8, sub, "dock")) {
             if (rest.len == 0) return self.fail("usage: cli pane dock <left|right|top|bottom> [--scope global|workspace] [--ratio R] [options]", "invalid_args", 2);
             if (!isOneOf(rest[0], &.{ "left", "right", "top", "bottom" })) return self.fail("pane dock edge must be left, right, top, or bottom", "invalid_args", 2);

@@ -308,6 +308,8 @@ fn enqueueDeferredCommand(self: *App, request: command_mod.Request) command_mod.
         .pane_tile => |args| return enqueuePaneFloatingCommand(self, args, false),
         .pane_hide => |args| return enqueuePaneVisibleCommand(self, args, false),
         .pane_show => |args| return enqueuePaneVisibleCommand(self, args, true),
+        .pane_minimize => |args| return enqueuePaneMinimizedCommand(self, args, true),
+        .pane_unminimize => |args| return enqueuePaneMinimizedCommand(self, args, false),
         .pane_dock => |args| return enqueuePaneDockCommand(self, args),
         .pane_undock => |args| {
             if (!self.enqueueMouse(.{ .undock_pane = args.id })) return command_mod.Response.fail("error", "command queue full");
@@ -491,6 +493,13 @@ fn enqueuePaneFloatingCommand(self: *App, request: command_mod.RequiredId, float
 
 fn enqueuePaneVisibleCommand(self: *App, request: command_mod.RequiredId, visible: bool) command_mod.Response {
     if (!self.enqueueMouse(.{ .set_pane_visible = .{ .pane_id = request.id, .visible = visible } })) return command_mod.Response.fail("error", "command queue full");
+    return okNull();
+}
+
+fn enqueuePaneMinimizedCommand(self: *App, request: command_mod.RequiredId, minimized: bool) command_mod.Response {
+    const pane = self.findPaneById(request.id) orelse return command_mod.Response.fail("not_found", "pane not found");
+    if (!pane.is_floating or pane.is_hidden) return command_mod.Response.fail("invalid_args", "pane must be floating and not hidden");
+    if (!self.enqueueMouse(.{ .set_pane_minimized = .{ .pane_id = request.id, .minimized = minimized } })) return command_mod.Response.fail("error", "command queue full");
     return okNull();
 }
 
@@ -684,6 +693,8 @@ pub fn executeCommand(self: *App, request: command_mod.Request) !command_mod.Res
         .pane_tile => |args| execPaneFloating(self, args, false),
         .pane_hide => |args| execPaneVisible(self, args, false),
         .pane_show => |args| execPaneVisible(self, args, true),
+        .pane_minimize => |args| execPaneMinimized(self, args, true),
+        .pane_unminimize => |args| execPaneMinimized(self, args, false),
         .pane_dock => |args| execPaneDock(self, args),
         .pane_undock => |args| blk: {
             mux_ops.undockPaneById(self, args.id);
@@ -965,6 +976,13 @@ fn execPaneFloating(self: *App, request: command_mod.RequiredId, floating: bool)
 
 fn execPaneVisible(self: *App, request: command_mod.RequiredId, visible: bool) command_mod.Response {
     mux_ops.setPaneVisibleById(self, request.id, visible);
+    return okNull();
+}
+
+fn execPaneMinimized(self: *App, request: command_mod.RequiredId, minimized: bool) command_mod.Response {
+    const pane = self.findPaneById(request.id) orelse return command_mod.Response.fail("not_found", "pane not found");
+    if (!pane.is_floating or pane.is_hidden) return command_mod.Response.fail("invalid_args", "pane must be floating and not hidden");
+    mux_ops.setFloatingMinimizedById(self, request.id, minimized);
     return okNull();
 }
 
