@@ -5,6 +5,7 @@ const std = @import("std");
 const io = @import("io.zig");
 const config = @import("config.zig");
 const pane_controls = @import("ui/pane_controls.zig");
+const Pane = @import("pane.zig").Pane;
 const fastmem = @import("fastmem.zig");
 const platform = @import("platform.zig");
 const font_discovery = @import("render/font_discovery.zig");
@@ -6983,10 +6984,10 @@ fn l_split_pane(state: *State) callconv(.c) c_int {
     var close_on_exit = false;
     var floating = false;
     var fullscreen = false;
-    var x: f32 = 0.15;
-    var y: f32 = 0.1;
-    var width: f32 = 0.7;
-    var height: f32 = 0.75;
+    var x: f32 = Pane.default_floating_x;
+    var y: f32 = Pane.default_floating_y;
+    var width: f32 = Pane.default_floating_width;
+    var height: f32 = Pane.default_floating_height;
     var has_bounds = false;
     var callback_ref: c_int = LUA_NOREF;
     if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, 3)))) == .string) {
@@ -7187,10 +7188,10 @@ fn l_set_floating_pane_bounds(state: *State) callconv(.c) c_int {
         @as(usize, @intFromFloat(api.to_number(state, 1)))
     else
         cbs.get_current_pane_id(cbs.app);
-    const x: f32 = if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, 2)))) == .number) @floatCast(api.to_number(state, 2)) else 0.15;
-    const y: f32 = if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, 3)))) == .number) @floatCast(api.to_number(state, 3)) else 0.1;
-    const width: f32 = if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, 4)))) == .number) @floatCast(api.to_number(state, 4)) else 0.7;
-    const height: f32 = if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, 5)))) == .number) @floatCast(api.to_number(state, 5)) else 0.75;
+    const x: f32 = if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, 2)))) == .number) @floatCast(api.to_number(state, 2)) else Pane.default_floating_x;
+    const y: f32 = if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, 3)))) == .number) @floatCast(api.to_number(state, 3)) else Pane.default_floating_y;
+    const width: f32 = if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, 4)))) == .number) @floatCast(api.to_number(state, 4)) else Pane.default_floating_width;
+    const height: f32 = if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, 5)))) == .number) @floatCast(api.to_number(state, 5)) else Pane.default_floating_height;
     cbs.set_floating_pane_bounds(cbs.app, pane_id, x, y, width, height);
     return 0;
 }

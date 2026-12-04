@@ -637,10 +637,10 @@ pub const Tab = struct {
             const previous_active = self.active_pane;
             self.removeFromFloatingSplit(pane);
             pane.is_floating = false;
-            pane.floating_x = 0.15;
-            pane.floating_y = 0.1;
-            pane.floating_width = 0.7;
-            pane.floating_height = 0.75;
+            pane.floating_x = Pane.default_floating_x;
+            pane.floating_y = Pane.default_floating_y;
+            pane.floating_width = Pane.default_floating_width;
+            pane.floating_height = Pane.default_floating_height;
             self.active_pane = if (focus) pane else previous_active;
             return true;
         }

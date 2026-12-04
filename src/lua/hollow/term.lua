@@ -1284,13 +1284,7 @@ function M.setup(hollow, host_api)
     if type(opts) ~= "table" then
       error("hollow.term.set_floating_pane_bounds(pane_id, opts) expects opts to be a table")
     end
-    host_api.set_floating_pane_bounds(
-      pane_id,
-      opts.x or 0.15,
-      opts.y or 0.1,
-      opts.width or 0.7,
-      opts.height or 0.75
-    )
+    host_api.set_floating_pane_bounds(pane_id, opts.x, opts.y, opts.width, opts.height)
   end
 
   function hollow.term.move_pane(direction_or_opts, opts)

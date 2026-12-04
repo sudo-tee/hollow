@@ -14,6 +14,10 @@ pub const PTY_HARD_BYTE_LIMIT = policy.hard_byte_limit;
 /// specific state lives in `content`.
 pub const Pane = struct {
     pub const HtpMessageHandler = TerminalPane.HtpMessageHandler;
+    pub const default_floating_width: f32 = 0.49;
+    pub const default_floating_height: f32 = 0.525;
+    pub const default_floating_x: f32 = (1.0 - default_floating_width) / 2.0;
+    pub const default_floating_y: f32 = (1.0 - default_floating_height) / 2.0;
     pub const Content = union(enum) {
         terminal: TerminalPane,
         /// Owned by the pane; released in `deinit`.
@@ -51,10 +55,10 @@ pub const Pane = struct {
     /// Edge requested at creation. Only meaningful while the split tree still
     /// docks the pane there; see `Tab.paneEdge`.
     placed_edge: ?@import("mux/types.zig").PaneEdge = null,
-    floating_x: f32 = 0.15,
-    floating_y: f32 = 0.1,
-    floating_width: f32 = 0.7,
-    floating_height: f32 = 0.75,
+    floating_x: f32 = default_floating_x,
+    floating_y: f32 = default_floating_y,
+    floating_width: f32 = default_floating_width,
+    floating_height: f32 = default_floating_height,
     restore_anchor_id: usize = 0,
     restore_ratio: f32 = 0.5,
     restore_split_horizontal: bool = false,

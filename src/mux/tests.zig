@@ -394,6 +394,8 @@ test "mixed Lua and terminal panes split float zoom move and close without reapi
     const floating = try mux.createLuaPane();
     try mux.splitActivePaneWith(floating, .horizontal, 0.3, true);
     try std.testing.expect(floating.is_floating);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), floating.floating_x + floating.floating_width / 2.0, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), floating.floating_y + floating.floating_height / 2.0, 1e-6);
     try std.testing.expect(mux.setFloatingPaneBounds(floating, 0.25, 0.25, 0.5, 0.5));
     mux.resizeActivePane(.vertical, 0.5);
     mux.resizeActivePane(.horizontal, -0.125);
