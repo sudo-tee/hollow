@@ -47,7 +47,7 @@ const defaults = [_]Button{
     standard(.split_down, "", "Split Down", "split_horizontal", ""),
     standard(.float, "", "Float", "float_pane", "Unfloat"),
     standard(.zoom, "", "Zoom", "maximize_pane", "Restore Layout"),
-    standard(.close, "", "Close Pane", "close_pane", ""),
+    standard(.close, "", "Close Pane", "close_pane", ""),
 };
 
 pub fn builtin(name: []const u8) ?Button {

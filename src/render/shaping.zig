@@ -427,7 +427,16 @@ const UI_FACE_REGULAR = ft_types.UI_FACE_REGULAR;
 const UI_FACE_BOLD = ft_types.UI_FACE_BOLD;
 const UI_FALLBACK_BASE = ft_types.UI_FALLBACK_BASE;
 
+fn isCodiconWindowChrome(utf8: []const u8) bool {
+    const view = std.unicode.Utf8View.init(utf8) catch return false;
+    var it = view.iterator();
+    const cp = it.nextCodepoint() orelse return false;
+    if (it.nextCodepoint() != null) return false;
+    return cp >= 0xEAB8 and cp <= 0xEABB;
+}
+
 pub fn selectShapeFont(self: *FtRenderer, utf8: []const u8, face_idx: u8) SelectedShapeFont {
+    const prefer_bundled_nerd = isCodiconWindowChrome(utf8);
     if (face_idx >= UI_FACE_BASE) {
         const primary_face = self.faceForRasterIndex(face_idx) orelse (self.ui_face_regular orelse self.face_regular);
         const primary_hb = self.hbFontForRasterIndex(face_idx) orelse (self.ui_hb_regular orelse self.hb_regular);
@@ -454,6 +463,15 @@ pub fn selectShapeFont(self: *FtRenderer, utf8: []const u8, face_idx: u8) Select
             if (self.ui_face_emoji) |emoji_face| {
                 if (fontLikelySupportsText(emoji_face, utf8)) {
                     return .{ .hb_font = self.ui_hb_emoji, .raster_face_index = self.ui_emoji_face_index };
+                }
+            }
+            // SymbolsNerdFontMono stretches Codicon chrome icons to a full 1.0em square;
+            // JetBrainsMonoNerdFont keeps Codicon's ~0.63-0.69em caption proportions.
+            if (prefer_bundled_nerd) {
+                if (self.ui_face_nerd) |nerd| {
+                    if (fontLikelySupportsText(nerd, utf8)) {
+                        return .{ .hb_font = self.ui_hb_nerd, .raster_face_index = @intCast(ui_bundled_base + 4) };
+                    }
                 }
             }
             if (self.ui_face_symbols_nerd) |sym_nerd| {
@@ -491,6 +509,9 @@ pub fn selectShapeFont(self: *FtRenderer, utf8: []const u8, face_idx: u8) Select
                 return .{ .hb_font = self.hb_emoji, .raster_face_index = self.emoji_face_index };
             }
         }
+        if (prefer_bundled_nerd and fontLikelySupportsText(self.face_nerd, utf8)) {
+            return .{ .hb_font = self.hb_nerd, .raster_face_index = @intCast(bundled_base + 4) };
+        }
         if (fontLikelySupportsText(self.face_symbols_nerd, utf8)) {
             return .{ .hb_font = self.hb_symbols_nerd, .raster_face_index = @intCast(bundled_base + 2) };
         }
@@ -526,6 +547,9 @@ pub fn selectShapeFont(self: *FtRenderer, utf8: []const u8, face_idx: u8) Select
         if (fontLikelySupportsText(emoji_face, utf8)) {
             return .{ .hb_font = self.hb_emoji, .raster_face_index = self.emoji_face_index };
         }
+    }
+    if (prefer_bundled_nerd and fontLikelySupportsText(self.face_nerd, utf8)) {
+        return .{ .hb_font = self.hb_nerd, .raster_face_index = @intCast(bundled_base + 4) };
     }
     if (fontLikelySupportsText(self.face_symbols_nerd, utf8)) {
         return .{ .hb_font = self.hb_symbols_nerd, .raster_face_index = @intCast(bundled_base + 2) };
@@ -655,6 +679,17 @@ pub fn featureTag(tag: [4]u8) u32 {
 test "featureTag: encodes 4-byte tag as big-endian u32" {
     try std.testing.expectEqual(@as(u32, 0x6C696761), featureTag(.{ 'l', 'i', 'g', 'a' }));
     try std.testing.expectEqual(@as(u32, 0x636C6967), featureTag(.{ 'c', 'l', 'i', 'g' }));
+}
+
+test "isCodiconWindowChrome matches only Codicon chrome window controls" {
+    try std.testing.expect(isCodiconWindowChrome("\u{EAB8}")); // chrome-close
+    try std.testing.expect(isCodiconWindowChrome("\u{EAB9}")); // chrome-maximize
+    try std.testing.expect(isCodiconWindowChrome("\u{EABA}")); // chrome-minimize
+    try std.testing.expect(isCodiconWindowChrome("\u{EABB}")); // chrome-restore
+    try std.testing.expect(!isCodiconWindowChrome("\u{EB56}")); // split-horizontal
+    try std.testing.expect(!isCodiconWindowChrome("\u{EAB8}\u{EAB9}"));
+    try std.testing.expect(!isCodiconWindowChrome("x"));
+    try std.testing.expect(!isCodiconWindowChrome(""));
 }
 
 test "preparedFingerprint: different inputs produce different fingerprints" {

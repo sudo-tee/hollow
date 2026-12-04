@@ -467,6 +467,27 @@ describe("context menus", function()
     assert.equals(1, copies)
   end)
 
+  it("uses the matching chrome-close glyph for the terminal pane menu close action", function()
+    local h = env.hollow
+    local captured
+    local orig_menu = ui.menu
+    ui.menu = function(spec)
+      captured = spec
+    end
+    local host = {
+      menu_query = function(_, action)
+        return (action == "target" or action == "close") and 1 or nil
+      end,
+      menu_action = function() end,
+    }
+    h.config.set({ terminal_menu_items = { "close" } })
+    require("hollow.ui.widgets.terminal_menu").open(h, host, { pane_id = 7, x = 30, y = 30 })
+    ui.menu = orig_menu
+    assert.is_not_nil(captured)
+    assert.equals("Close Pane", captured.items[1].label)
+    assert.equals("", captured.items[1].icon)
+  end)
+
   it("does nothing for zero domains, opens one directly, and lists multiple", function()
     local h = env.hollow
     local function open()

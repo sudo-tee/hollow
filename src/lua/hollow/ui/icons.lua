@@ -17,6 +17,7 @@ return {
   split_down = "",
   window_float = "",
   window_zoom = "", -- Matches the native pane controls.
+  window_close = "", -- Codicon chrome-close: matches the top-bar close and native pane controls.
   pin = "",
   pin_off = "󰐄", -- Matches the native dock header's Undock glyph.
   move = "",

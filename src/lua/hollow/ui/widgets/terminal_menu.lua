@@ -37,7 +37,7 @@ local action_icons = {
   hide = icons.pane_hidden,
   zoom = icons.window_zoom,
   dock = icons.pin,
-  close = icons.close,
+  close = icons.window_close,
 }
 local dock_edges = {
   { label = "Left", action = "dock_left" },

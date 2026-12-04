@@ -9797,6 +9797,7 @@ test "set_config replaces pane controls and retains original Lua callback indice
     try std.testing.expectEqualStrings("", items[0].icon.slice());
     try std.testing.expectEqual(@as(u8, 3), items[1].action.callback);
     try std.testing.expectEqual(MenuAction.close, items[2].action.builtin);
+    try std.testing.expectEqualStrings("", items[2].icon.slice());
     runtime.clickPaneControl(items[1].action.callback, 42);
     try runtime.runString("assert(clicked == 42); clicked = nil");
     const revision = cfg.pane_controls.revision;

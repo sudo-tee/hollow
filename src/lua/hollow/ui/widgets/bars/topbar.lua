@@ -1,5 +1,6 @@
 local attention = require("hollow.ui.widgets.attention")
 local hidden_panes = require("hollow.ui.widgets.hidden_panes")
+local icons = require("hollow.ui.icons")
 local keycap = require("hollow.ui.keycap")
 local shared = require("hollow.ui.shared")
 local styles = require("hollow.ui.recipes.topbar")
@@ -16,7 +17,7 @@ local DEFAULT_SPLIT_DOWN_TEXT = "" -- Codicon split-vertical: stacked panes.
 local DEFAULT_MINIMIZE_TEXT = "" -- Codicon chrome-minimize: full-width line.
 local DEFAULT_MAXIMIZE_TEXT = "" -- Codicon chrome-maximize: matching window control box.
 local DEFAULT_RESTORE_TEXT = "" -- Codicon chrome-restore: stacked window control boxes.
-local DEFAULT_CLOSE_TEXT = "" -- Codicon chrome-close: matching window control cross.
+local DEFAULT_CLOSE_TEXT = icons.window_close -- Codicon chrome-close: matching window control cross.
 local RIGHT_GROUP_GAP = 8
 local TOOLTIP_DELAY_MS = 500
 local tooltip_ticket, tooltip = 0, nil
