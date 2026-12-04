@@ -28,7 +28,17 @@ The inward arrows on a zoomed tab restore its pane layout when clicked.
 
 Set `pane_controls` in `init.lua` to replace the list of buttons.
 Use `false` or an empty list to hide the strip, and `true` to restore defaults.
+The defaults come from `require("hollow.ui.pane_controls").defaults()`.
+They use the same `hollow.ui.icons` glyphs as the right-click menu and tab bar.
 The right-click menu has its own settings.
+
+Start from the defaults to add a button without restating the others:
+
+```lua
+local controls = require("hollow.ui.pane_controls").defaults()
+table.insert(controls, 1, "hide")
+hollow.config.set({ pane_controls = controls })
+```
 
 ```lua
 hollow.config.set({

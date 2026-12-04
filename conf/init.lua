@@ -68,6 +68,8 @@ hollow.config.set({
     center = { "title" },
     right = { "scope" },
   },
+  -- Hover buttons on a pane's top edge; see hollow.ui.pane_controls.
+  pane_controls = require("hollow.ui.pane_controls").defaults(),
   window_titlebar_show = true,
   scrollbar = {
     enabled = false,

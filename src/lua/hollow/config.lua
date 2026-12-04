@@ -123,6 +123,10 @@ function M.setup(hollow, host_api, state)
     then
       error("pane_controls expects a boolean or an ordered list of buttons")
     end
+    if opts.pane_controls == true then
+      opts = hollow.util.clone_value(opts)
+      opts.pane_controls = require("hollow.ui.pane_controls").defaults()
+    end
 
     hollow.util.merge_tables(state.config.values, hollow.util.clone_value(opts))
     if opts.terminal_menu_items ~= nil then
