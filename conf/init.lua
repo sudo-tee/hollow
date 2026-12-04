@@ -164,8 +164,9 @@ hollow.ui.topbar.configure({
         return p.is_maximized
       end)
 
+      local indicator_gap = " " -- U+2003 EM SPACE
       local spans = {
-        zoomed and hollow.ui.span(require("hollow.ui.icons").window_unzoom .. " ", {
+        zoomed and hollow.ui.span(require("hollow.ui.icons").window_unzoom .. indicator_gap, {
           fg = ui.widgets.all.divider,
           on_click = function()
             require("hollow.state").get().host_api.restore_pane_layout(zoomed.id)
@@ -178,7 +179,7 @@ hollow.ui.topbar.configure({
           end,
           hover = { fg = ui.tab_bar.hover_tab.fg },
         }),
-        hollow.ui.span(" ×", {
+        hollow.ui.span("  ×", {
           fg = ui.widgets.all.divider,
           on_click = function()
             hollow.term.close_tab(tab.id)
@@ -193,12 +194,19 @@ hollow.ui.topbar.configure({
         table.insert(
           spans,
           2,
-          hollow.ui.span(status, { fg = program_status.color(state), bold = true })
+          hollow.ui.span(status:gsub(" $", indicator_gap), {
+            fg = program_status.color(state),
+            bold = true,
+          })
         )
       end
 
       if tab_bell() then
-        table.insert(spans, 2, hollow.ui.span("● ", { fg = "#ffcc66", bold = true }))
+        table.insert(
+          spans,
+          2,
+          hollow.ui.span("●" .. indicator_gap, { fg = "#ffcc66", bold = true })
+        )
       end
 
       return spans
