@@ -167,6 +167,8 @@ hollow.ui.topbar.configure({
 
 Split buttons act on the active pane.
 Minimize, Maximize/Restore, and Close act on the Hollow window, not the current tab or pane.
+Maximize switches between maximize and restore icons automatically; customize them with `maximize = { text = "...", restore_text = "..." }`.
+On Windows with `window_titlebar_show = false`, hovering Maximize triggers the native Windows 11 Snap Layouts flyout, and empty top-bar space supports dragging, double-clicking to maximize or restore, and right-clicking for the window menu.
 Top-bar buttons and single-icon `hollow.ui.components.button` labels are horizontally centered using the visible glyph.
 Hollow's clickable buttons get a brief tint on pointer press, including in bars, dialogs, the sidebar, and Lua panes.
 This is visual feedback only: it does not move the button or change when its action runs.

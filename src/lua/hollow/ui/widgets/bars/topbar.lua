@@ -1,6 +1,5 @@
 local attention = require("hollow.ui.widgets.attention")
 local hidden_panes = require("hollow.ui.widgets.hidden_panes")
-local icons = require("hollow.ui.icons")
 local keycap = require("hollow.ui.keycap")
 local shared = require("hollow.ui.shared")
 local styles = require("hollow.ui.recipes.topbar")
@@ -15,6 +14,9 @@ local DEFAULT_SHIFTED_NEW_TAB_TEXT = ""
 local DEFAULT_SPLIT_RIGHT_TEXT = "" -- Codicon split-horizontal: side-by-side panes.
 local DEFAULT_SPLIT_DOWN_TEXT = "" -- Codicon split-vertical: stacked panes.
 local DEFAULT_MINIMIZE_TEXT = "" -- Codicon chrome-minimize: full-width line.
+local DEFAULT_MAXIMIZE_TEXT = "" -- Codicon chrome-maximize: matching window control box.
+local DEFAULT_RESTORE_TEXT = "" -- Codicon chrome-restore: stacked window control boxes.
+local DEFAULT_CLOSE_TEXT = "" -- Codicon chrome-close: matching window control cross.
 local RIGHT_GROUP_GAP = 8
 local TOOLTIP_DELAY_MS = 500
 local tooltip_ticket, tooltip = 0, nil
@@ -324,7 +326,19 @@ local function configured_topbar_new_tab(value)
   )
 end
 
-local function configured_topbar_button(value, id, text, on_click, recipe, label, action)
+local function is_window_maximized()
+  return type(state.host_api) == "table"
+    and type(state.host_api.window_is_maximized) == "function"
+    and state.host_api.window_is_maximized() == true
+end
+
+local function uses_native_snap_layouts()
+  return type(hollow.platform) == "table"
+    and hollow.platform.is_windows == true
+    and hollow.config.get("window_titlebar_show") == false
+end
+
+local function configured_topbar_button(value, id, text, on_click, recipe, label, action, extra)
   if value ~= true and type(value) ~= "table" then
     return false
   end
@@ -334,16 +348,25 @@ local function configured_topbar_button(value, id, text, on_click, recipe, label
   local style = M.merge_tables(styles(shared.bar_palette())[recipe or "new_tab"], options.style)
   style.id = id
 
+  local tooltip_options = options
+  if extra and extra.suppress_default_tooltip and options.tooltip == nil then
+    tooltip_options = M.merge_tables(options, { tooltip = false })
+  end
+
   return M.with_tooltip(
     ui.bar.custom({
       id = id,
       style = style,
+      window_action = extra and extra.window_action or nil,
       render = function()
+        if extra and extra.render_text then
+          return extra.render_text(options)
+        end
         return options.text or text
       end,
       on_click = on_click,
     }),
-    options,
+    tooltip_options,
     label,
     action
   )
@@ -367,6 +390,17 @@ end
 
 local function close_window()
   state.host_api.request_window_close()
+end
+
+local function maximize_button_text(options)
+  if is_window_maximized() then
+    return options.restore_text or options.text or DEFAULT_RESTORE_TEXT
+  end
+  return options.text or DEFAULT_MAXIMIZE_TEXT
+end
+
+local function maximize_button_tooltip()
+  return is_window_maximized() and "Restore window" or "Maximize window"
 end
 
 local function configured_topbar_time(value)
@@ -429,15 +463,21 @@ function M.widget()
       local maximize = configured_topbar_button(
         opts.maximize,
         "window-maximize-button",
-        "□",
+        DEFAULT_MAXIMIZE_TEXT,
         toggle_maximize_window,
         "window_button",
-        "Maximize or restore window"
+        maximize_button_tooltip,
+        nil,
+        {
+          window_action = "maximize",
+          render_text = maximize_button_text,
+          suppress_default_tooltip = uses_native_snap_layouts(),
+        }
       )
       local close = configured_topbar_button(
         opts.close,
         "window-close-button",
-        icons.close,
+        DEFAULT_CLOSE_TEXT,
         close_window,
         "close_button",
         "Close window"

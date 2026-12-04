@@ -34,15 +34,14 @@ void hollow_minimize_window(void) {
 #endif
 }
 
-void hollow_toggle_maximize_window(void) {
+bool hollow_is_window_maximized(void) {
 #if defined(_WIN32)
     HWND window = (HWND) sapp_win32_get_hwnd();
-    if (window) ShowWindowAsync(window, IsZoomed(window) ? SW_RESTORE : SW_MAXIMIZE);
+    return window != NULL && IsZoomed(window) != 0;
 #else
     Display* display = (Display*) sapp_x11_get_display();
     Window window = (Window) (uintptr_t) sapp_x11_get_window();
-    XWindowAttributes attrs;
-    if (!display || !window || !XGetWindowAttributes(display, window, &attrs)) return;
+    if (!display || !window) return false;
 
     const Atom state = XInternAtom(display, "_NET_WM_STATE", False);
     const Atom vert = XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_VERT", False);
@@ -62,13 +61,31 @@ void hollow_toggle_maximize_window(void) {
         }
     }
     if (data) XFree(data);
+    return vertical && horizontal;
+#endif
+}
+
+void hollow_toggle_maximize_window(void) {
+#if defined(_WIN32)
+    HWND window = (HWND) sapp_win32_get_hwnd();
+    if (window) ShowWindowAsync(window, IsZoomed(window) ? SW_RESTORE : SW_MAXIMIZE);
+#else
+    Display* display = (Display*) sapp_x11_get_display();
+    Window window = (Window) (uintptr_t) sapp_x11_get_window();
+    XWindowAttributes attrs;
+    if (!display || !window || !XGetWindowAttributes(display, window, &attrs)) return;
+
+    const Atom state = XInternAtom(display, "_NET_WM_STATE", False);
+    const Atom vert = XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_VERT", False);
+    const Atom horz = XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+    const bool maximized = hollow_is_window_maximized();
 
     XEvent event = {0};
     event.xclient.type = ClientMessage;
     event.xclient.window = window;
     event.xclient.message_type = state;
     event.xclient.format = 32;
-    event.xclient.data.l[0] = vertical && horizontal ? 0 : 1; /* REMOVE or ADD */
+    event.xclient.data.l[0] = maximized ? 0 : 1; /* REMOVE or ADD */
     event.xclient.data.l[1] = vert;
     event.xclient.data.l[2] = horz;
     event.xclient.data.l[3] = 1; /* Normal application source. */

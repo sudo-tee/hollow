@@ -445,6 +445,7 @@ pub const App = struct {
     topbar_cache_visible: bool = false,
     topbar_cache_dirty: bool = true,
     window_focused: bool = true,
+    window_maximized: bool = false,
     overlay_keyboard_focused: bool = false,
     /// Input source used when entering a Lua pane.
     keyboard_navigation: bool = false,
@@ -1378,6 +1379,7 @@ pub const App = struct {
             .request_redraw = lua_callbacks.luaRequestRedrawCallback,
             .request_window_minimize = lua_callbacks.luaRequestWindowMinimizeCallback,
             .request_window_toggle_maximize = lua_callbacks.luaRequestWindowToggleMaximizeCallback,
+            .window_is_maximized = lua_callbacks.luaWindowIsMaximizedCallback,
             .request_window_close = lua_callbacks.luaRequestWindowCloseCallback,
             .copy_selection = lua_callbacks.luaCopySelectionCallback,
             .clipboard_write = lua_callbacks.luaClipboardWriteCallback,
@@ -1556,6 +1558,14 @@ pub const App = struct {
         }
         self.leader_visual_active = true;
         self.leader_visual_expires_at_ns = @as(i128, expires_at_ms) * std.time.ns_per_ms;
+    }
+
+    pub fn setWindowMaximized(self: *App, maximized: bool) void {
+        if (self.window_maximized == maximized) return;
+        self.window_maximized = maximized;
+        self.topbar_cache_dirty = true;
+        self.emitLuaBuiltInEvent("topbar:invalidate", .none);
+        self.requestRedraw();
     }
 
     pub fn setBarCacheState(self: *App, surface: BarSurface, dirty: bool, expires_at_ms: i64, visible: bool) void {

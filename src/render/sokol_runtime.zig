@@ -875,11 +875,26 @@ const win32 = if (builtin.os.tag == .windows) struct {
     const GWL_STYLE: c_int = -16;
     const GWLP_WNDPROC: c_int = -4;
     const WS_CAPTION: u32 = 0x00C00000;
+    const WS_SYSMENU: u32 = 0x00080000;
     const WS_THICKFRAME: u32 = 0x00040000;
+    const WS_MINIMIZEBOX: u32 = 0x00020000;
+    const WS_MAXIMIZEBOX: u32 = 0x00010000;
+    const WM_SIZE: u32 = 0x0005;
     const WM_NCCALCSIZE: u32 = 0x0083;
     const WM_NCHITTEST: u32 = 0x0084;
-    const WM_GETMINMAXINFO: u32 = 0x0024;
+    const WM_NCACTIVATE: u32 = 0x0086;
+    const WM_NCMOUSEMOVE: u32 = 0x00A0;
+    const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+    const WM_NCLBUTTONUP: u32 = 0x00A2;
+    const WM_NCLBUTTONDBLCLK: u32 = 0x00A3;
+    const WM_MOUSEMOVE: u32 = 0x0200;
+    const WM_LBUTTONUP: u32 = 0x0202;
+    const WM_NCMOUSELEAVE: u32 = 0x02A2;
     const WM_DWMCOMPOSITIONCHANGED: u32 = 0x031E;
+    const SIZE_RESTORED: usize = 0;
+    const SIZE_MAXIMIZED: usize = 2;
+    const TME_LEAVE: u32 = 0x00000002;
+    const TME_NONCLIENT: u32 = 0x00000010;
     const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWA_CAPTION_COLOR: u32 = 35;
     const DWMWA_TEXT_COLOR: u32 = 36;
@@ -893,9 +908,9 @@ const win32 = if (builtin.os.tag == .windows) struct {
     const SWP_NOZORDER: u32 = 0x0004;
     const SWP_NOACTIVATE: u32 = 0x0010;
     const SWP_FRAMECHANGED: u32 = 0x0020;
-    const WM_NCLBUTTONDOWN: u32 = 0x00A1;
     const HTCLIENT: usize = 1;
     const HTCAPTION: usize = 2;
+    const HTMAXBUTTON: usize = 9;
     const HTLEFT: usize = 10;
     const HTRIGHT: usize = 11;
     const HTTOP: usize = 12;
@@ -908,8 +923,15 @@ const win32 = if (builtin.os.tag == .windows) struct {
     const SM_CYSIZEFRAME: c_int = 33;
     const SM_CXPADDEDBORDER: c_int = 92;
     const VK_RMENU: c_int = 0xA5;
+    const TRACKMOUSEEVENT = extern struct {
+        cbSize: u32,
+        dwFlags: u32,
+        hwndTrack: HWND,
+        dwHoverTime: u32,
+    };
 
     extern "user32" fn GetKeyState(nVirtKey: c_int) callconv(.c) i16;
+    extern "user32" fn TrackMouseEvent(lpEventTrack: *TRACKMOUSEEVENT) callconv(.c) i32;
     extern "user32" fn GetWindowLongPtrW(hWnd: HWND, nIndex: c_int) callconv(.c) LONG_PTR;
     extern "user32" fn SetWindowLongPtrW(hWnd: HWND, nIndex: c_int, dwNewLong: LONG_PTR) callconv(.c) LONG_PTR;
     extern "user32" fn SetWindowPos(
@@ -959,8 +981,11 @@ var g_gui_ready_fired = false;
 var g_window_chrome_applied = false;
 var g_prev_wnd_proc: WinLongPtr = 0;
 var g_subclassed_hwnd: ?WinHwnd = null;
-/// Set once the caption is stripped; `windowProc` then handles chrome messages.
+/// Set once custom chrome is active; `windowProc` then handles chrome messages.
 var g_custom_chrome = false;
+var g_nc_hover_max = false;
+var g_nc_max_pressed = false;
+var g_nc_tracking = false;
 var g_window_iconified = false;
 var g_restore_pending = false;
 var g_render_state_colors_scratch: ghostty.RenderStateColors = undefined;
@@ -2411,11 +2436,17 @@ const BarSurface = enum {
     bottom,
 };
 
+const BarWindowAction = enum {
+    none,
+    maximize,
+};
+
 const BarHit = struct {
     surface: ?BarSurface = null,
     tab_index: ?usize = null,
     close_tab_index: ?usize = null,
     node_id: ?[]const u8 = null,
+    window_action: BarWindowAction = .none,
     bounds: ?ui_semantics.Bounds = null,
 
     fn inBar(self: BarHit) bool {
@@ -2536,6 +2567,7 @@ const CachedBarHitRegion = struct {
     has_close: bool = false,
     tab_index: ?usize = null,
     node_id: ?[]const u8 = null,
+    window_action: BarWindowAction = .none,
 };
 
 const BarBox = struct {
@@ -2578,6 +2610,7 @@ const BarLayout = struct {
 const BarSegmentView = struct {
     segment: bar.Segment = .{ .text = "" },
     style: BarStyle = .{},
+    window_action: BarWindowAction = .none,
     segments: [16]bar.Segment = @splat(.{ .text = "" }),
     segments_len: usize = 0,
     text_storage: [512]u8 = @splat(0),
@@ -2681,6 +2714,7 @@ threadlocal var g_bar_widget_scratch: BarWidgetScratch = .{};
 fn resetBarSegmentView(dst: *BarSegmentView) void {
     dst.segment = .{ .text = "" };
     dst.style = .{};
+    dst.window_action = .none;
     dst.segments_len = 0;
 }
 
@@ -2793,6 +2827,16 @@ fn copySegmentArray(parsed: []const bar.Segment, dst: []bar.Segment, text_storag
 fn fillBarSegmentView(dst: *BarSegmentView, api: Api, state: *State, item_idx: c_int, text_buf: []u8, scratch: *BarWidgetScratch) void {
     resetBarSegmentView(dst);
     dst.style = barStyleField(api, state, item_idx, "style");
+    api.get_field(state, item_idx, "window_action");
+    if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, -1)))) == .string) {
+        var action_len: usize = 0;
+        if (api.to_lstring(state, -1, &action_len)) |ptr| {
+            if (std.mem.eql(u8, ptr[0..action_len], "maximize")) {
+                dst.window_action = .maximize;
+            }
+        }
+    }
+    lua_mod.pop(api, state, 1);
     const parsed = topBarSegmentFromLuaItem(api, state, item_idx, text_buf);
     const text_len = @min(parsed.text.len, dst.text_storage.len);
     fastmem.copy(u8, dst.text_storage[0..text_len], parsed.text[0..text_len]);
@@ -2954,14 +2998,14 @@ fn drawSegmentArray(renderer: *FtRenderer, x: f32, y: f32, max_width: f32, segme
     }
 }
 
-fn cacheBarSegmentArray(cache: *BarCache, renderer: *FtRenderer, x: f32, max_width: f32, segments: []const bar.Segment, tab_index: ?usize) void {
+fn cacheBarSegmentArray(cache: *BarCache, renderer: *FtRenderer, x: f32, max_width: f32, segments: []const bar.Segment, tab_index: ?usize, window_action: BarWindowAction) void {
     var cursor_x = x;
     for (segments) |seg| {
         if (seg.text.len == 0) continue;
         const seg_w = renderer.measureUiLabel(seg.text, seg.bold);
         if (cursor_x + seg_w > x + max_width + 0.01) break;
-        if (seg.id != null or tab_index != null) {
-            cacheBarHitRegion(cache, cursor_x, seg_w, null, 0.0, tab_index, seg.id);
+        if (seg.id != null or tab_index != null or window_action != .none) {
+            cacheBarHitRegion(cache, cursor_x, seg_w, null, 0.0, tab_index, seg.id, window_action);
         }
         cursor_x += seg_w;
     }
@@ -4333,7 +4377,9 @@ fn renderBarWidgetSurface(surface: BarSurface, renderer: *FtRenderer, app: *App,
                 var bg_style = view.style;
                 if (bg_style.bg == null) bg_style.bg = view.segment.bg;
                 if (bg_style.fg == null) bg_style.fg = view.segment.fg;
-                if (view.segment.id) |id| cacheBarHitRegion(cache, cursor_x, view.style.margin.horizontal() + bg_w, null, 0.0, null, id);
+                if (view.segment.id != null or view.window_action != .none) {
+                    cacheBarHitRegion(cache, cursor_x, view.style.margin.horizontal() + bg_w, null, 0.0, null, view.segment.id, view.window_action);
+                }
                 if (debug_record) |record| {
                     var paint = debugBarStyle(bg_style, view.style.padding);
                     paint.fg = debugRgb(bg_style.fg orelse default_fg);
@@ -4353,7 +4399,7 @@ fn renderBarWidgetSurface(surface: BarSurface, renderer: *FtRenderer, app: *App,
                 const text_y = bg_y + view.style.padding.top;
                 const fg = bg_style.fg orelse default_fg;
                 if (spans.len > 0) {
-                    cacheBarSegmentArray(cache, renderer, text_x, text_w, spans, null);
+                    cacheBarSegmentArray(cache, renderer, text_x, text_w, spans, null, view.window_action);
                     drawSegmentArray(renderer, draw_x, text_y, text_w, spans, fg);
                 } else {
                     renderer.drawUiLabel(draw_x, text_y, display, fg.r, fg.g, fg.b, seg_bold);
@@ -4373,7 +4419,7 @@ fn renderBarWidgetSurface(surface: BarSurface, renderer: *FtRenderer, app: *App,
 
                     const bg_style = resolvedTabPaint(tab, ti == active_idx);
 
-                    cacheBarHitRegion(cache, tx, tab_w, null, 0.0, ti, tab.segment.id);
+                    cacheBarHitRegion(cache, tx, tab_w, null, 0.0, ti, tab.segment.id, .none);
                     if (debug_record) |record| {
                         var paint = debugBarStyle(bg_style, tab.style.padding);
                         paint.fg = debugRgb(bg_style.fg orelse default_fg);
@@ -4418,10 +4464,10 @@ fn renderBarWidgetSurface(surface: BarSurface, renderer: *FtRenderer, app: *App,
                         var fitted_buf: [16]bar.Segment = undefined;
                         var fitted_text: [1024]u8 = undefined;
                         const fitted = fitUiTabSegments(renderer, tab.segments[0..tab.segments_len], label_space, &fitted_buf, &fitted_text);
-                        cacheBarSegmentArray(cache, renderer, label_x, label_space, fitted, ti);
+                        cacheBarSegmentArray(cache, renderer, label_x, label_space, fitted, ti, .none);
                         drawSegmentArray(renderer, label_x, text_y, label_space, fitted, fg);
                     } else if (tabViewShowsFullSegments(tab, display_title)) {
-                        cacheBarSegmentArray(cache, renderer, label_x, label_space, tab.segments[0..tab.segments_len], ti);
+                        cacheBarSegmentArray(cache, renderer, label_x, label_space, tab.segments[0..tab.segments_len], ti, .none);
                         drawSegmentArray(renderer, label_x, text_y, label_space, tab.segments[0..tab.segments_len], fg);
                     } else if (display_title.len > 0) {
                         renderer.drawUiLabel(label_x, text_y, display_title, fg.r, fg.g, fg.b, tab_bold);
@@ -4838,7 +4884,7 @@ fn resetBarCache(cache: *BarCache, window_width: f32, y: f32, bar_h: f32) void {
     };
 }
 
-fn cacheBarHitRegion(cache: *BarCache, x: f32, width: f32, close_x: ?f32, close_w: f32, tab_index: ?usize, node_id: ?[]const u8) void {
+fn cacheBarHitRegion(cache: *BarCache, x: f32, width: f32, close_x: ?f32, close_w: f32, tab_index: ?usize, node_id: ?[]const u8, window_action: BarWindowAction) void {
     if (cache.hit_count >= cache.hits.len or width <= 0) return;
     cache.hits[cache.hit_count] = .{
         .x = x,
@@ -4848,6 +4894,7 @@ fn cacheBarHitRegion(cache: *BarCache, x: f32, width: f32, close_x: ?f32, close_
         .has_close = close_x != null,
         .tab_index = tab_index,
         .node_id = node_id,
+        .window_action = window_action,
     };
     cache.hit_count += 1;
     if (node_id) |id| {
@@ -4877,6 +4924,7 @@ fn hitTestBar(cache: *const BarCache, surface: BarSurface, mouse_x: f32, mouse_y
 
         hit.tab_index = region.tab_index;
         hit.node_id = region.node_id;
+        hit.window_action = region.window_action;
         hit.bounds = .{ .x = region.x, .y = cache.y, .width = region.width, .height = cache.height };
         if (region.has_close and mouse_x >= region.close_x and mouse_x < region.close_x + region.close_w) {
             hit.close_tab_index = region.tab_index;
@@ -5344,6 +5392,7 @@ fn initCb(user_data: ?*anyopaque) callconv(.c) void {
     if (builtin.os.tag == .windows and app.config.restore_window_placement) {
         if (c.sapp_win32_get_hwnd()) |hwnd| window_placement.restore(@ptrCast(@constCast(hwnd)));
     }
+    app.setWindowMaximized(c.hollow_is_window_maximized());
     rebuildFtRenderer(app);
 
     _ = app.enqueueMouse(.{ .focus = true });
@@ -7255,9 +7304,11 @@ fn applyWin32WindowChrome(hwnd: win32.HWND, app: *App) bool {
     }
     if (app.config.window_titlebar_show) return true;
     g_custom_chrome = true;
+    // Keep WS_CAPTION + WS_MAXIMIZEBOX so Windows 11 Snap Layouts (HTMAXBUTTON),
+    // native Aero Snap, and the system menu stay active while WM_NCCALCSIZE removes
+    // the non-client title bar.
     var style = win32.GetWindowLongPtrW(hwnd, win32.GWL_STYLE);
-    style &= ~@as(WinLongPtr, @intCast(win32.WS_CAPTION));
-    style |= @as(WinLongPtr, @intCast(win32.WS_THICKFRAME));
+    style |= @as(WinLongPtr, @intCast(win32.WS_CAPTION | win32.WS_SYSMENU | win32.WS_THICKFRAME | win32.WS_MINIMIZEBOX | win32.WS_MAXIMIZEBOX));
     _ = win32.SetWindowLongPtrW(hwnd, win32.GWL_STYLE, style);
     _ = win32.SetWindowPos(
         hwnd,
@@ -7402,7 +7453,76 @@ fn getYLParam(lparam: isize) i32 {
     return @as(i32, @as(i16, @bitCast(value)));
 }
 
-fn adjustMaximizedClientRect(mmi: *win32.MINMAXINFO, hwnd: win32.HWND) void {
+const ChromeRect = struct {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+};
+
+fn clampMaximizedClientRect(rect: ChromeRect, work: ChromeRect) ChromeRect {
+    if (work.right <= work.left or work.bottom <= work.top) return rect;
+    return .{
+        .left = @max(rect.left, work.left),
+        .top = @max(rect.top, work.top),
+        .right = @min(rect.right, work.right),
+        .bottom = @min(rect.bottom, work.bottom),
+    };
+}
+
+fn resolveCustomChromeHit(
+    bar_hit: BarHit,
+    border_hit: usize,
+    zoomed: bool,
+    overlay_open: bool,
+    dragging: bool,
+) usize {
+    const ht_client: usize = 1;
+    const ht_caption: usize = 2;
+    const ht_max_button: usize = 9;
+    if (!overlay_open and !dragging) {
+        if (bar_hit.window_action == .maximize) return ht_max_button;
+        if (bar_hit.node_id != null or bar_hit.tab_index != null) return ht_client;
+    }
+    if (!zoomed and border_hit != ht_client) return border_hit;
+    if (!overlay_open and !dragging and bar_hit.inBar()) return ht_caption;
+    return ht_client;
+}
+
+test "custom chrome hit test exposes HTMAXBUTTON, HTCAPTION, and border precedence" {
+    const ht_client: usize = 1;
+    const ht_caption: usize = 2;
+    const ht_max_button: usize = 9;
+    const ht_top: usize = 12;
+    const ht_top_right: usize = 14;
+
+    const max_hit: BarHit = .{ .surface = .top, .node_id = "window-maximize-button", .window_action = .maximize };
+    const close_hit: BarHit = .{ .surface = .top, .node_id = "window-close-button" };
+    const empty_bar_hit: BarHit = .{ .surface = .top };
+    const body_hit: BarHit = .{};
+
+    // Maximize button reports HTMAXBUTTON even along the top resize edge or when maximized.
+    try std.testing.expectEqual(ht_max_button, resolveCustomChromeHit(max_hit, ht_top, false, false, false));
+    try std.testing.expectEqual(ht_max_button, resolveCustomChromeHit(max_hit, ht_top_right, true, false, false));
+    // Other buttons take precedence over top resize border as HTCLIENT.
+    try std.testing.expectEqual(ht_client, resolveCustomChromeHit(close_hit, ht_top_right, false, false, false));
+    // Empty top-bar edge stays resizable while restored, and becomes HTCAPTION inside or when maximized.
+    try std.testing.expectEqual(ht_top, resolveCustomChromeHit(empty_bar_hit, ht_top, false, false, false));
+    try std.testing.expectEqual(ht_caption, resolveCustomChromeHit(empty_bar_hit, ht_client, false, false, false));
+    try std.testing.expectEqual(ht_caption, resolveCustomChromeHit(empty_bar_hit, ht_top, true, false, false));
+    // Overlays and drags keep hit-testing in client space (except outer resize edges while restored).
+    try std.testing.expectEqual(ht_client, resolveCustomChromeHit(max_hit, ht_client, false, true, false));
+    try std.testing.expectEqual(ht_client, resolveCustomChromeHit(empty_bar_hit, ht_client, false, true, false));
+    try std.testing.expectEqual(ht_client, resolveCustomChromeHit(body_hit, ht_client, false, false, false));
+}
+
+test "clampMaximizedClientRect trims hidden Windows frame overhang to monitor work area" {
+    const raw: ChromeRect = .{ .left = 1908, .top = -12, .right = 3852, .bottom = 1052 };
+    const work: ChromeRect = .{ .left = 1920, .top = 0, .right = 3840, .bottom = 1040 };
+    try std.testing.expectEqual(work, clampMaximizedClientRect(raw, work));
+}
+
+fn adjustMaximizedNcCalcSize(rect: *win32.RECT, hwnd: win32.HWND) void {
     if (builtin.os.tag != .windows) return;
 
     const monitor = win32.MonitorFromWindow(hwnd, win32.MONITOR_DEFAULTTONEAREST) orelse return;
@@ -7410,29 +7530,63 @@ fn adjustMaximizedClientRect(mmi: *win32.MINMAXINFO, hwnd: win32.HWND) void {
     mi.cbSize = @sizeOf(win32.MONITORINFO);
     if (win32.GetMonitorInfoW(monitor, &mi) == 0) return;
 
-    const work = mi.rcWork;
-    const monitor_rect = mi.rcMonitor;
-    mmi.ptMaxPosition.x = work.left - monitor_rect.left;
-    mmi.ptMaxPosition.y = work.top - monitor_rect.top;
-    mmi.ptMaxSize.x = work.right - work.left;
-    mmi.ptMaxSize.y = work.bottom - work.top;
+    const clamped = clampMaximizedClientRect(
+        .{ .left = rect.left, .top = rect.top, .right = rect.right, .bottom = rect.bottom },
+        .{ .left = mi.rcWork.left, .top = mi.rcWork.top, .right = mi.rcWork.right, .bottom = mi.rcWork.bottom },
+    );
+    rect.left = clamped.left;
+    rect.top = clamped.top;
+    rect.right = clamped.right;
+    rect.bottom = clamped.bottom;
+}
+
+fn clearNcMaximizeHover(app: *App) void {
+    const had_hover = g_nc_hover_max;
+    const had_press = g_nc_max_pressed;
+    g_nc_hover_max = false;
+    g_nc_max_pressed = false;
+    if (had_press and g_button_press.target != null) {
+        g_button_press.target = null;
+        app.requestRedraw();
+    }
+    if (had_hover) {
+        app.emitLuaBuiltInEvent("topbar:leave", .none);
+    }
 }
 
 fn windowProc(hWnd: win32.HWND, Msg: u32, wParam: usize, lParam: isize) callconv(.winapi) win32.LRESULT {
-    if (Msg == 0x0215) clearMenuGestures(); // WM_CAPTURECHANGED
-    // Also subclassed with the native title bar, only to observe capture loss.
+    if (Msg == 0x0215) {
+        clearMenuGestures(); // WM_CAPTURECHANGED
+        g_nc_max_pressed = false;
+    }
+    if (Msg == win32.WM_SIZE and (wParam == win32.SIZE_RESTORED or wParam == win32.SIZE_MAXIMIZED)) {
+        if (g_gui_ready_fired) {
+            if (appFromUserData(c.sapp_userdata())) |app| {
+                app.setWindowMaximized(wParam == win32.SIZE_MAXIMIZED);
+            }
+        }
+    }
+    // Also subclassed with the native title bar, only to observe capture loss and maximize state.
     if (!g_custom_chrome and g_prev_wnd_proc != 0) {
         const prev: win32.WNDPROC = @ptrFromInt(@as(usize, @intCast(g_prev_wnd_proc)));
         return win32.CallWindowProcW(prev, hWnd, Msg, wParam, lParam);
     }
     switch (Msg) {
         win32.WM_NCCALCSIZE => {
-            if (wParam != 0) return 0;
+            if (wParam != 0) {
+                if (win32.IsZoomed(hWnd) != 0) {
+                    const params: *win32.NCCALCSIZE_PARAMS = @ptrFromInt(@as(usize, @intCast(lParam)));
+                    adjustMaximizedNcCalcSize(&params.rgrc[0], hWnd);
+                }
+                return 0;
+            }
         },
-        win32.WM_GETMINMAXINFO => {
-            const mmi: *win32.MINMAXINFO = @ptrFromInt(@as(usize, @intCast(lParam)));
-            adjustMaximizedClientRect(mmi, hWnd);
-            return 0;
+        win32.WM_NCACTIVATE => {
+            if (win32.IsIconic(hWnd) == 0) {
+                // lParam = -1 updates activation state without DefWindowProc painting
+                // a classic title bar over the custom chrome.
+                return win32.DefWindowProcW(hWnd, Msg, wParam, -1);
+            }
         },
         win32.WM_DWMCOMPOSITIONCHANGED => {
             extendDwmFrame(hWnd);
@@ -7440,27 +7594,138 @@ fn windowProc(hWnd: win32.HWND, Msg: u32, wParam: usize, lParam: isize) callconv
         win32.WM_NCHITTEST => {
             const screen_x = getXLParam(lParam);
             const screen_y = getYLParam(lParam);
-            // Borderless chrome extends the client area into the resize border.
-            // Use the same client coordinates as Sokol's mouse events so that
-            // controls take precedence there, but leave empty edges resizable.
+            const zoomed = win32.IsZoomed(hWnd) != 0;
+            var bar_hit: BarHit = .{};
+            var custom_top_bar = false;
             if (g_gui_ready_fired) {
                 if (appFromUserData(c.sapp_userdata())) |app| {
                     var point = win32.POINT{ .x = screen_x, .y = screen_y };
                     if (!app.config.window_titlebar_show and win32.ScreenToClient(hWnd, &point) != 0) {
-                        const hit = topBarHitTest(app, @floatFromInt(point.x), @floatFromInt(point.y), c.sapp_widthf());
-                        if (hit.node_id != null or hit.tab_index != null) return win32.HTCLIENT;
+                        custom_top_bar = true;
+                        bar_hit = topBarHitTest(app, @floatFromInt(point.x), @floatFromInt(point.y), c.sapp_widthf());
                     }
                 }
             }
-            var rect: win32.RECT = undefined;
-            if (win32.GetWindowRect(hWnd, &rect) != 0) {
-                const local_x = screen_x - rect.left;
-                const local_y = screen_y - rect.top;
-                const width = rect.right - rect.left;
-                const height = rect.bottom - rect.top;
-                const hit = borderHitTest(local_x, local_y, width, height);
-                if (hit != win32.HTCLIENT) return @as(win32.LRESULT, @intCast(hit));
+            var border_hit: usize = win32.HTCLIENT;
+            if (!zoomed) {
+                var rect: win32.RECT = undefined;
+                if (win32.GetWindowRect(hWnd, &rect) != 0) {
+                    const local_x = screen_x - rect.left;
+                    const local_y = screen_y - rect.top;
+                    const width = rect.right - rect.left;
+                    const height = rect.bottom - rect.top;
+                    border_hit = borderHitTest(local_x, local_y, width, height);
+                }
             }
+            const resolved = resolveCustomChromeHit(
+                bar_hit,
+                border_hit,
+                zoomed,
+                g_overlay_surface_count > 0 or !custom_top_bar,
+                g_drag_node != null or g_layout_drag != null,
+            );
+            if (resolved != win32.HTCLIENT) return @as(win32.LRESULT, @intCast(resolved));
+            if (custom_top_bar and (bar_hit.node_id != null or bar_hit.tab_index != null)) {
+                return @as(win32.LRESULT, @intCast(win32.HTCLIENT));
+            }
+        },
+        win32.WM_NCMOUSEMOVE => {
+            if (g_gui_ready_fired) {
+                if (appFromUserData(c.sapp_userdata())) |app| {
+                    if (wParam == win32.HTMAXBUTTON) {
+                        var point = win32.POINT{ .x = getXLParam(lParam), .y = getYLParam(lParam) };
+                        if (win32.ScreenToClient(hWnd, &point) != 0) {
+                            g_mouse_over_window = true;
+                            g_mouse_x = @floatFromInt(point.x);
+                            g_mouse_y = @floatFromInt(point.y);
+                            if (!g_nc_tracking) {
+                                var tme = win32.TRACKMOUSEEVENT{
+                                    .cbSize = @sizeOf(win32.TRACKMOUSEEVENT),
+                                    .dwFlags = win32.TME_NONCLIENT | win32.TME_LEAVE,
+                                    .hwndTrack = hWnd,
+                                    .dwHoverTime = 0,
+                                };
+                                _ = win32.TrackMouseEvent(&tme);
+                                g_nc_tracking = true;
+                            }
+                            g_nc_hover_max = true;
+                            _ = updateBarHover(app, g_mouse_x, g_mouse_y, c.sapp_widthf(), 0);
+                        }
+                    } else {
+                        clearNcMaximizeHover(app);
+                    }
+                }
+            }
+        },
+        win32.WM_NCMOUSELEAVE => {
+            g_nc_tracking = false;
+            if (g_gui_ready_fired) {
+                if (appFromUserData(c.sapp_userdata())) |app| {
+                    clearNcMaximizeHover(app);
+                }
+            }
+        },
+        win32.WM_MOUSEMOVE, win32.WM_LBUTTONUP => {
+            if (g_nc_hover_max or g_nc_max_pressed) {
+                g_nc_hover_max = false;
+                g_nc_max_pressed = false;
+            }
+        },
+        win32.WM_NCLBUTTONDOWN => {
+            if (wParam == win32.HTMAXBUTTON) {
+                // Consume instead of passing to DefWindowProcW so Windows does not paint
+                // a legacy classic maximize button over the D3D11 top bar.
+                g_nc_max_pressed = true;
+                if (g_gui_ready_fired) {
+                    if (appFromUserData(c.sapp_userdata())) |app| {
+                        var point = win32.POINT{ .x = getXLParam(lParam), .y = getYLParam(lParam) };
+                        if (win32.ScreenToClient(hWnd, &point) != 0) {
+                            g_mouse_x = @floatFromInt(point.x);
+                            g_mouse_y = @floatFromInt(point.y);
+                            const hit = topBarHitTest(app, g_mouse_x, g_mouse_y, c.sapp_widthf());
+                            if (hit.node_id) |id| {
+                                beginButtonPress(app, .{ .bar = .{ .surface = .top, .tab_id = null } }, id);
+                            }
+                        }
+                    }
+                }
+                return 0;
+            }
+        },
+        win32.WM_NCLBUTTONUP => {
+            if (wParam == win32.HTMAXBUTTON) {
+                const was_pressed = g_nc_max_pressed;
+                g_nc_max_pressed = false;
+                if (g_gui_ready_fired) {
+                    if (appFromUserData(c.sapp_userdata())) |app| {
+                        if (g_button_press.target != null) {
+                            g_button_press.held = false;
+                            _ = g_button_press.expire(io.nanoTimestamp());
+                            app.requestRedraw();
+                        }
+                        if (was_pressed) {
+                            var point = win32.POINT{ .x = getXLParam(lParam), .y = getYLParam(lParam) };
+                            if (win32.ScreenToClient(hWnd, &point) != 0) {
+                                const hit = topBarHitTest(app, @floatFromInt(point.x), @floatFromInt(point.y), c.sapp_widthf());
+                                if (hit.window_action == .maximize) {
+                                    if (hit.node_id) |id| {
+                                        app.emitLuaBuiltInEvent("topbar:click", .{ .topbar_node = .{
+                                            .id = id,
+                                            .bounds = hit.bounds,
+                                        } });
+                                    } else {
+                                        app.pending_window_toggle_maximize = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                return 0;
+            }
+        },
+        win32.WM_NCLBUTTONDBLCLK => {
+            if (wParam == win32.HTMAXBUTTON) return 0;
         },
         else => {},
     }
@@ -7645,7 +7910,8 @@ fn eventCb(ev: [*c]const c.sapp_event, user_data: ?*anyopaque) callconv(.c) void
             app.requestRedraw();
         }
     }
-    if (event.type == c.SAPP_EVENTTYPE_UNFOCUSED or event.type == c.SAPP_EVENTTYPE_ICONIFIED or event.type == c.SAPP_EVENTTYPE_MOUSE_LEAVE) {
+    const nc_max_leave = builtin.os.tag == .windows and event.type == c.SAPP_EVENTTYPE_MOUSE_LEAVE and g_nc_hover_max;
+    if (!nc_max_leave and (event.type == c.SAPP_EVENTTYPE_UNFOCUSED or event.type == c.SAPP_EVENTTYPE_ICONIFIED or event.type == c.SAPP_EVENTTYPE_MOUSE_LEAVE)) {
         if (g_pane_control_press) |*press| press.canceled = true;
         if (g_button_press.target != null) {
             g_button_press.target = null;
@@ -7653,6 +7919,9 @@ fn eventCb(ev: [*c]const c.sapp_event, user_data: ?*anyopaque) callconv(.c) void
         }
     }
     if (event.type == c.SAPP_EVENTTYPE_UNFOCUSED or event.type == c.SAPP_EVENTTYPE_ICONIFIED) {
+        g_nc_hover_max = false;
+        g_nc_max_pressed = false;
+        g_nc_tracking = false;
         g_pane_controls_shift = false;
         g_pane_controls_hidden = null;
         if (g_menu_gesture.held != 0 or g_app_right_pane != null) g_pending_mouse_move = null;
@@ -7718,6 +7987,7 @@ fn eventCb(ev: [*c]const c.sapp_event, user_data: ?*anyopaque) callconv(.c) void
         return;
     }
     if (event.type == c.SAPP_EVENTTYPE_MOUSE_LEAVE) {
+        if (builtin.os.tag == .windows and g_nc_hover_max) return;
         g_mouse_over_window = false;
         updatePaneControlHover(app);
         if (g_overlay_surface_count != 0) app.requestRedraw();
@@ -9219,6 +9489,7 @@ fn handleResize(app: *App, event: c.sapp_event) void {
     }
 
     if (fb_width <= 0 or fb_height <= 0) return;
+    app.setWindowMaximized(c.hollow_is_window_maximized());
     const pixel_size = windowSizeToPixels(@floatFromInt(fb_width), @floatFromInt(fb_height));
     app.requestResize(pixel_size.width, pixel_size.height);
 }

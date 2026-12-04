@@ -325,6 +325,9 @@ local function serialize_custom(surface, node, ctx, handlers)
     segment = serialize_bar_value(surface, rendered, "", node.style)
     segment.kind = "segment"
     segment.id = segment.id or node.id
+    if type(node.window_action) == "string" and node.window_action ~= "" then
+      segment.window_action = node.window_action
+    end
     -- Rendered content may own the segment id (e.g. an auto id for hover);
     -- the custom node's handlers still apply where the content has none.
     if segment.id ~= node.id and handlers[node.id] then

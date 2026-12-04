@@ -415,8 +415,9 @@ hollow.ui.topbar.invalidate()       -- redraw
 `mount` is for a complete replacement.
 
 The shipped configuration enables `split_right` and `split_down`, while `minimize`, `maximize`, and `close` are opt-in.
-The `maximize` button toggles between maximized and restored window sizes.
-Set an option to `true` to show its button, `false` to hide it, or pass `{ id?, text?, style? }` to show and customize it.
+The `maximize` button toggles between maximized and restored window sizes and switches its icon automatically.
+Set an option to `true` to show its button, `false` to hide it, or pass `{ id?, text?, restore_text?, style? }` to show and customize it (`restore_text` applies to `maximize` while maximized).
+On Windows with `window_titlebar_show = false`, the maximize button participates in native Windows 11 Snap Layouts on hover and suppresses its default Hollow tooltip unless `tooltip` is explicitly configured; custom top-bar widgets can opt into this with `hollow.ui.bar.custom({ window_action = "maximize", ... })`.
 These buttons and `new_tab` show their built-in labels on hover by default.
 Set `tooltip = false` to disable a button’s tooltip or `tooltip = "Custom label"` to customize it.
 Tooltips show the current shortcut when available unless `tooltip_shortcut = false`.

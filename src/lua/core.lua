@@ -267,6 +267,10 @@ hollow.on_gui_ready(function()
 end)
 
 function hollow._emit_builtin_event(name, payload)
+  if name == "topbar:invalidate" then
+    hollow.ui.topbar.invalidate()
+    return
+  end
   if name == "topbar:context_menu" then
     hollow.ui.handle_bar_node_event(name, payload)
     return

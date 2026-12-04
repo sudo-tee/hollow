@@ -1058,6 +1058,7 @@
 ---@field _type "bar_custom"
 ---@field id? string
 ---@field style? HollowUiNodeStyle
+---@field window_action? "maximize"
 ---@field render fun(ctx: HollowWidgetCtx): HollowUiFormattedValue
 ---@field on_click? fun(e: { id: string, mods: HollowKeyMods, shifted: boolean })
 ---@field on_mouse_enter? fun(e: { id: string, mods: HollowKeyMods, shifted: boolean })
@@ -1065,6 +1066,7 @@
 ---@class HollowUiBarCustomOptions
 ---@field id? string
 ---@field style? HollowUiNodeStyle
+---@field window_action? "maximize" Mark a top-bar button as the native window maximize control (enables Windows 11 Snap Layouts when `window_titlebar_show = false`).
 ---@field render fun(ctx:HollowWidgetCtx):HollowUiFormattedValue|HollowUiSegment|HollowUiNodeStyle|nil
 ---@field on_click? fun(payload:HollowUiNodeEventPayload)
 ---@field on_mouse_enter? fun(payload:HollowUiNodeEventPayload)
@@ -1189,6 +1191,9 @@
 ---@class HollowUiTopbarNewTabOptions: HollowUiTopbarButtonOptions
 ---@field shifted_text? string
 
+---@class HollowUiTopbarMaximizeOptions: HollowUiTopbarButtonOptions
+---@field restore_text? string Replacement icon or text shown while the window is maximized.
+
 ---@class HollowUiTopbarConfigureOptions
 ---@field height? integer
 ---@field style? HollowUiNodeStyle|HollowHexColor
@@ -1200,7 +1205,7 @@
 ---@field split_right? boolean|HollowUiTopbarButtonOptions Split the active pane side by side. Enabled in the shipped config.
 ---@field split_down? boolean|HollowUiTopbarButtonOptions Split the active pane top to bottom. Enabled in the shipped config.
 ---@field minimize? boolean|HollowUiTopbarButtonOptions Minimize the window. Off by default.
----@field maximize? boolean|HollowUiTopbarButtonOptions Toggle window maximization. Off by default.
+---@field maximize? boolean|HollowUiTopbarMaximizeOptions Toggle window maximization. Off by default.
 ---@field close? boolean|HollowUiTopbarButtonOptions Close the window. Off by default.
 ---@field cwd? false|HollowUiTopbarCwdOptions
 ---@field key_legend? false|HollowUiBarKeyLegendOptions
@@ -3562,6 +3567,7 @@ function plugins.sync() end
 ---@field get_pane_height fun(pane_id: integer): integer
 ---@field pane_is_floating fun(pane_id: integer): boolean
 ---@field pane_is_maximized fun(pane_id: integer): boolean
+---@field window_is_maximized fun(): boolean
 ---@field pane_has_bell fun(pane_id: integer): boolean
 ---@field get_tab_pane_count fun(tab_id: integer): integer
 ---@field get_tab_pane_id_at fun(tab_id: integer, index: integer): integer

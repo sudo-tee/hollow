@@ -367,6 +367,10 @@ local function make_host_api()
     return panes[pane_id].is_maximized
   end
 
+  function host_api.window_is_maximized()
+    return false
+  end
+
   function host_api.get_pane_content(pane_id)
     local pane = panes[pane_id]
     return pane and { kind = "terminal", is_hidden = pane.is_hidden == true, dock = pane.dock }

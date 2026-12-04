@@ -744,6 +744,11 @@ pub fn luaRequestWindowToggleMaximizeCallback(app_ptr: *anyopaque) void {
     app.pending_window_toggle_maximize = true;
 }
 
+pub fn luaWindowIsMaximizedCallback(app_ptr: *anyopaque) bool {
+    const app: *App = @ptrCast(@alignCast(app_ptr));
+    return app.window_maximized;
+}
+
 pub fn luaRequestWindowCloseCallback(app_ptr: *anyopaque) void {
     const app: *App = @ptrCast(@alignCast(app_ptr));
     app.pending_quit = true;
