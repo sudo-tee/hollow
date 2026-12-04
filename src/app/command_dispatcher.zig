@@ -310,6 +310,10 @@ fn enqueueDeferredCommand(self: *App, request: command_mod.Request) command_mod.
         .pane_show => |args| return enqueuePaneVisibleCommand(self, args, true),
         .pane_minimize => |args| return enqueuePaneMinimizedCommand(self, args, true),
         .pane_unminimize => |args| return enqueuePaneMinimizedCommand(self, args, false),
+        .pane_toggle_minimized => {
+            if (!self.enqueueMouse(.toggle_pane_minimized)) return command_mod.Response.fail("error", "command queue full");
+            return okNull();
+        },
         .pane_dock => |args| return enqueuePaneDockCommand(self, args),
         .pane_undock => |args| {
             if (!self.enqueueMouse(.{ .undock_pane = args.id })) return command_mod.Response.fail("error", "command queue full");
@@ -695,6 +699,10 @@ pub fn executeCommand(self: *App, request: command_mod.Request) !command_mod.Res
         .pane_show => |args| execPaneVisible(self, args, true),
         .pane_minimize => |args| execPaneMinimized(self, args, true),
         .pane_unminimize => |args| execPaneMinimized(self, args, false),
+        .pane_toggle_minimized => blk: {
+            mux_ops.toggleFloatingMinimized(self);
+            break :blk okNull();
+        },
         .pane_dock => |args| execPaneDock(self, args),
         .pane_undock => |args| blk: {
             mux_ops.undockPaneById(self, args.id);

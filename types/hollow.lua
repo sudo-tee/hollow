@@ -3612,6 +3612,7 @@ function plugins.sync() end
 ---@field on_file_drop fun(handler: HollowFileDropHandler|nil)
 ---@field split_pane fun(opts_or_direction: HollowSplitPaneOpts|string, ratio?: number, domain?: string)
 ---@field toggle_pane_maximized fun(pane_id?: integer, show_background?: boolean)
+---@field toggle_pane_minimized fun()
 ---@field set_pane_floating fun(pane_id?: integer, floating?: boolean)
 ---@field set_floating_pane_bounds fun(pane_id?: integer, x?: number, y?: number, width?: number, height?: number)
 ---@field move_pane fun(pane_id?: integer, direction: string, amount?: number)

@@ -88,6 +88,11 @@ pub fn luaSetPaneMinimizedCallback(app_ptr: *anyopaque, pane_id: usize, minimize
     _ = app.enqueueMouse(.{ .set_pane_minimized = .{ .pane_id = pane_id, .minimized = minimized } });
 }
 
+pub fn luaTogglePaneMinimizedCallback(app_ptr: *anyopaque) void {
+    const app: *App = @ptrCast(@alignCast(app_ptr));
+    _ = app.enqueueMouse(.toggle_pane_minimized);
+}
+
 pub fn luaDockPaneCallback(app_ptr: *anyopaque, pane_id: usize, edge: []const u8, scope: []const u8, ratio: f32) void {
     const app: *App = @ptrCast(@alignCast(app_ptr));
     const edge_value = std.meta.stringToEnum(mux_mod.PaneEdge, edge) orelse return;

@@ -1292,6 +1292,7 @@ pub const App = struct {
             .restore_pane_layout = lua_callbacks.luaRestorePaneLayoutCallback,
             .set_pane_visible = lua_callbacks.luaSetPaneVisibleCallback,
             .set_pane_minimized = lua_callbacks.luaSetPaneMinimizedCallback,
+            .toggle_pane_minimized = lua_callbacks.luaTogglePaneMinimizedCallback,
             .dock_pane = lua_callbacks.luaDockPaneCallback,
             .undock_pane = lua_callbacks.luaUndockPaneCallback,
             .get_dock_pane_count = lua_callbacks.luaGetDockPaneCountCallback,

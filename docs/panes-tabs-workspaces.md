@@ -130,8 +130,11 @@ tiled split tree.
 Bounds are normalized from 0 to 1 within the tab area, excluding docks.
 Split Right and Split Down add a divider inside the current floating frame.
 Drag the top edge to move the whole frame, another outer edge to resize it, or the divider to resize the panes inside.
-Choose **Minimize** in the floating pane's hover controls or right-click menu
-to collapse the frame into a named pill at the bottom-right of the tab area.
+Press **Leader → Shift+M** (`Ctrl+Space`, then `Shift+M` by default) to minimize the active floating frame.
+Press the same shortcut again to restore and focus the most recently minimized frame in the current tab.
+The shortcut also restores the most recently minimized frame when no floating frame is focused.
+You can also choose **Minimize** in the floating pane's hover controls or right-click menu.
+The frame collapses into a named pill at the bottom-right of the tab area.
 Pills tile right to left and wrap upward when a row fills.
 Click an untouched pill to restore its original frame position, or drag the pill
 to a new location before restoring.
@@ -139,6 +142,8 @@ The restored frame keeps its size and splits and stays inside the tab area.
 The terminals keep running while minimized.
 Use `hollow.term.set_pane_minimized(pane_id, minimized)` from Lua or
 `hollow-cli pane minimize|unminimize --id ID` from the CLI.
+To run the shortcut's toggle from Lua, call `hollow.action.invoke("toggle_pane_minimized")`.
+From the CLI, run `hollow-cli pane toggle-minimized`.
 
 Change automatic pill placement in Lua:
 
@@ -154,7 +159,7 @@ Use any corner (`bottom_right`, `bottom_left`, `top_right`, `top_left`) and
 either `horizontal` or `vertical` flow.
 Pills you drag by hand keep their position.
 
-Press **Leader → M** (`Ctrl+Space`, then `m` by default) to highlight the
+Press **Leader → m** (`Ctrl+Space`, then `m` by default) to highlight the
 most recently minimized pill in the current tab.
 Use your normal pane-focus shortcuts (**Ctrl+Shift+Arrow** by default) to move
 between pills and back to visible panes.

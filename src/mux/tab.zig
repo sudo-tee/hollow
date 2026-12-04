@@ -140,6 +140,7 @@ pub const Tab = struct {
     panes: std.ArrayList(*Pane),
     floating_splits: std.ArrayList(*SplitNode) = .empty,
     next_minimize_order: usize = 0,
+    minimize_toggle_return: ?struct { order: usize, fallback_pane_id: usize } = null,
     active_pane: ?*Pane = null,
     /// App close-tab action waiting for remote session pane acknowledgements.
     close_after_session_ack: bool = false,

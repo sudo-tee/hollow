@@ -195,6 +195,7 @@ Rename targets the active workspace by default.
 | `hollow cli pane show`                           | `[--id ID\|--tag TAG]`                                                  |
 | `hollow cli pane minimize`                       | `[--id ID\|--tag TAG]`                                                  |
 | `hollow cli pane unminimize`                     | `--id ID\|--tag TAG`                                                    |
+| `hollow cli pane toggle-minimized`              | Toggle the floating frame in the active tab                            |
 | `hollow cli pane dock <left\|right\|top\|bottom>` | `[--scope global\|workspace] [--ratio N] [--id ID\|--tag TAG]`          |
 | `hollow cli pane undock`                         | `[--id ID\|--tag TAG]`                                                  |
 | `hollow cli pane move <left\|right\|up\|down>`   | `[--id ID\|--tag TAG] [--amount N]`                                     |

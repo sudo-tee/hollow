@@ -181,6 +181,7 @@ pub const AppCallbacks = struct {
     restore_pane_layout: ?*const fn (app: *anyopaque, pane_id: usize) void = null,
     set_pane_visible: *const fn (app: *anyopaque, pane_id: usize, visible: bool) void,
     set_pane_minimized: ?*const fn (app: *anyopaque, pane_id: usize, minimized: bool) void = null,
+    toggle_pane_minimized: ?*const fn (app: *anyopaque) void = null,
     dock_pane: ?*const fn (app: *anyopaque, pane_id: usize, edge: []const u8, scope: []const u8, ratio: f32) void = null,
     undock_pane: ?*const fn (app: *anyopaque, pane_id: usize) void = null,
     get_dock_pane_count: ?*const fn (app: *anyopaque) usize = null,
@@ -2567,6 +2568,10 @@ pub const Runtime = struct {
         api.push_light_userdata(self.state, self.context);
         api.push_cclosure(self.state, l_set_pane_minimized, 1);
         api.set_field(self.state, -2, "set_pane_minimized");
+
+        api.push_light_userdata(self.state, self.context);
+        api.push_cclosure(self.state, l_toggle_pane_minimized, 1);
+        api.set_field(self.state, -2, "toggle_pane_minimized");
         inline for (.{ .{ l_dock_pane, "dock_pane" }, .{ l_undock_pane, "undock_pane" }, .{ l_get_dock_pane_count, "get_dock_pane_count" }, .{ l_get_dock_pane_id_at, "get_dock_pane_id_at" } }) |entry| {
             api.push_light_userdata(self.state, self.context);
             api.push_cclosure(self.state, entry[0], 1);
@@ -7138,6 +7143,12 @@ fn l_set_pane_minimized(state: *State) callconv(.c) c_int {
     const pane_id = luaPaneIdArg(api, state, 1) orelse return 0;
     if (api.value_type(state, 2) != @backingInt(LuaType.boolean)) return 0;
     callback(cbs.app, pane_id, api.to_boolean(state, 2) != 0);
+    return 0;
+}
+
+fn l_toggle_pane_minimized(state: *State) callconv(.c) c_int {
+    const cbs = bridgeContext(state).app_callbacks orelse return 0;
+    if (cbs.toggle_pane_minimized) |callback| callback(cbs.app);
     return 0;
 }
 

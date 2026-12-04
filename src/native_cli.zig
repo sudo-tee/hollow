@@ -714,6 +714,10 @@ const Runner = struct {
             try self.parseIdTag(rest, &id, &tag);
             return try self.emitToMatchingPanes(.{ .data = .{ .pane_show = .{ .id = 0 } } }, id, tag);
         }
+        if (std.mem.eql(u8, sub, "toggle-minimized")) {
+            if (rest.len != 0) return self.fail("pane toggle-minimized takes no arguments", "invalid_args", 2);
+            return try self.printEvent(.{ .data = .{ .pane_toggle_minimized = .{} } });
+        }
         if (isOneOf(sub, &.{ "minimize", "unminimize", "restore" })) {
             var id: ?usize = null;
             var tag: ?[]const u8 = null;
@@ -1605,6 +1609,7 @@ fn helpText() []const u8 {
         "api list | describe <name> | call <name> [args-json]\n" ++
         "get activities [--view inbox|history|running] [--pane ID] [--workspace NAME] [--kind notification|bell|program] [--severity info|warn|error|success]\n" ++
         "get panes [--tag TAG] [--scope all|workspace|tab] [--workspace ID | --tab ID]\n" ++
+        "pane toggle-minimized  (active tab)\n" ++
         "pane <cmd> --tag TAG [--scope all|workspace|tab] [--workspace ID | --tab ID]  (pane dock: --workspace/--tab only)\n" ++
         "events subscribe | read|watch --after N [--pane ID] [--event KIND] [--command-id N]\n" ++
         "job spawn [--user-shell] [--wait [--auto-close]] [--cwd PATH] [--domain NAME] -- ARGV... | --shell COMMAND\n" ++

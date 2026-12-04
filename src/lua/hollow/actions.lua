@@ -357,6 +357,14 @@ function M.setup(hollow, host_api)
     category = "pane",
   })
 
+  register(hollow, "toggle_pane_minimized", {
+    run = function()
+      host_api.toggle_pane_minimized()
+    end,
+    desc = "Minimize or restore floating pane",
+    category = "pane",
+  })
+
   register(hollow, "toggle_pane_floating", {
     run = function()
       host_api.toggle_pane_floating()

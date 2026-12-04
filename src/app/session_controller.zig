@@ -1335,6 +1335,42 @@ pub fn setFloatingPaneBoundsById(self: *App, pane_id: usize, x: f32, y: f32, wid
     }
 }
 
+pub fn toggleFloatingMinimized(self: *App) void {
+    const mux = if (self.mux) |*value| value else return;
+    const tab = mux.activeTab() orelse return;
+    const active = mux.activePane();
+    const pill = tab.latestFloatingPill();
+    const return_target = tab.minimize_toggle_return;
+    tab.minimize_toggle_return = null;
+
+    if (active) |pane| {
+        if (pane.is_floating and !pane.is_hidden and !pane.floating_minimized) {
+            // A second press should undo the minimize even if focus fell to another float.
+            const pill_order = if (pill) |minimized| minimized.floating_minimize_order else 0;
+            const restore = if (return_target) |target|
+                pane.id == target.fallback_pane_id and pill_order == target.order
+            else
+                false;
+            if (!restore) {
+                setFloatingMinimizedById(self, pane.id, true);
+                if (mux.activePane()) |fallback| {
+                    if (fallback.is_floating and !fallback.floating_minimized) {
+                        tab.minimize_toggle_return = .{
+                            .order = tab.next_minimize_order,
+                            .fallback_pane_id = fallback.id,
+                        };
+                    }
+                }
+                return;
+            }
+        }
+    }
+    if (pill) |minimized| {
+        self.floating_pill_selection = null;
+        setFloatingMinimizedById(self, minimized.id, false);
+    }
+}
+
 pub fn setFloatingMinimizedById(self: *App, pane_id: usize, minimized: bool) void {
     const mux = if (self.mux) |*value| value else return;
     const pane = self.findPaneById(pane_id) orelse return;
@@ -1555,6 +1591,46 @@ fn wrapCommandForCloseOnExit(self: *App, pane: *Pane, command: []const u8) ![]u8
     }
 
     return std.fmt.allocPrint(self.allocator, "{s}; exit", .{trimmed});
+}
+
+test "minimize toggle restores the last frame even when another float took focus" {
+    const allocator = std.testing.allocator;
+    const app = try allocator.create(App);
+    defer allocator.destroy(app);
+    app.* = App.init(allocator);
+    defer app.deinit();
+    app.ghostty = try GhosttyRuntime.init(allocator, null);
+    const runtime = &app.ghostty.?;
+    app.mux = Mux.init(allocator);
+    const mux = &app.mux.?;
+    const workspace = try allocator.create(Workspace);
+    workspace.* = Workspace.init(allocator, 1);
+    try mux.workspaces.append(allocator, workspace);
+    mux.active_workspace = workspace;
+    const tab = try workspace.newTab(2, false);
+
+    for (3..5) |id| {
+        const pane = try allocator.create(Pane);
+        errdefer allocator.destroy(pane);
+        pane.* = Pane.init(allocator);
+        pane.id = id;
+        const term = pane.asTerminal().?;
+        term.terminal = try runtime.createTerminal(80, 24, 0);
+        errdefer pane.deinit(runtime);
+        try tab.appendPane(pane);
+    }
+    const fallback = tab.panes.items[0];
+    const target = tab.panes.items[1];
+    try std.testing.expect(tab.setPaneFloating(fallback, true));
+    try std.testing.expect(tab.setPaneFloating(target, true));
+
+    toggleFloatingMinimized(app);
+    try std.testing.expect(target.floating_minimized);
+    try std.testing.expectEqual(fallback, mux.activePane().?);
+
+    toggleFloatingMinimized(app);
+    try std.testing.expect(!target.floating_minimized and !fallback.floating_minimized);
+    try std.testing.expectEqual(target, mux.activePane().?);
 }
 
 test "paste capture clears borrowed output on success and unsafe rejection" {

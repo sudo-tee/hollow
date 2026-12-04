@@ -309,6 +309,9 @@ class HollowCli:
             self.add_pane_filter(p)
             p.set_defaults(handler=self.handle_pane_minimized, minimized=name == "minimize")
 
+        p = pane_sub.add_parser("toggle-minimized", parents=[self.common_parser])
+        p.set_defaults(handler=lambda args: self.native_query({"kind": "pane_toggle_minimized"}))
+
         p = pane_sub.add_parser("dock", parents=[self.common_parser])
         p.add_argument("edge", choices=["left", "right", "top", "bottom"])
         p.add_argument("--scope", choices=["global", "workspace"], default="global")

@@ -17,6 +17,7 @@ The full list, grouped by intent:
 | `split_horizontal_in_domain` | Split the active pane horizontally with a domain picker |
 | `create_floating_pane` | Create a new floating pane |
 | `maximize_pane` | Toggle pane maximize (covers the tiled area) |
+| `toggle_pane_minimized` | Minimize the active floating frame or restore the last minimized one |
 | `toggle_pane_floating` | Toggle the active pane between floating and tiled |
 | `float_pane` | Make the active pane floating |
 | `tile_pane` | Return a floating pane to the tiled layout |
