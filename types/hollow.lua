@@ -998,6 +998,7 @@
 ---@field label? string Tooltip label (required for callbacks)
 ---@field icon? string Button glyph (required for callbacks)
 ---@field alternate_label? string Tooltip label when a Float or Zoom button is active
+---@field alternate_icon? string Button glyph when a Float or Zoom button is active
 ---@field shortcut_action? string Action whose current shortcut appears in the tooltip; empty hides the hint
 
 ---@class HollowUiMenuAnchor

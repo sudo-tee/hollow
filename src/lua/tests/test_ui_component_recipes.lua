@@ -380,7 +380,7 @@ describe("unified component styling", function()
     end
     dofile("conf/init.lua")
 
-    local icon = require("hollow.ui.icons").window_zoom .. " "
+    local icon = require("hollow.ui.icons").window_unzoom .. " "
     local function zoom_segment()
       for _, item in ipairs(ui._topbar_state().items) do
         for _, tab in ipairs(item.tabs or {}) do

@@ -1469,6 +1469,18 @@ const PaneControls = struct {
     }
 };
 
+/// Float and Zoom report 2 while active; they then show their alternate label and icon.
+fn paneControlToggled(button: PaneControlButton, value: ?usize) bool {
+    return switch (button.action) {
+        .builtin => |action| (action == .float or action == .zoom) and value == 2,
+        .callback => false,
+    };
+}
+
+fn paneControlIcon(button: *const PaneControlButton, value: ?usize) []const u8 {
+    return if (paneControlToggled(button.*, value) and button.alternate_icon.len != 0) button.alternate_icon.slice() else button.icon.slice();
+}
+
 fn paneControlValue(app: *App, pane: usize, button: PaneControlButton) ?usize {
     return switch (button.action) {
         .builtin => |action| pane_actions.query(app, pane, action),
@@ -1584,13 +1596,14 @@ fn renderPaneControls(app: *App, renderer: *FtRenderer, controls: PaneControls) 
     }
     for (controls.buttons[controls.first..], controls.first..) |*button, i| {
         const left = rect.x + controls.size * @as(f32, @floatFromInt(i - controls.first));
-        const enabled = paneControlValue(app, controls.pane, button.*) != null;
+        const value = paneControlValue(app, controls.pane, button.*);
+        const enabled = value != null;
         const fg = color_math.mixColor(bg, theme.foreground, if (!enabled) 0.2 else if (hover == i) 0.92 else 0.42);
         if (enabled and hover == i) {
             const pressed = if (g_pane_control_press) |press| !press.canceled else false;
             drawRoundedRect(left + scale, rect.y + scale, controls.size - 2 * scale, rect.height - 2 * scale, 3 * scale, fg.r, fg.g, fg.b, if (pressed) 75 else 40);
         }
-        drawCenteredUiIcon(renderer, .{ .x = left, .y = rect.y, .width = controls.size, .height = rect.height }, button.icon.slice(), fg);
+        drawCenteredUiIcon(renderer, .{ .x = left, .y = rect.y, .width = controls.size, .height = rect.height }, paneControlIcon(button, value), fg);
     }
     c.sgl_load_default_pipeline();
 }
@@ -1623,10 +1636,7 @@ fn renderPaneControlTooltip(app: *App, renderer: *FtRenderer, controls: PaneCont
     const hover = g_pane_control_hover orelse return;
     const index = hover.button orelse return;
     const button = &controls.buttons[index];
-    const toggled = switch (button.action) {
-        .builtin => |action| (action == .float or action == .zoom) and hover.target != null and hover.target.?.value == 2,
-        .callback => false,
-    };
+    const toggled = paneControlToggled(button.*, if (hover.target) |target| target.value else null);
     const label = if (toggled and button.alternate.len != 0)
         button.alternate.slice()
     else
@@ -5736,7 +5746,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         renderDockHeaderTooltip(app, renderer, leaves, false);
         if (pane_controls) |controls| {
             if (controls.revision == app.config.pane_controls.revision) {
-                for (controls.buttons[controls.first..]) |*button| renderer.preRasterizeUiLabel(button.icon.slice(), false);
+                for (controls.buttons[controls.first..]) |*button| renderer.preRasterizeUiLabel(paneControlIcon(button, paneControlValue(app, controls.pane, button.*)), false);
                 renderer.preRasterizeUiLabel(pane_control_grip_icon, false);
                 renderer.preRasterizeUiLabel("…", false);
                 renderPaneControlTooltip(app, renderer, controls, null);

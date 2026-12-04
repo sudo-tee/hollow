@@ -163,7 +163,8 @@ hollow.ui.topbar.configure({
       end)
 
       local spans = {
-        zoomed and hollow.ui.span(require("hollow.ui.icons").window_zoom .. " ", {
+        zoomed and hollow.ui.span(require("hollow.ui.icons").window_unzoom .. " ", {
+          fg = ui.widgets.all.divider,
           on_click = function()
             require("hollow.state").get().host_api.restore_pane_layout(zoomed.id)
           end,

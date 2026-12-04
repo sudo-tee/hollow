@@ -5953,6 +5953,8 @@ fn readPaneControl(api: Api, state: *State, index: c_int, kind: LuaType, entry: 
         button.label = pane_controls.Text.init(text) orelse return null;
         button.alternate = .{};
     }
+    if (luaStringField(api, state, index, "icon") != null) button.alternate_icon = .{};
+    if (luaStringField(api, state, index, "alternate_icon")) |text| button.alternate_icon = pane_controls.Text.init(text) orelse return null;
     if (luaStringField(api, state, index, "alternate_label")) |text| button.alternate = pane_controls.Text.init(text) orelse return null;
     if (luaStringField(api, state, index, "shortcut_action")) |text| button.shortcut_action = pane_controls.Text.init(text) orelse return null;
     if (button.icon.len == 0 or button.label.len == 0) return null;
@@ -9799,10 +9801,11 @@ test "set_config replaces pane controls and retains original Lua callback indice
     try std.testing.expectEqual(@as(usize, 3), items.len);
     try std.testing.expectEqual(MenuAction.zoom, items[0].action.builtin);
     try std.testing.expectEqualStrings("Expand", items[0].label.slice());
-    try std.testing.expectEqualStrings("", items[0].icon.slice());
+    try std.testing.expectEqualStrings("\u{f0616}", items[0].icon.slice());
+    try std.testing.expectEqualStrings("\u{f0615}", items[0].alternate_icon.slice());
     try std.testing.expectEqual(@as(u8, 3), items[1].action.callback);
     try std.testing.expectEqual(MenuAction.close, items[2].action.builtin);
-    try std.testing.expectEqualStrings("", items[2].icon.slice());
+    try std.testing.expectEqualStrings("\u{eab8}", items[2].icon.slice());
     runtime.clickPaneControl(items[1].action.callback, 42);
     try runtime.runString("assert(clicked == 42); clicked = nil");
     const revision = cfg.pane_controls.revision;

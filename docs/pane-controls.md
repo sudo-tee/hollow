@@ -22,7 +22,7 @@ Hold Shift to see and interact with the terminal underneath the buttons.
 Hold a button for half a second to hide the strip without running its action.
 The strip stays hidden until the pointer leaves the pane.
 
-The diagonal arrows on a zoomed tab restore its pane layout when clicked.
+The inward arrows on a zoomed tab restore its pane layout when clicked.
 
 ## Customize the buttons
 
@@ -50,6 +50,8 @@ hollow.config.set({
 Built-in IDs are `split_right`, `split_down`, `float`, `zoom`, `close`,
 `copy`, `paste`, and `hide`.
 Omit an ID to remove it, or use a table to override its icon or tooltip.
+Set `alternate_icon` and `alternate_label` for the active Float or Zoom state.
+Zoom shows inward arrows while the pane is zoomed.
 Custom callbacks receive the clicked pane and require an `icon` and `label`.
 Set `shortcut_action` to show the current shortcut for a named action.
 Use an empty `shortcut_action` to hide a built-in shortcut hint.

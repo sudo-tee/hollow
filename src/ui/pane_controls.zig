@@ -29,6 +29,7 @@ pub const Button = struct {
     icon: Text = .{},
     label: Text = .{},
     alternate: Text = .{},
+    alternate_icon: Text = .{},
     shortcut_action: Text = .{},
 };
 
@@ -43,11 +44,15 @@ fn standard(action: MenuAction, icon: []const u8, label: []const u8, shortcut: [
 }
 
 const defaults = [_]Button{
-    standard(.split_right, "", "Split Right", "split_vertical", ""),
-    standard(.split_down, "", "Split Down", "split_horizontal", ""),
-    standard(.float, "", "Float", "float_pane", "Unfloat"),
-    standard(.zoom, "", "Zoom", "maximize_pane", "Restore Layout"),
-    standard(.close, "", "Close Pane", "close_pane", ""),
+    standard(.split_right, "\u{eb56}", "Split Right", "split_vertical", ""),
+    standard(.split_down, "\u{eb57}", "Split Down", "split_horizontal", ""),
+    standard(.float, "\u{eb23}", "Float", "float_pane", "Unfloat"),
+    zoom: {
+        var button = standard(.zoom, "\u{f0616}", "Zoom", "maximize_pane", "Restore Layout");
+        button.alternate_icon = Text.init("\u{f0615}").?;
+        break :zoom button;
+    },
+    standard(.close, "\u{eab8}", "Close Pane", "close_pane", ""),
 };
 
 pub fn builtin(name: []const u8) ?Button {
@@ -56,9 +61,9 @@ pub fn builtin(name: []const u8) ?Button {
         if (button.action.builtin == action) return button;
     }
     return switch (action) {
-        .copy => standard(.copy, "", "Copy", "copy_selection", ""),
-        .paste => standard(.paste, "", "Paste", "paste_clipboard", ""),
-        .hide => standard(.hide, "󰈉", "Hide Pane", "", ""),
+        .copy => standard(.copy, "\u{f0c5}", "Copy", "copy_selection", ""),
+        .paste => standard(.paste, "\u{f0ea}", "Paste", "paste_clipboard", ""),
+        .hide => standard(.hide, "\u{f0209}", "Hide Pane", "", ""),
         else => null,
     };
 }
