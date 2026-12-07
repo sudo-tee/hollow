@@ -362,6 +362,12 @@ pub fn build(b: *std.Build) void {
     if (target.result.os.tag == .windows and target.result.cpu.arch == .x86_64) {
         gui_step.dependOn(&b.top_level_steps.get("session-owner-windows").?.step);
     }
+    // Loaded at runtime from bin/fonts/ (see third_party/fonts/fonts.zig).
+    for ([_][]const u8{ "NotoSansMonoCJKsc-Regular.otf", "NotoSansCJK-LICENSE.txt" }) |name| {
+        const install_font = b.addInstallFile(b.path(b.fmt("third_party/fonts/{s}", .{name})), b.fmt("bin/fonts/{s}", .{name}));
+        b.getInstallStep().dependOn(&install_font.step);
+        gui_step.dependOn(&install_font.step);
+    }
     var run_artifact: *std.Build.Step.Compile = undefined;
     if (target.result.os.tag == .windows) {
         const res_obj = b.addSystemCommand(&.{

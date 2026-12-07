@@ -3,6 +3,7 @@ const ft = @import("ft_c");
 const fastmem = @import("../fastmem.zig");
 const ghostty = @import("../term/ghostty.zig");
 const fonts = @import("fonts");
+const io = @import("../io.zig");
 
 const ft_types = @import("ft_types.zig");
 const FtRenderer = @import("ft_renderer.zig").FtRenderer;
@@ -566,7 +567,7 @@ pub fn selectShapeFont(self: *FtRenderer, utf8: []const u8, face_idx: u8) Select
 
 fn ensureCjkFace(self: *FtRenderer) ft.FT_Face {
     if (self.face_cjk) |face| return face;
-    const face = font_discovery.loadFace(self.ft_lib, fonts.cjk, self.font_size_px) catch return null;
+    const face = loadBundledCjkFace(self, self.font_size_px) orelse return null;
     self.face_cjk = face;
     self.hb_cjk = ft.hb_ft_font_create_referenced(face);
     return face;
@@ -574,10 +575,32 @@ fn ensureCjkFace(self: *FtRenderer) ft.FT_Face {
 
 fn ensureUiCjkFace(self: *FtRenderer) ft.FT_Face {
     if (self.ui_face_cjk) |face| return face;
-    const face = font_discovery.loadFace(self.ft_lib, fonts.cjk, self.ui_font_size_px) catch return null;
+    const face = loadBundledCjkFace(self, self.ui_font_size_px) orelse return null;
     self.ui_face_cjk = face;
     self.ui_hb_cjk = ft.hb_ft_font_create_referenced(face);
     return face;
+}
+
+/// Loads `fonts/<cjk_file>` beside the executable. A missing file is logged
+/// once and remembered so shaping never retries it per glyph.
+fn loadBundledCjkFace(self: *FtRenderer, size_px: f32) ft.FT_Face {
+    if (self.cjk_font_missing) return null;
+    const exe_path = std.process.executablePathAlloc(io.get(), self.allocator) catch {
+        self.cjk_font_missing = true;
+        return null;
+    };
+    defer self.allocator.free(exe_path);
+    const exe_dir = std.fs.path.dirname(exe_path) orelse ".";
+    const path = std.fs.path.join(self.allocator, &.{ exe_dir, fonts.install_dir, fonts.cjk_file }) catch {
+        self.cjk_font_missing = true;
+        return null;
+    };
+    defer self.allocator.free(path);
+    return font_discovery.loadFaceFromPath(self.allocator, self.ft_lib, path, size_px) catch |err| {
+        std.log.warn("bundled CJK font unavailable at {s}: {s}", .{ path, @errorName(err) });
+        self.cjk_font_missing = true;
+        return null;
+    };
 }
 
 pub fn faceForRasterIndex(self: *FtRenderer, raster_face_index: u8) ?ft.FT_Face {

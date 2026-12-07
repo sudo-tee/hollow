@@ -54,6 +54,7 @@ jobs:
         run: |
           mkdir -p release/hollow/conf release/hollow/agents
           cp zig-out/bin/*.exe release/hollow/
+          cp -a zig-out/bin/fonts release/hollow/fonts
           cp -a zig-out/agents/. release/hollow/agents/
           cp -a zig-out/cli release/hollow/cli
           cp scripts/hollow-cli release/hollow/hollow-cli.py
@@ -124,6 +125,7 @@ jobs:
           mkdir -p release/hollow-linux-x86_64/conf release/hollow-linux-x86_64/agents
           cp zig-out/bin/hollow release/hollow-linux-x86_64/
           cp zig-out/bin/hollow-cli release/hollow-linux-x86_64/
+          cp -a zig-out/bin/fonts release/hollow-linux-x86_64/fonts
           cp -a zig-out/agents/. release/hollow-linux-x86_64/agents/
           cp -a zig-out/cli release/hollow-linux-x86_64/cli
           cp scripts/hollow-cli release/hollow-linux-x86_64/hollow-cli.py

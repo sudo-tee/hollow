@@ -136,6 +136,7 @@ pub const FtRenderer = struct {
     face_symbols_nerd: ft.FT_Face,
     face_symbols: ft.FT_Face,
     face_cjk: ft.FT_Face,
+    cjk_font_missing: bool = false,
     face_emoji: ?ft.FT_Face,
     fallback_faces: []ft.FT_Face,
 

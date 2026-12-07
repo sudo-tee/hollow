@@ -209,6 +209,10 @@ if [[ $INSTALL -eq 1 ]]; then
       copy_if_exists "$BIN_DIR/$name" "$WINDOWS_APP_DIR/$name"
     done
   fi
+  if [[ -d "$BIN_DIR/fonts" ]]; then
+    mkdir -p "$WINDOWS_APP_DIR/fonts"
+    cp -Ru --preserve=timestamps "$BIN_DIR/fonts/." "$WINDOWS_APP_DIR/fonts/"
+  fi
   mkdir -p "$WINDOWS_APP_DIR/cli/linux-x86_64" "$WINDOWS_APP_DIR/cli/linux-aarch64"
   for name in linux-x86_64/hollow-cli linux-aarch64/hollow-cli SHA256SUMS; do
     copy_if_exists "$SCRIPT_DIR/zig-out/cli/$name" "$WINDOWS_APP_DIR/cli/$name"
