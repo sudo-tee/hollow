@@ -18,6 +18,7 @@ A release zip contains:
 | ----------------------- | ------------------------------------------ |
 | `hollow.exe`            | CLI launcher and `hollow cli …` host       |
 | `hollow-native.exe`     | Actual GUI process                         |
+| `lua.dll`               | Bundled LuaJIT runtime shared library      |
 | `hollow-cli`            | Python HTP client (optional, OSC over tty) |
 | `agents/`               | Linux guest agents plus the native session owner |
 

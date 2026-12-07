@@ -209,12 +209,14 @@ pub fn build(b: *std.Build) void {
         .optimize = dep_optimize,
     }) orelse return;
     const shader_libs = @import("src/shader_build.zig").libs(b, target, dep_optimize) orelse return;
+    const windows_shared_lua = target.result.os.tag == .windows;
     const zluajit_dep = b.dependency("zluajit", .{
         .target = target,
         .optimize = dep_optimize,
         .system = false,
-        .shared = false,
+        .shared = windows_shared_lua,
         .@"lua52-compat" = false,
+        .@"disable-profile" = windows_shared_lua,
         .llvm = true,
     });
     const nightwatch_dep = b.dependency("nightwatch", .{
@@ -413,6 +415,10 @@ pub fn build(b: *std.Build) void {
         const install_gui_exe = b.addInstallArtifact(gui_exe, .{});
         b.getInstallStep().dependOn(&install_gui_exe.step);
         gui_step.dependOn(&install_gui_exe.step);
+
+        const install_lua_dll = b.addInstallArtifact(zluajit_dep.artifact("lua"), .{});
+        b.getInstallStep().dependOn(&install_lua_dll.step);
+        gui_step.dependOn(&install_lua_dll.step);
 
         const launcher_exe = b.addExecutable(.{
             .name = "hollow",
