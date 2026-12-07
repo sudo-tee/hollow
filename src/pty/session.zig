@@ -24,7 +24,8 @@ pub const SessionPty = struct {
     taken: bool = false,
     transfer_pending: bool = false,
     close_request: ?u64 = null,
-    pending_resize: ?struct { cols: u16, rows: u16 } = null,
+    pending_resize: ?p.Resize = null,
+    cell_size: ?p.CellSize = null,
 
     pub fn init(a: std.mem.Allocator, connection: *transport.Connection, pane: u32, generation: u64, status: ?i32) SessionPty {
         return .{ .allocator = a, .connection = connection, .pane = pane, .generation = generation, .status = status };
@@ -160,9 +161,10 @@ pub const SessionPty = struct {
         return bytes.len;
     }
 
-    pub fn resize(self: *SessionPty, cols: u16, rows: u16) void {
+    pub fn resize(self: *SessionPty, size: p.Resize) void {
         if (self.detached) return;
-        self.pending_resize = .{ .cols = cols, .rows = rows };
+        self.cell_size = size.cell_size;
+        self.pending_resize = size;
         self.flushResize();
     }
 
@@ -173,7 +175,7 @@ pub const SessionPty = struct {
             return;
         }
         const size = self.pending_resize orelse return;
-        self.connection.resize(self.generation, self.pane, size.cols, size.rows) catch |err| {
+        self.connection.resize(self.generation, self.pane, size) catch |err| {
             if (err != error.ResourceExhausted and err != error.OutOfMemory) self.pending_resize = null;
             return;
         };

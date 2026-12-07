@@ -152,8 +152,8 @@ test "owner resize updates VT immediately and ConPTY before subsequent input" {
     const pane = try spawn("Write-Output 'RESIZE_READY'; $null = [Console]::ReadLine(); Write-Output ('SIZE=' + [Console]::WindowWidth + 'x' + [Console]::WindowHeight); $null = [Console]::ReadLine()", &event, null);
     defer pane.destroy();
     try waitText(pane, &event, "RESIZE_READY");
-    try pane.resize(90, 20);
-    try pane.resize(110, 28);
+    try pane.resize(.{ .cols = 90, .rows = 20 });
+    try pane.resize(.{ .cols = 110, .rows = 28 });
     const size = try pane.vt.size();
     try testing.expectEqual(@as(u16, 110), size.cols);
     try testing.expectEqual(@as(u16, 28), size.rows);

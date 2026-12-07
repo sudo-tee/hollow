@@ -27,6 +27,22 @@ pub inline fn colorsEqual(a: ghostty.ColorRgb, b: ghostty.ColorRgb) bool {
     return a.r == b.r and a.g == b.g and a.b == b.b;
 }
 
+/// Convert straight RGBA8 pixels in place for the compositor's blend pipeline.
+pub fn premultiplyRgba(pixels: []u8) void {
+    for (std.mem.bytesAsSlice([4]u8, pixels)) |*pixel| {
+        const alpha: u16 = pixel[3];
+        inline for (0..3) |channel| {
+            pixel[channel] = @intCast((@as(u16, pixel[channel]) * alpha + 127) / 255);
+        }
+    }
+}
+
+test "premultiplying RGBA removes hidden colors and preserves alpha" {
+    var pixels = [_]u8{ 220, 220, 220, 0, 220, 220, 220, 26, 255, 127, 64, 255 };
+    premultiplyRgba(&pixels);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0, 22, 22, 22, 26, 255, 127, 64, 255 }, &pixels);
+}
+
 // ── Perceptual luminance / contrast ──────────────────────────────────────────
 
 pub fn relativeLuminance(color: ghostty.ColorRgb) f32 {

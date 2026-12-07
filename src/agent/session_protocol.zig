@@ -64,7 +64,8 @@ pub fn validate(h: Header, direction: Direction) !Kind {
     const control, const limit: u32 = switch (kind) {
         .hello, .request, .welcome, .reply, .event => .{ true, control_limit },
         .input, .output, .snapshot => .{ false, max_data },
-        .resize, .credit, .exit => .{ false, 4 },
+        .resize => .{ false, 8 },
+        .credit, .exit => .{ false, 4 },
         .snapshot_end => .{ false, 0 },
     };
     if (h.len > limit) return error.PayloadTooLarge;
@@ -128,7 +129,8 @@ pub const Welcome = struct {
 pub const HandoffNotice = struct { from: []const u8, to: []const u8, ok: bool };
 pub const handoff_notice_ms = 10_000;
 
-pub const owner_features = [_][]const u8{ "respawn", "create-id", "retire-empty", "drain-empty", "tab-transfer" };
+pub const cell_size_feature = "cell-size";
+pub const owner_features = [_][]const u8{ "respawn", "create-id", "retire-empty", "drain-empty", "tab-transfer", cell_size_feature };
 pub const windows_owner_features = owner_features ++ [_][]const u8{"wsl-keepalive"};
 pub const posix_owner_features = owner_features ++ [_][]const u8{"exec-handoff"};
 
@@ -390,7 +392,22 @@ pub fn decodeCredit(payload: []const u8) !u32 {
 }
 
 pub const encodeResize = pty.encodeResize;
-pub const decodeResize = pty.decodeResize;
+pub const CellSize = pty.CellSize;
+pub const Resize = struct { cols: u16, rows: u16, cell_size: ?CellSize = null };
+
+pub fn encodePixelResize(cols: u16, rows: u16, cell_size: CellSize) [8]u8 {
+    return encodeResize(cols, rows) ++ encodeResize(cell_size.width, cell_size.height);
+}
+
+pub fn decodeResize(bytes: []const u8) !Resize {
+    if (bytes.len != 4 and bytes.len != 8) return error.InvalidResize;
+    const grid = try pty.decodeResize(bytes[0..4]);
+    const cell_size: ?CellSize = if (bytes.len == 8) blk: {
+        const pixels = try pty.decodeResize(bytes[4..8]);
+        break :blk .{ .width = pixels.cols, .height = pixels.rows };
+    } else null;
+    return .{ .cols = grid.cols, .rows = grid.rows, .cell_size = cell_size };
+}
 
 pub fn parse(comptime T: type, allocator: std.mem.Allocator, payload: []const u8) !std.json.Parsed(T) {
     return std.json.parseFromSlice(T, allocator, payload, .{ .ignore_unknown_fields = true, .max_value_len = control_limit });

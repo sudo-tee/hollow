@@ -108,8 +108,9 @@ pub const Pty = union(enum) {
             inline else => |*p| p.writeAllUntil(bytes, deadline_ns),
         };
     }
-    pub fn resize(self: *Pty, cols: u16, rows: u16) void {
+    pub fn resize(self: *Pty, cols: u16, rows: u16, cell_size: ?@import("../agent/session_protocol.zig").CellSize) void {
         switch (self.*) {
+            .session => |*p| p.resize(.{ .cols = cols, .rows = rows, .cell_size = cell_size }),
             inline else => |*p| p.resize(cols, rows),
         }
     }

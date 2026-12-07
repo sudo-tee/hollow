@@ -740,7 +740,10 @@ test "session pane layout factory allocation failures roll back views and bindin
     defer runtime.deinit();
     var cfg = Config.init(a);
     defer cfg.deinit();
-    try std.testing.checkAllAllocationFailures(a, layoutAllocationRoundtrip, .{ &connection, &runtime, cfg });
+    // Force growth to allocate so heap placement cannot change the number
+    // of allocations between failure-injection runs.
+    var no_in_place_growth = std.testing.FailingAllocator.init(a, .{ .resize_fail_index = 0 });
+    try std.testing.checkAllAllocationFailures(no_in_place_growth.allocator(), layoutAllocationRoundtrip, .{ &connection, &runtime, cfg });
 }
 
 test {

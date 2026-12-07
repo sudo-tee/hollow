@@ -45,12 +45,25 @@ pub const Header = struct {
 pub const PathStyle = enum { posix, wsl };
 
 pub const EnvVar = struct { key: []const u8, value: []const u8 };
+pub const CellSize = struct {
+    width: u16,
+    height: u16,
+
+    pub fn fromPixels(width: u32, height: u32) ?CellSize {
+        if (width == 0 or height == 0) return null;
+        return .{
+            .width = std.math.cast(u16, width) orelse return null,
+            .height = std.math.cast(u16, height) orelse return null,
+        };
+    }
+};
 
 /// JSON payload of the spawn frame. An empty argv selects the user's login
 /// shell. `path_style = .wsl` converts Windows cwd/path-like env values.
 pub const Spawn = struct {
     cols: u16 = 80,
     rows: u16 = 24,
+    cell_size: ?CellSize = null,
     cwd: ?[]const u8 = null,
     argv: []const []const u8 = &.{},
     env: []const EnvVar = &.{},

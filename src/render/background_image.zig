@@ -108,11 +108,7 @@ pub const BackgroundImage = struct {
 
         // The compositing pipeline expects premultiplied alpha.
         const pixels = pixels_ptr.?[0..len];
-        var i: usize = 0;
-        while (i < pixels.len) : (i += 4) {
-            const a: u16 = pixels[i + 3];
-            inline for (0..3) |k| pixels[i + k] = @intCast((@as(u16, pixels[i + k]) * a + 127) / 255);
-        }
+        @import("color_math.zig").premultiplyRgba(pixels);
 
         var img_desc = std.mem.zeroes(c.sg_image_desc);
         img_desc.width = @intCast(width);

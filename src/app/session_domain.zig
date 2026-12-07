@@ -98,10 +98,13 @@ fn open(app: *App, cwd: ?[]const u8, domain_name: ?[]const u8, command: ?[]const
         launch_cwd = @import("../io.zig").getEnvVarOwned(a, "HOME") catch null;
     }
     const options = resolved.options;
-    const request: transport.p.Request = if (session_id) |id|
+    var request: transport.p.Request = if (session_id) |id|
         .{ .id = 0, .op = .attach, .session = id, .attach_intent = intent }
     else
         .{ .id = 0, .op = .create, .spawn = try prepareSpawn(a, app.config, host, if (host.connector.argv.len == 0) shell else configured_shell orelse "", launch_cwd, domain, command, mux.spawn_filter) };
+    if (request.spawn) |*spawn| {
+        spawn.cell_size = transport.p.CellSize.fromPixels(app.cell_width_px, app.cell_height_px);
+    }
     // Both calls copy request/options before this arena or config can disappear.
     return if (startup)
         opens.beginStartup(app, options, request, domain, name)

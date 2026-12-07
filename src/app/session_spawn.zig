@@ -101,6 +101,7 @@ fn admit(app: *App, placement: Mux.SessionPlacement, cwd: ?[]const u8, requested
     const host = try lua.sessionHost(a, domain, shell_hint);
     if (!sameHost(controller.connection.options, host)) return error.SessionHostChanged;
     var spawn = try @import("session_domain.zig").prepareSpawn(a, app.config, host, if (host.connector.argv.len == 0) shell_hint else configured_shell orelse "", owned_cwd, domain, command, mux.spawn_filter);
+    spawn.cell_size = p.CellSize.fromPixels(app.cell_width_px, app.cell_height_px);
     if (spawn_command) {
         spawn.command = command;
         spawn.close_on_exit = close_on_exit;

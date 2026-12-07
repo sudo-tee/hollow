@@ -907,7 +907,7 @@ pub const Owner = struct {
             .resize => {
                 const size = try p.decodeResize(payload);
                 const pane = self.attachedPane(client, h.stream) orelse return;
-                try resizePane(pane, size.cols, size.rows);
+                try self.resizePane(pane, size);
             },
             .credit => {
                 const grant = try p.decodeCreditLimit(payload, client.window);
@@ -1089,7 +1089,7 @@ pub const Owner = struct {
             self.sendJson(other, .event, p.Event{ .event = .taken, .session = &s.meta.id, .takeover = value });
         }
         for (sizes) |size| if (s.find(size.pane)) |pane| {
-            if (size.cols > 0 and size.rows > 0) resizePane(pane, size.cols, size.rows) catch {};
+            if (size.cols > 0 and size.rows > 0) self.resizePane(pane, .{ .cols = size.cols, .rows = size.rows }) catch {};
         };
         var arena_state = std.heap.ArenaAllocator.init(self.a);
         defer arena_state.deinit();
@@ -1194,6 +1194,7 @@ pub const Owner = struct {
         errdefer self.a.free(spawn_json);
         const vt = try Vt.create(self.a, spawn.cols, spawn.rows, self.scrollback_bytes);
         errdefer vt.destroy();
+        if (spawn.cell_size) |cell_size| try vt.resize(.{ .cols = spawn.cols, .rows = spawn.rows, .cell_size = cell_size });
         const pane = try self.a.create(Pane);
         errdefer self.a.destroy(pane);
         try s.panes.ensureUnusedCapacity(self.a, 1);
@@ -1303,16 +1304,12 @@ pub const Owner = struct {
     /// All PTY bytes go through the owner VT, even with no client attached.
     fn feed(self: *Owner, s: *Session, pane: *Pane, bytes: []const u8) void {
         pane.vt.write(bytes);
-        var replies = pane.vt.takeReplies();
-        defer replies.deinit(self.a);
-        if (replies.items.len > 0 and pane.master >= 0 and pane.input.len() + replies.items.len <= input_limit) {
-            pane.input.append(self.a, replies.items, input_limit) catch {};
-        }
+        const replied = self.queueVtReplies(pane);
         // Output after the exit status only updates the VT (and so the next
         // snapshot); the client has already been told the pane is dead.
         const client = s.client orelse return;
         client.noteOutput(bytes.len, nowMs());
-        if (replies.items.len > 0 or pane.status != null) client.flush_now = true;
+        if (replied or pane.status != null) client.flush_now = true;
         var remaining = bytes;
         if (s.meta.offer == null and !pane.stream.snapshot_pending and !pane.stream.stale and !pane.stream.exit_sent and pane.stream.unsent.len() == 0) {
             while (remaining.len > 0 and pane.stream.credit > 0) {
@@ -1386,11 +1383,23 @@ pub const Owner = struct {
         };
     }
 
-    fn resizePane(pane: *Pane, cols: u16, rows: u16) !void {
-        try pane.vt.resize(cols, rows);
-        pane.cols = cols;
-        pane.rows = rows;
-        if (pane.master >= 0) pty.applyResize(pane.master, cols, rows);
+    fn queueVtReplies(self: *Owner, pane: *Pane) bool {
+        var replies = pane.vt.takeReplies();
+        defer replies.deinit(self.a);
+        if (replies.items.len > 0 and pane.master >= 0 and pane.input.len() + replies.items.len <= input_limit) {
+            pane.input.append(self.a, replies.items, input_limit) catch {};
+        }
+        return replies.items.len > 0;
+    }
+
+    fn resizePane(self: *Owner, pane: *Pane, size: p.Resize) !void {
+        try pane.vt.resize(size);
+        _ = self.queueVtReplies(pane);
+        if (pane.master >= 0 and (size.cell_size == null or pane.cols != size.cols or pane.rows != size.rows)) {
+            pty.applyResize(pane.master, size.cols, size.rows);
+        }
+        pane.cols = size.cols;
+        pane.rows = size.rows;
     }
 
     fn closePane(self: *Owner, s: *Session, pane: *Pane) void {

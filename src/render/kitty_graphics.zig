@@ -117,6 +117,8 @@ pub fn getOrCreateKittyTexture(self: *FtRenderer, runtime: *ghostty.Runtime, ima
     const pixels = data_ptr.?[0..data_len];
     const rgba_pixels = expandKittyPixels(self.allocator, format, pixels, width, height) orelse return null;
     defer self.allocator.free(rgba_pixels);
+    // Premultiply before sampling so transparent texels also filter correctly.
+    @import("color_math.zig").premultiplyRgba(rgba_pixels);
 
     const slot_idx = free_slot orelse self.kitty_texture_cursor;
     self.kitty_texture_cursor = (slot_idx + 1) % self.kitty_textures.len;
@@ -235,7 +237,7 @@ pub fn queueKittyLayerInPane(
         var uv1_y = @as(f32, @floatFromInt(placement.source_y + placement.source_height)) / @as(f32, @floatFromInt(tex.key.height));
         if (!clipTexturedQuad(&x, &y, &w, &h, &uv0_x, &uv0_y, &uv1_x, &uv1_y, pw, ph)) continue;
 
-        c.sgl_load_default_pipeline();
+        c.sgl_load_pipeline(self.atlas_pip);
         c.sgl_enable_texture();
         c.sgl_texture(tex.view, self.kitty_image_smp);
         c.sgl_begin_quads();
