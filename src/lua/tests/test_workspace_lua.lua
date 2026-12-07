@@ -262,6 +262,26 @@ describe("workspace Lua leaves", function()
     assert.are.equal(0.35, current().split_ratio)
   end)
 
+  it("round-trips a minimized named Lua pane", function()
+    h.term.set_pane_minimized = function(id, minimized)
+      for _, pane in ipairs(tab().panes) do
+        if pane.id == id then
+          assert.is_true(pane.is_floating)
+          pane.is_minimized = minimized
+        end
+      end
+    end
+    h.workspace.bootstrap({
+      tabs = { { panes = { { lua = "tasks", minimized = true } } } },
+    }, { replace_current = true })
+    env.flush_deferred()
+
+    local leaf = h.workspace.export_current().tabs[1].panes[1]
+    assert.equals("tasks", leaf.lua)
+    assert.is_true(leaf.floating)
+    assert.is_true(leaf.minimized)
+  end)
+
   it("round-trips hidden panes, hiding them only once the tab is built", function()
     local hidden_calls = {}
     h.term.set_pane_visible = function(id, visible)

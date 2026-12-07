@@ -173,6 +173,7 @@ function M.setup(hollow, host_api)
       args = content.args,
       floating_bounds = content.floating_bounds,
       is_hidden = content.is_hidden == true,
+      is_minimized = content.is_minimized == true,
       edge = content.edge,
       dock = content.dock,
       pid = pid,

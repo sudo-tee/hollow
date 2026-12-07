@@ -21,6 +21,7 @@ extern fn luaL_loadfile(*State, [*:0]const u8) callconv(.c) c_int;
 extern fn luaL_loadbuffer(*State, [*]const u8, usize, [*:0]const u8) callconv(.c) c_int;
 extern fn lua_pcall(*State, c_int, c_int, c_int) callconv(.c) c_int;
 extern fn lua_gettop(*State) callconv(.c) c_int;
+extern fn lua_checkstack(*State, c_int) callconv(.c) c_int;
 extern fn lua_settop(*State, c_int) callconv(.c) void;
 extern fn lua_createtable(*State, c_int, c_int) callconv(.c) void;
 extern fn lua_setfield(*State, c_int, [*:0]const u8) callconv(.c) void;
@@ -148,6 +149,7 @@ pub const PaneContentInfo = struct {
     kind: enum { terminal, lua },
     descriptor_json: ?[]const u8 = null,
     floating: bool = false,
+    floating_tree: ?*const @import("mux.zig").SplitNode = null,
     hidden: bool = false,
     minimized: bool = false,
     /// "left"/"right"/"top"/"bottom" while the pane is docked to that edge.
@@ -169,7 +171,7 @@ pub const AppCallbacks = struct {
     menu_action: ?*const fn (*anyopaque, usize, MenuAction, ?usize) bool = null,
     app: *anyopaque,
     create_lua_pane: ?*const fn (*anyopaque, c_int, []const u8, f32, bool, []const u8) usize = null,
-    get_pane_content: ?*const fn (*anyopaque, usize) ?PaneContentInfo = null,
+    get_pane_content: ?*const fn (*anyopaque, usize, bool) ?PaneContentInfo = null,
     invalidate_lua_pane: ?*const fn (*anyopaque, usize) void = null,
     activate_session_notice: ?*const fn (*anyopaque, u64) void = null,
     session_takeover_action: ?*const fn (*anyopaque, usize, @import("session/takeover.zig").Action) void = null,
@@ -6888,7 +6890,7 @@ fn l_get_pane_content(state: *State) callconv(.c) c_int {
     const cbs = ctx.app_callbacks orelse return 0;
     const getter = cbs.get_pane_content orelse return 0;
     const id = luaPaneIdArg(api, state, 1) orelse return 0;
-    const info = getter(cbs.app, id) orelse return 0;
+    const info = getter(cbs.app, id, api.to_boolean(state, 2) != 0) orelse return 0;
     const top = api.get_top(state);
     pushPaneContent(ctx.allocator, api, state, info) catch {
         api.set_top(state, top);
@@ -6940,7 +6942,7 @@ fn pushPaneContent(allocator: std.mem.Allocator, api: Api, state: *State, info: 
         api.set_field(state, -2, "ratio");
         api.set_field(state, -2, "dock");
     }
-    if (info.floating and info.kind == .lua) {
+    if (info.floating) {
         api.create_table(state, 0, 4);
         inline for (.{ "x", "y", "width", "height" }) |field| {
             api.push_number(state, @field(info, field));
@@ -6948,6 +6950,28 @@ fn pushPaneContent(allocator: std.mem.Allocator, api: Api, state: *State, info: 
         }
         api.set_field(state, -2, "floating_bounds");
     }
+    if (info.floating_tree) |root| {
+        if (lua_checkstack(state, @import("session/layout.zig").max_depth + 2) == 0) return error.OutOfMemory;
+        pushFloatingSplitTree(api, state, root);
+        api.set_field(state, -2, "floating_tree");
+    }
+}
+
+fn pushFloatingSplitTree(api: Api, state: *State, node: *const @import("mux.zig").SplitNode) void {
+    if (node.kind == .pane) {
+        api.push_number(state, @floatFromInt(node.pane.?.id));
+        return;
+    }
+    api.create_table(state, 0, 4);
+    const direction = @tagName(node.direction);
+    api.push_lstring(state, direction.ptr, direction.len);
+    api.set_field(state, -2, "direction");
+    api.push_number(state, 1.0 - @as(f64, node.ratio));
+    api.set_field(state, -2, "size");
+    pushFloatingSplitTree(api, state, node.first.?);
+    api.set_field(state, -2, "first");
+    pushFloatingSplitTree(api, state, node.second.?);
+    api.set_field(state, -2, "second");
 }
 
 fn l_invalidate_lua_pane(state: *State) callconv(.c) c_int {

@@ -668,7 +668,7 @@
 ---@field kind "terminal"|"lua" Content kind; terminal-only operations reject Lua panes.
 ---@field module? string Registered Lua factory name, absent on anonymous Lua panes.
 ---@field args? HollowUiPaneArgs Creation-time JSON args, not live Lua state.
----@field floating_bounds? HollowFloatingPaneBounds Current normalized bounds for floating Lua panes.
+---@field floating_bounds? HollowFloatingPaneBounds Current normalized bounds for floating panes.
 ---@field pid integer
 ---@field domain? string
 ---@field direction? "horizontal"|"vertical"
@@ -816,6 +816,8 @@
 ---@field command_mode? "send"|"spawn"
 ---@field close_on_exit? boolean
 ---@field floating? boolean
+---@field minimized? boolean Start as a minimized floating pane; implies `floating`.
+---@field split_from? integer One-based index of an earlier floating pane in the same tab to split within its frame.
 ---@field fullscreen? boolean
 ---@field hidden? boolean Created normally, then hidden once the tab is built (PTY keeps running).
 ---@field x? number

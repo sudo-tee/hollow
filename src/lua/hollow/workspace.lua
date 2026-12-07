@@ -59,9 +59,16 @@ local function lua_module(pane)
   return pane.lua or (pane.kind == "lua" and pane.module) or nil
 end
 
+local function is_floating(pane)
+  return pane.floating == true or pane.minimized == true or pane.split_from ~= nil
+end
+
 local function can_reuse_current_pane(pane)
   local current_pane = hollow.term.current_pane()
   if current_pane == nil or current_pane.kind == "lua" or lua_module(pane) then
+    return false
+  end
+  if current_pane.is_floating and not is_floating(pane) then
     return false
   end
   if pane.cwd ~= nil and current_pane.cwd ~= pane.cwd then
@@ -177,8 +184,10 @@ local function pane_opts(pane, tab_layout)
   if pane.close_on_exit ~= nil then
     opts.close_on_exit = pane.close_on_exit == true
   end
-  if pane.floating ~= nil then
-    opts.floating = pane.floating == true
+  if pane.split_from ~= nil then
+    opts.floating = false
+  elseif pane.floating ~= nil or pane.minimized == true then
+    opts.floating = is_floating(pane)
   end
   if pane.fullscreen ~= nil then
     opts.fullscreen = pane.fullscreen == true
@@ -206,26 +215,27 @@ local function pane_opts(pane, tab_layout)
   return opts
 end
 
--- Edge panes wrap the whole split tree, so create them after every ordinary
--- pane (keeping relative order, innermost edge first) to rebuild the layout.
--- Only terminal splits support edges.
-local function is_edge_pane(pane)
-  return type(pane) == "table" and pane.edge ~= nil and not lua_module(pane)
-end
-
-local function edge_panes_last(panes)
-  local ordered = {}
-  for _, pane in ipairs(panes) do
-    if not is_edge_pane(pane) then
-      ordered[#ordered + 1] = pane
+-- Edge panes wrap the tiled tree. Build floats last so ordinary splits
+-- target the tiled tree instead of the most recently created floating frame.
+local function ordered_tab_panes(panes)
+  local tiled, edges, floating = {}, {}, {}
+  for index, pane in ipairs(panes) do
+    local entry = { index = index, pane = pane }
+    if is_floating(pane) then
+      floating[#floating + 1] = entry
+    elseif pane.edge ~= nil and not lua_module(pane) then
+      edges[#edges + 1] = entry
+    else
+      tiled[#tiled + 1] = entry
     end
   end
-  for _, pane in ipairs(panes) do
-    if is_edge_pane(pane) then
-      ordered[#ordered + 1] = pane
-    end
+  for _, pane in ipairs(edges) do
+    tiled[#tiled + 1] = pane
   end
-  return ordered
+  for _, pane in ipairs(floating) do
+    tiled[#tiled + 1] = pane
+  end
+  return tiled
 end
 
 local function create_lua_leaf(pane, tab_layout, placement, name, resolve)
@@ -290,16 +300,18 @@ end
 ---@param base_dir string|nil
 ---@param is_first_tab boolean
 ---@param reuse_existing boolean
+---@param workspace_name string|nil
+---@param minimized integer[]
 ---@return integer|nil
-local function bootstrap_tab(tab, base_dir, is_first_tab, reuse_existing, workspace_name)
-  local panes = edge_panes_last(type(tab.panes) == "table" and tab.panes or {})
+local function bootstrap_tab(tab, base_dir, is_first_tab, reuse_existing, workspace_name, minimized)
+  local panes = ordered_tab_panes(type(tab.panes) == "table" and tab.panes or {})
   if #panes == 0 then
     return nil
   end
 
   local tab_start_ms = host_api.now_ms and host_api.now_ms() or nil
 
-  local first = clone_with_resolved_paths(base_dir, panes[1])
+  local first = clone_with_resolved_paths(base_dir, panes[1].pane)
   local main_pane_id = nil
   local first_pane_id = nil
   local reuse_first_pane = is_first_tab and reuse_existing == true and can_reuse_current_pane(first)
@@ -365,6 +377,15 @@ local function bootstrap_tab(tab, base_dir, is_first_tab, reuse_existing, worksp
     send_startup_commands(first)
   end
 
+  -- Terminal new_tab/new_workspace doesn't accept split placement options.
+  if first_pane_id ~= nil and not lua_module(first) and is_floating(first) then
+    hollow.term.set_pane_floating(first_pane_id, true)
+    if first.x ~= nil or first.y ~= nil or first.width ~= nil or first.height ~= nil then
+      hollow.term.set_floating_pane_bounds(first_pane_id, first)
+    end
+    async.next_tick()
+  end
+
   if not is_first_tab and trim_string(tab.name) ~= "" then
     hollow.term.set_title(tab.name)
   end
@@ -372,12 +393,19 @@ local function bootstrap_tab(tab, base_dir, is_first_tab, reuse_existing, worksp
   -- Hide only after the whole tab exists: later splits target the active pane,
   -- and hiding a pane moves focus away from it.
   local hidden_pane_ids = {}
+  local pane_ids = { [panes[1].index] = first_pane_id }
   if first.hidden == true and first_pane_id ~= nil then
     hidden_pane_ids[#hidden_pane_ids + 1] = first_pane_id
+  elseif first.minimized == true and first_pane_id ~= nil then
+    minimized[#minimized + 1] = first_pane_id
   end
 
   for index = 2, #panes do
-    local pane = clone_with_resolved_paths(base_dir, panes[index])
+    local entry = panes[index]
+    local pane = clone_with_resolved_paths(base_dir, entry.pane)
+    if pane.split_from ~= nil then
+      hollow.term.focus_pane_by_id(assert(pane_ids[pane.split_from]))
+    end
     hollow.log("Creating pane with options: ", pane)
     local opts = pane_opts(pane, tab.layout)
 
@@ -403,11 +431,14 @@ local function bootstrap_tab(tab, base_dir, is_first_tab, reuse_existing, worksp
     if result == nil or result.success ~= true then
       error("workspace bootstrap split_pane failed")
     end
+    pane_ids[entry.index] = result.pane_id
     if pane.tags ~= nil then
       hollow.term.set_pane_tags(pane.tags, result.pane_id)
     end
     if pane.hidden == true then
       hidden_pane_ids[#hidden_pane_ids + 1] = result.pane_id
+    elseif pane.minimized == true then
+      minimized[#minimized + 1] = result.pane_id
     end
     main_pane_id = select_main_pane(main_pane_id, result.pane_id, pane)
     async.next_tick()
@@ -459,7 +490,21 @@ local function validate_spec(spec)
     end
   end
   for _, tab in ipairs(spec.tabs or {}) do
-    for _, pane in ipairs(type(tab) == "table" and type(tab.panes) == "table" and tab.panes or {}) do
+    local panes = type(tab) == "table" and type(tab.panes) == "table" and tab.panes or {}
+    for index, pane in ipairs(panes) do
+      if type(pane) == "table" and pane.split_from ~= nil then
+        local source = pane.split_from
+        assert(
+          type(source) == "number"
+            and source % 1 == 0
+            and source >= 1
+            and source < index
+            and type(panes[source]) == "table"
+            and is_floating(panes[source])
+            and pane.edge == nil,
+          "workspace split_from must refer to an earlier floating pane in the same tab"
+        )
+      end
       if type(pane) == "table" and (pane.lua ~= nil or pane.kind == "lua") then
         local module = lua_module(pane)
         assert(
@@ -509,9 +554,10 @@ function M.bootstrap(spec, opts)
 
   async.run(function()
     local main_pane_id = nil
+    local minimized = {}
     for index, tab in ipairs(tabs) do
       local tab_main_pane_id =
-        bootstrap_tab(tab, base_dir, index == 1, reuse_existing, workspace_name)
+        bootstrap_tab(tab, base_dir, index == 1, reuse_existing, workspace_name, minimized)
       if tab_main_pane_id ~= nil then
         if main_pane_id ~= nil then
           error("workspace spec may only mark one pane as main/default")
@@ -539,6 +585,10 @@ function M.bootstrap(spec, opts)
     end
     if main_pane_id ~= nil then
       hollow.term.focus_pane_by_id(main_pane_id)
+    end
+    -- Keep the last tab's active pane available until dock creation has finished.
+    for _, pane_id in ipairs(minimized) do
+      hollow.term.set_pane_minimized(pane_id, true)
     end
     finish()
   end)
@@ -685,38 +735,35 @@ function M.load_and_bootstrap(path, opts)
 end
 
 local function export_leaf(pane)
+  local leaf = {
+    tags = pane.tags ~= nil and #pane.tags > 0 and util.clone_value(pane.tags) or nil,
+    direction = pane.direction,
+    size = pane.split_ratio,
+    main = pane.is_focused == true or nil,
+    floating = pane.is_floating == true or nil,
+    minimized = pane.is_minimized == true or nil,
+    hidden = pane.is_hidden == true or nil,
+  }
+  for key, value in pairs(pane.floating_bounds or {}) do
+    leaf[key] = value
+  end
   if pane.kind == "lua" then
     if not pane.module then
       return nil
     end
-    local leaf = {
-      lua = pane.module,
-      args = util.clone_value(pane.args or {}),
-      title = pane.title,
-      tags = pane.tags ~= nil and #pane.tags > 0 and util.clone_value(pane.tags) or nil,
-      direction = pane.direction,
-      size = pane.split_ratio,
-      main = pane.is_focused == true or nil,
-      floating = pane.is_floating == true or nil,
-      fullscreen = pane.is_maximized == true or nil,
-      hidden = pane.is_hidden == true or nil,
-    }
-    for key, value in pairs(pane.floating_bounds or {}) do
-      leaf[key] = value
+    leaf.lua = pane.module
+    leaf.args = util.clone_value(pane.args or {})
+    leaf.title = pane.title
+    leaf.fullscreen = pane.is_maximized == true or nil
+  else
+    leaf.cwd = pane.cwd ~= "" and pane.cwd or nil
+    leaf.domain = pane.domain
+    leaf.command = normalize_command(strip_cwd_prefix(pane.foreground_process, pane.cwd))
+    if not pane.is_floating then
+      leaf.edge = pane.edge
     end
-    return leaf
   end
-  return {
-    cwd = pane.cwd ~= "" and pane.cwd or nil,
-    domain = pane.domain,
-    command = normalize_command(strip_cwd_prefix(pane.foreground_process, pane.cwd)),
-    tags = pane.tags ~= nil and #pane.tags > 0 and util.clone_value(pane.tags) or nil,
-    direction = pane.direction,
-    size = pane.split_ratio,
-    edge = pane.edge,
-    main = pane.is_focused == true or nil,
-    hidden = pane.is_hidden == true or nil,
-  }
+  return leaf
 end
 
 local function export_dock(pane)
@@ -724,9 +771,68 @@ local function export_dock(pane)
   if leaf == nil then
     return nil
   end
-  leaf.direction, leaf.floating, leaf.fullscreen = nil, nil, nil
+  leaf.direction, leaf.floating, leaf.fullscreen, leaf.minimized = nil, nil, nil, nil
   leaf.edge, leaf.size = pane.dock.edge, pane.dock.ratio
   return leaf
+end
+
+-- Remove leaves that cannot be exported (anonymous Lua panes) and collapse
+-- their dividers. Keep the leftmost surviving leaf as each subtree's anchor.
+local function export_floating_tree(node, leaves)
+  if type(node) == "number" then
+    local leaf = leaves[node]
+    leaves[node] = nil
+    return leaf and { anchor = leaf } or nil
+  end
+  local first = export_floating_tree(node.first, leaves)
+  local second = export_floating_tree(node.second, leaves)
+  if first and second then
+    return {
+      anchor = first.anchor,
+      first = first,
+      second = second,
+      direction = node.direction,
+      size = node.size,
+    }
+  end
+  return first or second
+end
+
+local function append_floating_splits(panes, tree, source)
+  if tree.second == nil then
+    return
+  end
+  local second = tree.second.anchor
+  second.split_from, second.direction, second.size = source, tree.direction, tree.size
+  local second_index = #panes + 1
+  panes[second_index] = second
+  append_floating_splits(panes, tree.first, source)
+  append_floating_splits(panes, tree.second, second_index)
+end
+
+local function export_tab_panes(tab)
+  local leaves, trees, panes = {}, {}, {}
+  for _, pane in ipairs(tab.panes or {}) do
+    leaves[pane.id] = export_leaf(pane)
+  end
+  for _, pane in ipairs(tab.panes or {}) do
+    if pane.is_floating and host_api.get_pane_content then
+      local content = host_api.get_pane_content(pane.id, true)
+      if content and content.floating_tree then
+        trees[pane.id] = export_floating_tree(content.floating_tree, leaves)
+      end
+    end
+  end
+  for _, pane in ipairs(tab.panes or {}) do
+    local tree = trees[pane.id]
+    if tree then
+      panes[#panes + 1] = tree.anchor
+      append_floating_splits(panes, tree, #panes)
+    else
+      panes[#panes + 1] = leaves[pane.id]
+    end
+  end
+  return panes
 end
 
 --- Workspace docks export under `docks`; global docks, which belong to the
@@ -736,10 +842,7 @@ function M.export_current()
   local workspace = hollow.term.current_workspace()
   local tabs = {}
   for _, tab in ipairs(hollow.term.tabs()) do
-    local panes = {}
-    for _, pane in ipairs(tab.panes or {}) do
-      panes[#panes + 1] = export_leaf(pane)
-    end
+    local panes = export_tab_panes(tab)
     if #panes > 0 then
       tabs[#tabs + 1] = { name = tab.title, panes = panes }
     end

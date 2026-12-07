@@ -6,7 +6,7 @@ const SplitDirection = @import("../mux.zig").SplitDirection;
 const Pane = @import("../pane.zig").Pane;
 const bridge = @import("../lua_bridge.zig");
 
-pub fn contentInfo(context: *anyopaque, id: usize) ?bridge.PaneContentInfo {
+pub fn contentInfo(context: *anyopaque, id: usize, include_floating_tree: bool) ?bridge.PaneContentInfo {
     const app: *App = @ptrCast(@alignCast(context));
     const pane = app.findPaneById(id) orelse return null;
     const mux = if (app.mux) |*value| value else null;
@@ -19,10 +19,21 @@ pub fn contentInfo(context: *anyopaque, id: usize) ?bridge.PaneContentInfo {
         info.dock_workspace_id = if (location.workspace) |ws| ws.id else 0;
         info.dock_ratio = location.ratio;
     }
-    const surface = pane.asLua() orelse return info;
-    info.kind = .lua;
-    info.descriptor_json = surface.descriptor_json;
+    if (pane.asLua()) |surface| {
+        info.kind = .lua;
+        info.descriptor_json = surface.descriptor_json;
+    }
     info.floating = pane.is_floating;
+    if (include_floating_tree and pane.is_floating) {
+        if (mux) |m| {
+            if (m.tabContainingPane(pane)) |tab| {
+                if (tab.floatingSplitRoot(pane)) |root| {
+                    var leaves = @import("../mux.zig").Tab.LeafIterator.init(root);
+                    if (leaves.next().?.pane == pane) info.floating_tree = root;
+                }
+            }
+        }
+    }
     info.x = pane.floating_x;
     info.y = pane.floating_y;
     info.width = pane.floating_width;

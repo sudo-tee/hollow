@@ -79,6 +79,8 @@ HollowWorkspaceBootstrapPane = {
   command_mode = "send" | "spawn" | nil,
   close_on_exit = boolean | nil,
   floating = boolean | nil,
+  minimized = boolean | nil, -- implies floating; start as a pill
+  split_from = integer | nil, -- index of an earlier floating pane in this tab
   fullscreen = boolean | nil,
   hidden = boolean | nil,     -- created, then hidden after the tab is built
   x = number | nil, y = number | nil,
@@ -123,17 +125,41 @@ configuration: factories may have effects, just as terminal leaves may run
 commands. Loading an untrusted layout does not authorize bootstrapping it.
 
 Export includes named Lua leaves with creation args, titles, tags, focus, split
-ratios, floating geometry, edge placement and hidden state. A pane is exported
+ratios, floating geometry, minimized state, edge placement and hidden state. A pane is exported
 with `edge` only while it is still docked to the window edge it was created on;
-bootstrap creates edge panes after every other pane in the tab, in order, so
-each wraps the whole layout again. Hidden panes (terminal or Lua) are
+bootstrap creates edge panes after the ordinary tiled panes, in order, so
+each wraps the tiled layout again. Hidden panes (terminal or Lua) are
 still created and run; bootstrap hides them only after every pane in the tab
 exists, so split order and ratios match the export. A hidden pane cannot take
 focus, so `hidden` wins over `main`. It omits anonymous Lua panes and tabs left empty
 by their omission. Neither functions nor live Lua state are serialized. File
 bootstrap creates new IDs; config reload instead keeps IDs/layout and rebuilds
-owners. Workspace layouts remain linear, not arbitrary nested split trees.
+owners. Tiled workspace layouts remain linear.
 See [example layout](../../examples/lua-pane-workspace.json).
+
+### Floating and minimized panes
+
+Set `"floating": true` on a terminal or named Lua pane to give it its own floating frame.
+Use `x`, `y`, `width`, and `height` for normalized bounds within the tab.
+Set `"minimized": true` to start the pane as a pill; it implies `floating`.
+Minimized panes are created normally and collapsed after the workspace is built.
+If a pane is both hidden and minimized, it starts hidden.
+Export preserves floating bounds and minimized state for both pane kinds.
+Export also preserves shared floating frames and their internal split directions and ratios.
+An exported `split_from` refers to the one-based index of an earlier pane to split inside its floating frame.
+The child pane's `direction` and `size` describe the new split.
+
+```json
+{
+  "tabs": [{
+    "panes": [
+      { "cwd": ".", "main": true },
+      { "cwd": ".", "command": "htop", "minimized": true, "width": 0.5, "height": 0.5 },
+      { "cwd": ".", "split_from": 2, "direction": "vertical", "size": 0.35 }
+    ]
+  }]
+}
+```
 
 ## Behaviour in v1
 
@@ -147,8 +173,7 @@ See [example layout](../../examples/lua-pane-workspace.json).
 - Exported additional panes preserve their current split `direction` and `size` ratio.
 - One pane may set `main: true` (or `default: true`) to receive
   focus after bootstrap.
-- Tabs are linear layouts today; nested split trees are not supported
-  yet.
+- Tiled panes use linear splits; shared floating frames can use nested splits.
 
 ## Examples
 

@@ -373,8 +373,16 @@ local function make_host_api()
 
   function host_api.get_pane_content(pane_id)
     local pane = panes[pane_id]
-    return pane and { kind = "terminal", is_hidden = pane.is_hidden == true, dock = pane.dock }
-      or nil
+    if not pane then
+      return nil
+    end
+    return {
+      kind = "terminal",
+      is_hidden = pane.is_hidden == true,
+      is_minimized = pane.is_minimized == true,
+      floating_bounds = pane.floating_bounds,
+      dock = pane.dock,
+    }
   end
 
   local dock_order = {}
@@ -452,6 +460,12 @@ local function make_host_api()
 
   function host_api.set_pane_minimized(pane_id, minimized)
     recorded.set_pane_minimized = { id = pane_id, minimized = minimized }
+    if panes[pane_id] and panes[pane_id].is_floating then
+      panes[pane_id].is_minimized = minimized
+      if minimized then
+        panes[pane_id].is_focused = false
+      end
+    end
   end
 
   function host_api.pane_has_bell(pane_id)
@@ -697,6 +711,9 @@ local function make_host_api()
       rows = active_pane.rows,
       cols = active_pane.cols,
       foreground_process = _opts.command,
+      floating_bounds = _opts.floating
+          and { x = _opts.x, y = _opts.y, width = _opts.width, height = _opts.height }
+        or nil,
       split_direction = _opts.direction or "vertical",
       split_ratio = _opts.ratio or 0.5,
     }
@@ -743,12 +760,16 @@ local function make_host_api()
     return nil
   end
 
-  function host_api.set_pane_floating(_pane_id, _floating)
-    return nil
+  function host_api.set_pane_floating(pane_id, floating)
+    if panes[pane_id] then
+      panes[pane_id].is_floating = floating
+    end
   end
 
-  function host_api.set_floating_pane_bounds(_pane_id, _x, _y, _width, _height)
-    return nil
+  function host_api.set_floating_pane_bounds(pane_id, x, y, width, height)
+    if panes[pane_id] then
+      panes[pane_id].floating_bounds = { x = x, y = y, width = width, height = height }
+    end
   end
 
   function host_api.move_pane(pane_id, direction, amount)
