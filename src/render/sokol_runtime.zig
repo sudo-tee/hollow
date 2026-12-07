@@ -1803,6 +1803,7 @@ fn paneLabel(pane: *const Pane, buf: []u8) []const u8 {
 }
 
 const floating_pill_icon = "\u{ea85}"; // Codicon terminal
+const floating_pill_close_icon = "\u{eab8}"; // Codicon close
 
 const PillTiling = struct {
     advance: f32 = 0,
@@ -1847,11 +1848,31 @@ const FloatingPill = struct {
     rect: ui_semantics.Bounds,
     region: PaneBounds,
 
+    fn closeBounds(self: FloatingPill, scale: f32) ui_semantics.Bounds {
+        const size = @min(24 * scale, self.rect.height, self.rect.width);
+        const inset = @min(6 * scale, self.rect.width - size);
+        return .{
+            .x = self.rect.x + self.rect.width - size - inset,
+            .y = self.rect.y + (self.rect.height - size) / 2,
+            .width = size,
+            .height = size,
+        };
+    }
+
     fn normalizedBounds(self: FloatingPill) [4]f32 {
         const area = layout_drag.rect(self.region);
         return .{ (self.rect.x - area.x) / area.width, (self.rect.y - area.y) / area.height, self.rect.width / area.width, self.rect.height / area.height };
     }
 };
+
+const FloatingPillHover = struct { pane_id: usize, close: bool };
+var g_floating_pill_hover: ?FloatingPillHover = null;
+
+fn setFloatingPillHover(app: *App, hover: ?FloatingPillHover) void {
+    if (std.meta.eql(g_floating_pill_hover, hover)) return;
+    g_floating_pill_hover = hover;
+    app.requestRedraw();
+}
 
 fn pillDirectionScore(direction: @import("../mux.zig").FocusDirection, from: ui_semantics.Bounds, to: ui_semantics.Bounds) [3]f32 {
     const dx = to.x + to.width / 2 - from.x - from.width / 2;
@@ -2031,9 +2052,14 @@ fn renderFloatingPills(app: *App, renderer: *FtRenderer, draw: bool) void {
         var cut: [256]u8 = undefined;
         const label = paneLabel(pill.pane, &fallback);
         const rect = pill.rect;
-        const text = fitUiLabel(renderer, label, false, @max(0, rect.width - label_inset - 12 * pills.scale), &cut);
+        const hover = g_floating_pill_hover;
+        const close = pill.closeBounds(pills.scale);
+        const hovered = if (hover) |value| value.pane_id == pill.pane.id else false;
+        const label_end = if (hovered) close.x - 4 * pills.scale else rect.x + rect.width - 12 * pills.scale;
+        const text = fitUiLabel(renderer, label, false, @max(0, label_end - rect.x - label_inset), &cut);
         if (!draw) {
             renderer.preRasterizeUiLabel(floating_pill_icon, false);
+            if (hovered) renderer.preRasterizeUiLabel(floating_pill_close_icon, false);
             renderer.preRasterizeUiLabel(text, false);
             continue;
         }
@@ -2045,11 +2071,16 @@ fn renderFloatingPills(app: *App, renderer: *FtRenderer, draw: bool) void {
         const radius = rect.height / 2;
         drawRoundedRect(rect.x, rect.y, rect.width, rect.height, radius, bg.r, bg.g, bg.b, 255);
         drawRoundedRectOutline(rect.x, rect.y, rect.width, rect.height, radius, if (highlighted) 2 * pills.scale else 1, border.r, border.g, border.b, 255);
+        if (hovered and hover.?.close) {
+            const accent = color_math.mixColor(bg, colors.palette[1], 0.55);
+            drawRoundedRect(close.x, close.y, close.width, close.height, 5 * pills.scale, accent.r, accent.g, accent.b, 255);
+        }
         if (rect.height >= renderer.ui_cell_h) {
             if (rect.width >= label_inset) {
                 drawCenteredUiIcon(renderer, .{ .x = rect.x, .y = rect.y, .width = label_inset, .height = rect.height }, floating_pill_icon, fg);
             }
             renderer.drawUiLabel(rect.x + label_inset, rect.y + (rect.height - renderer.ui_cell_h) / 2, text, fg.r, fg.g, fg.b, false);
+            if (hovered) drawCenteredUiIcon(renderer, close, floating_pill_close_icon, fg);
             c.sgl_load_default_pipeline();
         }
     }
@@ -8344,6 +8375,7 @@ fn eventCb(ev: [*c]const c.sapp_event, user_data: ?*anyopaque) callconv(.c) void
         c.SAPP_EVENTTYPE_MOUSE_DOWN => cancelPillSelection(app),
         c.SAPP_EVENTTYPE_UNFOCUSED, c.SAPP_EVENTTYPE_ICONIFIED => {
             cancelPillSelection(app);
+            setFloatingPillHover(app, null);
             g_pill_keys = .empty;
         },
         else => {},
@@ -8477,6 +8509,7 @@ fn eventCb(ev: [*c]const c.sapp_event, user_data: ?*anyopaque) callconv(.c) void
     if (event.type == c.SAPP_EVENTTYPE_MOUSE_LEAVE) {
         if (builtin.os.tag == .windows and g_nc_hover_max) return;
         g_mouse_over_window = false;
+        setFloatingPillHover(app, null);
         updatePaneControlHover(app);
         if (g_overlay_surface_count != 0) app.requestRedraw();
         if (menuSurfaces(app) != null) app.emitLuaBuiltInEvent("overlay:leave", .none);
@@ -9323,6 +9356,16 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
     if (action == .press and hitTestOverlayWheel(event.mouse_x, event.mouse_y) == null) {
         if (floatingPillAt(app, event.mouse_x, event.mouse_y)) |pill| {
             if (event.mouse_button == c.SAPP_MOUSEBUTTON_LEFT) {
+                if (g_floating_pill_hover) |hover| {
+                    if (hover.pane_id == pill.pane.id and layout_drag.contains(pill.closeBounds(@max(1, c.sapp_dpi_scale())), event.mouse_x, event.mouse_y)) {
+                        if (app.enqueueMouse(.{ .close_minimized_frame = pill.pane.id })) setFloatingPillHover(app, null);
+                        g_block_left_mouse_until_up = true;
+                        g_mouse_button_down = null;
+                        c.sapp_consume_event();
+                        return;
+                    }
+                }
+                setFloatingPillHover(app, null);
                 beginFloatingDrag(event, pill.pane, .move, pill.normalizedBounds());
             } else {
                 g_menu_gesture.held |= mask;
@@ -9606,6 +9649,8 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
 fn handleMouseMove(app: *App, event: c.sapp_event) void {
     var pane_hover: ?PaneDragHover = null;
     defer setPaneDragHover(app, pane_hover);
+    var pill_hover: ?FloatingPillHover = null;
+    defer setFloatingPillHover(app, pill_hover);
     g_mouse_over_window = true;
     g_mouse_x = event.mouse_x;
     g_mouse_y = event.mouse_y;
@@ -9801,7 +9846,9 @@ fn handleMouseMove(app: *App, event: c.sapp_event) void {
     }
 
     if (g_mouse_button_down == null) {
-        if (floatingPillAt(app, event.mouse_x, event.mouse_y) != null) {
+        if (floatingPillAt(app, event.mouse_x, event.mouse_y)) |pill| {
+            const close = pill.closeBounds(@max(1, c.sapp_dpi_scale()));
+            pill_hover = .{ .pane_id = pill.pane.id, .close = layout_drag.contains(close, event.mouse_x, event.mouse_y) };
             g_scrollbar_hover_pane = null;
             setDockHeaderHover(app, null);
             setTextSelectionCursor(.hand);

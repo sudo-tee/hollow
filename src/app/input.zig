@@ -157,6 +157,7 @@ pub const PendingInputEvent = union(enum) {
     set_pane_visible: struct { pane_id: usize, visible: bool },
     set_pane_minimized: struct { pane_id: usize, minimized: bool },
     toggle_pane_minimized,
+    close_minimized_frame: usize,
     dock_pane: struct { pane_id: usize, edge: @import("../mux/types.zig").PaneEdge, scope: @import("../mux.zig").DockScope, ratio: f32 },
     undock_pane: usize,
     set_pane_floating: struct {
@@ -587,6 +588,7 @@ pub fn processInputQueue(self: *App) void {
             },
             .set_pane_minimized => |state| mux_ops.setFloatingMinimizedById(self, state.pane_id, state.minimized),
             .toggle_pane_minimized => mux_ops.toggleFloatingMinimized(self),
+            .close_minimized_frame => |pane_id| mux_ops.closeMinimizedFrame(self, pane_id),
             .dock_pane => |dock| mux_ops.dockPaneById(self, dock.pane_id, dock.edge, dock.scope, dock.ratio),
             .undock_pane => |pane_id| mux_ops.undockPaneById(self, pane_id),
             .set_pane_floating => |floating| {

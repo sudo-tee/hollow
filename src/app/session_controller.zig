@@ -1335,6 +1335,23 @@ pub fn setFloatingPaneBoundsById(self: *App, pane_id: usize, x: f32, y: f32, wid
     }
 }
 
+pub fn closeMinimizedFrame(self: *App, pane_id: usize) void {
+    const mux = if (self.mux) |*value| value else return;
+    const pane = self.findPaneById(pane_id) orelse return;
+    const tab = mux.tabContainingPane(pane) orelse return;
+    if (!tab.floatingPillPane(pane)) return;
+    if (tab.floatingSplitRoot(pane)) |root| {
+        // Closing a leaf mutates the tree, so take the IDs before the first close.
+        var ids: [MAX_LAYOUT_LEAVES]usize = undefined;
+        var len: usize = 0;
+        var leaves = Tab.LeafIterator.init(root);
+        while (leaves.next()) |leaf| : (len += 1) ids[len] = leaf.pane.id;
+        for (ids[0..len]) |id| closePaneById(self, id);
+    } else {
+        closePaneById(self, pane_id);
+    }
+}
+
 pub fn toggleFloatingMinimized(self: *App) void {
     const mux = if (self.mux) |*value| value else return;
     const tab = mux.activeTab() orelse return;
@@ -1631,6 +1648,45 @@ test "minimize toggle restores the last frame even when another float took focus
     toggleFloatingMinimized(app);
     try std.testing.expect(!target.floating_minimized and !fallback.floating_minimized);
     try std.testing.expectEqual(target, mux.activePane().?);
+}
+
+test "closing a minimized frame closes every leaf and preserves other panes" {
+    const allocator = std.testing.allocator;
+    const app = try allocator.create(App);
+    defer allocator.destroy(app);
+    app.* = App.init(allocator);
+    defer app.deinit();
+    app.ghostty = try GhosttyRuntime.init(allocator, null);
+    const runtime = &app.ghostty.?;
+    app.mux = Mux.init(allocator);
+    const mux = &app.mux.?;
+    const workspace = try allocator.create(Workspace);
+    workspace.* = Workspace.init(allocator, 1);
+    try mux.workspaces.append(allocator, workspace);
+    mux.active_workspace = workspace;
+    const tab = try workspace.newTab(2, false);
+    for (3..6) |id| {
+        const pane = try allocator.create(Pane);
+        errdefer allocator.destroy(pane);
+        pane.* = Pane.init(allocator);
+        pane.id = id;
+        pane.asTerminal().?.terminal = try runtime.createTerminal(80, 24, 0);
+        errdefer pane.deinit(runtime);
+        if (id == 3) {
+            try tab.appendPane(pane);
+        } else {
+            try mux.splitActivePaneWith(pane, .vertical, 0.5, id == 4);
+        }
+    }
+    const tiled, const floating, const child = tab.panes.items[0..3].*;
+    const floating_id = floating.id;
+    const child_id = child.id;
+
+    setFloatingMinimizedById(app, floating_id, true);
+    closeMinimizedFrame(app, floating_id);
+    try std.testing.expect(app.findPaneById(floating_id) == null);
+    try std.testing.expect(app.findPaneById(child_id) == null);
+    try std.testing.expectEqual(tiled, mux.activePane().?);
 }
 
 test "paste capture clears borrowed output on success and unsafe rejection" {
