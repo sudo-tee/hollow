@@ -124,6 +124,24 @@ pub fn decodeResize(payload: []const u8) !struct { cols: u16, rows: u16 } {
     return .{ .cols = cols, .rows = rows };
 }
 
+pub const Resize = struct { cols: u16, rows: u16, cell_size: ?CellSize = null };
+
+/// Grid size followed by the cell size in pixels.
+pub fn encodePixelResize(cols: u16, rows: u16, cell_size: CellSize) [8]u8 {
+    return encodeResize(cols, rows) ++ encodeResize(cell_size.width, cell_size.height);
+}
+
+/// Accepts both `encodeResize` and `encodePixelResize` payloads.
+pub fn decodePixelResize(bytes: []const u8) !Resize {
+    if (bytes.len != 4 and bytes.len != 8) return error.InvalidResize;
+    const grid = try decodeResize(bytes[0..4]);
+    const cell_size: ?CellSize = if (bytes.len == 8) blk: {
+        const pixels = try decodeResize(bytes[4..8]);
+        break :blk .{ .width = pixels.cols, .height = pixels.rows };
+    } else null;
+    return .{ .cols = grid.cols, .rows = grid.rows, .cell_size = cell_size };
+}
+
 /// Incremental frame splitter over an arbitrary byte stream.
 pub const Reader = struct {
     buffer: std.ArrayList(u8) = .empty,

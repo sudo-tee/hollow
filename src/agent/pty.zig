@@ -2,6 +2,7 @@
 //! Output is forwarded as soon as it is read; there is no credit/ack window.
 const std = @import("std");
 const wire = @import("pty_protocol.zig");
+const kitty_file = @import("kitty_file.zig");
 const shell_integration = @import("shell_integration");
 const c = @import("posix_c");
 
@@ -14,7 +15,7 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io) !void {
     _ = c.signal(c.SIGPIPE, ignoreSignal);
 
     var hello: [96]u8 = undefined;
-    try writeFrame(1, .hello, try std.fmt.bufPrint(&hello, "{{\"version\":{d},\"one_shot\":true,\"user_shell\":true}}", .{wire.version}));
+    try writeFrame(1, .hello, try std.fmt.bufPrint(&hello, "{{\"version\":{d},\"one_shot\":true,\"user_shell\":true,\"cell_size\":true}}", .{wire.version}));
 
     var reader: wire.Reader = .{};
     defer reader.deinit(allocator);
@@ -124,6 +125,7 @@ fn serve(allocator: std.mem.Allocator, io: std.Io, spawn: wire.Spawn, reader: *w
     var winsize = std.mem.zeroes(c.struct_winsize);
     winsize.ws_col = spawn.cols;
     winsize.ws_row = spawn.rows;
+    setPixels(&winsize, spawn.cell_size);
     var master: c_int = -1;
     const pid = c.forkpty(&master, null, null, &winsize);
     if (pid < 0) return error.ForkPtyFailed;
@@ -148,6 +150,10 @@ fn serve(allocator: std.mem.Allocator, io: std.Io, spawn: wire.Spawn, reader: *w
     // Frames that arrived together with the spawn request.
     if (!try processInput(allocator, reader, master, &pending)) input_open = false;
 
+    var kitty: kitty_file.Filter = .{};
+    defer kitty.deinit(allocator);
+    var output: OutputSink = .{};
+
     var buf: [read_chunk]u8 = undefined;
     while (true) {
         if (!input_open and !hangup_sent and !reaped) {
@@ -158,14 +164,16 @@ fn serve(allocator: std.mem.Allocator, io: std.Io, spawn: wire.Spawn, reader: *w
         if (reaped and (!master_open or !input_open)) break;
 
         const read_input = input_open and pending.items.len < pending_limit;
+        const master_read_limit = @min(buf.len, kitty_file.read_ahead - kitty.heldBytes());
+        const read_master = master_read_limit > 0;
         var fds = [_]c.struct_pollfd{
             // Keep polling stdin while input is throttled so a client hangup
             // is still noticed.
             .{ .fd = if (input_open) 0 else -1, .events = if (read_input) c.POLLIN else 0, .revents = 0 },
-            .{ .fd = if (master_open) master else -1, .events = @intCast(c.POLLIN | if (pending.items.len > 0) c.POLLOUT else 0), .revents = 0 },
+            .{ .fd = if (master_open) master else -1, .events = @intCast((if (read_master) c.POLLIN else 0) | if (pending.items.len > 0) c.POLLOUT else 0), .revents = 0 },
             .{ .fd = signal_fd, .events = c.POLLIN, .revents = 0 },
         };
-        const timeout: c_int = if (kill_deadline) |deadline| @intCast(@max(0, deadline - nowMs())) else -1;
+        const timeout: c_int = if (kitty.busy() and input_open) 0 else if (kill_deadline) |deadline| @intCast(@max(0, deadline - nowMs())) else -1;
         if (c.poll(&fds, fds.len, timeout) < 0 and errno() != c.EINTR) return error.PollFailed;
 
         if ((fds[2].revents & c.POLLIN) != 0) {
@@ -194,17 +202,26 @@ fn serve(allocator: std.mem.Allocator, io: std.Io, spawn: wire.Spawn, reader: *w
         }
         if (master_open and pending.items.len > 0) flushPending(master, &pending);
 
-        if (master_open and (fds[1].revents & (c.POLLIN | c.POLLHUP | c.POLLERR | c.POLLNVAL)) != 0) {
-            const n = c.read(master, &buf, buf.len);
+        if (master_open and read_master and (fds[1].revents & (c.POLLIN | c.POLLHUP | c.POLLERR | c.POLLNVAL)) != 0) {
+            const n = c.read(master, &buf, master_read_limit);
             if (n > 0) {
-                writeFrame(1, .output, buf[0..@intCast(n)]) catch {
+                kitty.feed(allocator, buf[0..@intCast(n)], &output) catch {
                     input_open = false;
                 };
             } else if (n == 0 or (errno() != c.EAGAIN and errno() != c.EINTR)) {
+                if (input_open) kitty.pump(allocator, &output, std.math.maxInt(usize)) catch {
+                    input_open = false;
+                };
+                kitty.finish(&output) catch {};
                 master_open = false;
                 pending.clearRetainingCapacity();
             }
         }
+        // One block per pass keeps input and read-ahead flowing; blocking
+        // frame writes pace the transfer.
+        if (input_open and kitty.busy()) kitty.pump(allocator, &output, 1) catch {
+            input_open = false;
+        };
     }
 
     var payload: [4]u8 = undefined;
@@ -217,8 +234,8 @@ fn processInput(allocator: std.mem.Allocator, reader: *wire.Reader, master: c_in
     while (try reader.next()) |frame| switch (frame.header.kind) {
         .input => try pending.appendSlice(allocator, frame.payload),
         .resize => {
-            const size = wire.decodeResize(frame.payload) catch continue;
-            applyResize(master, size.cols, size.rows);
+            const size = wire.decodePixelResize(frame.payload) catch continue;
+            applyResize(master, size);
         },
         .close => return false,
         else => {},
@@ -243,13 +260,22 @@ fn flushPending(master: c_int, pending: *std.ArrayList(u8)) void {
     pending.items.len = rest;
 }
 
-pub fn applyResize(master: c_int, cols: u16, rows: u16) void {
+/// Pixel sizes let programs such as image viewers size their output.
+pub fn setPixels(winsize: *c.struct_winsize, cell_size: ?wire.CellSize) void {
+    const cell = cell_size orelse return;
+    winsize.ws_xpixel = std.math.lossyCast(c_ushort, @as(u32, winsize.ws_col) * cell.width);
+    winsize.ws_ypixel = std.math.lossyCast(c_ushort, @as(u32, winsize.ws_row) * cell.height);
+}
+
+pub fn applyResize(master: c_int, size: wire.Resize) void {
     var winsize = std.mem.zeroes(c.struct_winsize);
-    winsize.ws_col = cols;
-    winsize.ws_row = rows;
+    winsize.ws_col = size.cols;
+    winsize.ws_row = size.rows;
+    setPixels(&winsize, size.cell_size);
     var current = std.mem.zeroes(c.struct_winsize);
     const same_size = c.ioctl(master, c.TIOCGWINSZ, &current) == 0 and
-        current.ws_col == cols and current.ws_row == rows;
+        current.ws_col == winsize.ws_col and current.ws_row == winsize.ws_row and
+        current.ws_xpixel == winsize.ws_xpixel and current.ws_ypixel == winsize.ws_ypixel;
     if (c.ioctl(master, c.TIOCSWINSZ, &winsize) == 0 and same_size) {
         // Same-size repaint nudges do not make the kernel emit SIGWINCH.
         const foreground = c.tcgetpgrp(master);
@@ -376,6 +402,17 @@ fn usableShell(path: []const u8) bool {
     buf[path.len] = 0;
     return c.access(@ptrCast(&buf), c.X_OK) == 0;
 }
+
+const OutputSink = struct {
+    pub fn write(_: *OutputSink, bytes: []const u8) !void {
+        var rest = bytes;
+        while (rest.len > 0) {
+            const n = @min(rest.len, wire.max_payload);
+            try writeFrame(1, .output, rest[0..n]);
+            rest = rest[n..];
+        }
+    }
+};
 
 fn writeFrame(fd: c_int, kind: wire.Kind, payload: []const u8) !void {
     var header = (wire.Header{ .kind = kind, .len = @intCast(payload.len) }).encode();
@@ -526,4 +563,19 @@ test "windows paths convert to wsl paths" {
     }
     try std.testing.expect(isPathEnvironmentVariable("home"));
     try std.testing.expect(!isPathEnvironmentVariable("XDG_CONFIG_DIRS"));
+}
+
+test "resizes report pixel sizes and keep them out of grid-only frames" {
+    var master: c_int = -1;
+    var slave: c_int = -1;
+    if (c.openpty(&master, &slave, null, null, null) != 0) return error.SkipZigTest;
+    defer _ = c.close(master);
+    defer _ = c.close(slave);
+    var ws = std.mem.zeroes(c.struct_winsize);
+    applyResize(master, try wire.decodePixelResize(&wire.encodePixelResize(100, 30, .{ .width = 9, .height = 18 })));
+    try std.testing.expectEqual(@as(c_int, 0), c.ioctl(slave, c.TIOCGWINSZ, &ws));
+    try std.testing.expectEqual([4]c_ushort{ 30, 100, 900, 540 }, [4]c_ushort{ ws.ws_row, ws.ws_col, ws.ws_xpixel, ws.ws_ypixel });
+    applyResize(master, try wire.decodePixelResize(&wire.encodeResize(80, 24)));
+    try std.testing.expectEqual(@as(c_int, 0), c.ioctl(slave, c.TIOCGWINSZ, &ws));
+    try std.testing.expectEqual([4]c_ushort{ 24, 80, 0, 0 }, [4]c_ushort{ ws.ws_row, ws.ws_col, ws.ws_xpixel, ws.ws_ypixel });
 }

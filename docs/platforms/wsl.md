@@ -110,6 +110,14 @@ During development, `zig build` places the agent bundle in
 
 If any of these are missing, implicit WSL panes still work — they just use ConPTY.
 
+### Kitty graphics
+
+The default Agent PTY supports Kitty images in regular and temporary files.
+Linux [persistent sessions](../persistent-sessions-guide.md) support them as well.
+The agent reads the file inside WSL and sends the image data to Hollow.
+The agent reports pane dimensions in pixels for programs that size images.
+Use a current agent bundle and reconnect to pick up these changes.
+
 ## Shared terminal connections
 
 To try mux on an existing WSL domain, add `pty` in your personal config:

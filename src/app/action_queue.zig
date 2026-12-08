@@ -25,6 +25,10 @@ pub const ActionQueue = struct {
                     .selection_update => |queued| queued.pane == update.pane,
                     else => false,
                 },
+                .divider_ratio => |update| switch (self.items[last]) {
+                    .divider_ratio => |queued| queued.node == update.node and !queued.commit,
+                    else => false,
+                },
                 else => false,
             };
             if (replace) {
@@ -91,4 +95,19 @@ test "coalesces consecutive mouse motion without crossing event boundaries" {
     try std.testing.expect(queue.pop().? == .motion);
     try std.testing.expect(queue.pop().? == .button);
     try std.testing.expect(queue.pop().? == .motion);
+}
+
+test "divider release replaces queued previews but cannot be replaced by a new preview" {
+    var queue: ActionQueue = .{};
+    var node: @import("../mux.zig").SplitNode = undefined;
+    for (0..ActionQueue.capacity * 2) |_| {
+        try std.testing.expect(queue.push(.{ .divider_ratio = .{ .node = &node, .ratio = 0.25 } }));
+    }
+    try std.testing.expect(queue.push(.{ .divider_ratio = .{ .node = &node, .ratio = 0.75, .commit = true } }));
+    try std.testing.expect(queue.push(.{ .divider_ratio = .{ .node = &node, .ratio = 0.5 } }));
+    const release = queue.pop().?.divider_ratio;
+    try std.testing.expect(release.commit);
+    try std.testing.expectEqual(@as(f32, 0.75), release.ratio);
+    try std.testing.expect(!queue.pop().?.divider_ratio.commit);
+    try std.testing.expect(queue.pop() == null);
 }

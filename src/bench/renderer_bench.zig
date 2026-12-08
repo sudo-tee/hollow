@@ -256,7 +256,7 @@ const Harness = struct {
     fn prepareImages(self: *Harness, session: *Session) i128 {
         if (!self.options.hasImages()) return 0;
         const start = io.nanoTimestamp();
-        self.renderer.prepareKittyTextures(&self.runtime, session.terminal, session.render_state);
+        self.renderer.prepareKittyTextures(&self.runtime, session.terminal, session.render_state, false);
         self.last_image_count = self.renderer.render_images.items.items.len;
         return io.nanoTimestamp() - start;
     }

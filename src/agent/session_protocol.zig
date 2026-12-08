@@ -393,21 +393,9 @@ pub fn decodeCredit(payload: []const u8) !u32 {
 
 pub const encodeResize = pty.encodeResize;
 pub const CellSize = pty.CellSize;
-pub const Resize = struct { cols: u16, rows: u16, cell_size: ?CellSize = null };
-
-pub fn encodePixelResize(cols: u16, rows: u16, cell_size: CellSize) [8]u8 {
-    return encodeResize(cols, rows) ++ encodeResize(cell_size.width, cell_size.height);
-}
-
-pub fn decodeResize(bytes: []const u8) !Resize {
-    if (bytes.len != 4 and bytes.len != 8) return error.InvalidResize;
-    const grid = try pty.decodeResize(bytes[0..4]);
-    const cell_size: ?CellSize = if (bytes.len == 8) blk: {
-        const pixels = try pty.decodeResize(bytes[4..8]);
-        break :blk .{ .width = pixels.cols, .height = pixels.rows };
-    } else null;
-    return .{ .cols = grid.cols, .rows = grid.rows, .cell_size = cell_size };
-}
+pub const Resize = pty.Resize;
+pub const encodePixelResize = pty.encodePixelResize;
+pub const decodeResize = pty.decodePixelResize;
 
 pub fn parse(comptime T: type, allocator: std.mem.Allocator, payload: []const u8) !std.json.Parsed(T) {
     return std.json.parseFromSlice(T, allocator, payload, .{ .ignore_unknown_fields = true, .max_value_len = control_limit });

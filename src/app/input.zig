@@ -24,6 +24,7 @@ const CopyModeMoveKind = app_mod.CopyModeMoveKind;
 const PromptJumpDir = app_mod.PromptJumpDir;
 const SplitCommandMode = app_mod.SplitCommandMode;
 const command_mod = @import("../command.zig");
+const debug_timing = @import("../render/debug_timing.zig");
 const MAX_LAYOUT_LEAVES = @import("../mux.zig").MAX_LAYOUT_LEAVES;
 const LayoutLeaf = @import("../mux.zig").LayoutLeaf;
 const PaneBounds = @import("../mux.zig").PaneBounds;
@@ -190,8 +191,8 @@ pub const PendingInputEvent = union(enum) {
     divider_ratio: struct {
         node: *SplitNode,
         ratio: f32,
+        commit: bool = false,
     },
-    divider_commit,
     /// Focus gained (true) or lost (false) — calls runtime.encodeFocus on frame thread.
     focus: bool,
     /// A key event (calls app.sendKey on frame thread).
@@ -393,6 +394,10 @@ pub fn processInputQueue(self: *App) void {
         processed_event = true;
         var ev = queued;
         defer deinitPendingInputEvent(self.allocator, &ev);
+        if (self.config.debug_overlay) switch (ev) {
+            .key, .char, .button, .motion, .scroll => debug_timing.noteInput(io.nanoTimestamp()),
+            else => {},
+        };
 
         switch (ev) {
             .session_notice_activate => |id| @import("session_open.zig").activateNotice(self, id),
@@ -613,11 +618,12 @@ pub fn processInputQueue(self: *App) void {
             },
             .divider_ratio => |drag| {
                 if (self.isSplitNodeValid(drag.node)) {
-                    self.previewSplitNodeRatio(drag.node, drag.ratio);
+                    if (drag.commit) {
+                        self.setSplitNodeRatio(drag.node, drag.ratio);
+                    } else {
+                        self.previewSplitNodeRatio(drag.node, drag.ratio);
+                    }
                 }
-            },
-            .divider_commit => {
-                self.requestLayoutResize(false);
             },
             .focus => |gained| {
                 self.sendFocus(gained) catch {};

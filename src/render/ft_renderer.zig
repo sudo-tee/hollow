@@ -1448,8 +1448,8 @@ pub const FtRenderer = struct {
         kitty_graphics.queueKittyLayerInPane(self, runtime, state, layer, ox, oy, pw, ph);
     }
 
-    pub fn prepareKittyTextures(self: *FtRenderer, runtime: *ghostty.Runtime, terminal: ?*anyopaque, state: ?*anyopaque) void {
-        kitty_graphics.prepareKittyTextures(self, runtime, terminal, state);
+    pub fn prepareKittyTextures(self: *FtRenderer, runtime: *ghostty.Runtime, terminal: ?*anyopaque, state: ?*anyopaque, collect_perf: bool) void {
+        kitty_graphics.prepareKittyTextures(self, runtime, terminal, state, collect_perf);
     }
 
     /// Queue geometry for one pane into its viewport sub-rect.

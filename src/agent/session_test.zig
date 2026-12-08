@@ -923,3 +923,47 @@ test "a client that stops granting credit is resynced with a snapshot" {
     try std.testing.expectEqual(p.EventKind.resync, event.value.event);
     _ = try client.wait(&owner, .snapshot_end, pane);
 }
+
+test "temporary image files larger than the resync queue drain before process exit" {
+    var owner = Owner.init(a, std.testing.io);
+    defer owner.deinit();
+    const client = try Fake.open(&owner, owner.identity);
+    defer client.deinit();
+    // Exit immediately so the owner has to pace the transfer after PTY EOF.
+    const created = try client.reply(&owner, try client.request(.{ .id = 0, .op = .create, .spawn = shell(
+        \\f=/tmp/tty-graphics-protocol-hollow-session-test-$$.rgb
+        \\head -c 6291456 /dev/urandom > "$f"
+        \\printf '\033_Ga=T,f=24,s=2048,v=1024,t=t;%s\033\\' "$(printf %s "$f" | base64 | tr -d '\n')"
+        \\printf 'image-%s\n' sent
+    ) }));
+    defer created.deinit();
+    const pane = created.value.session.?.panes[0].id;
+
+    const deadline = nowMs() + 5000;
+    var seen: usize = 0;
+    while (true) {
+        if (nowMs() > deadline) return error.Timeout;
+        try owner.step(10);
+        try client.drain();
+        var done = false;
+        while (seen < client.frames.items.len) : (seen += 1) {
+            const f = client.frames.items[seen];
+            if (f.stream != pane) continue;
+            if (f.kind == .exit) {
+                done = true;
+                continue;
+            }
+            if (f.kind != .output or f.payload.len == 0) continue;
+            try std.testing.expect(!done);
+            var grant: [4]u8 = undefined;
+            std.mem.writeInt(u32, &grant, @intCast(f.payload.len), .little);
+            try client.sendBytes(.credit, f.stream, &grant);
+        }
+        if (done) break;
+    }
+    const output = try client.bytes(.output, pane);
+    defer a.free(output);
+    try std.testing.expect(std.mem.indexOf(u8, output, "\x1b_Gm=0;") != null);
+    try std.testing.expect(std.mem.endsWith(u8, output, "image-sent\r\n"));
+    try std.testing.expect(output.len > 8 * 1024 * 1024);
+}

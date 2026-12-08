@@ -2574,6 +2574,14 @@ var g_phase_accum_child_alive_ms: f64 = 0;
 var g_phase_accum_encoder_sync_ms: f64 = 0;
 var g_phase_accum_terminal_write_bytes: u64 = 0;
 var g_phase_accum_terminal_write_chunks: u64 = 0;
+var g_phase_accum_kitty_uploads: u64 = 0;
+var g_logged_input_to_image_samples: u64 = 0;
+var g_phase_accum_kitty_upload_ms: f32 = 0;
+var g_phase_accum_kitty_upload_bytes: u64 = 0;
+var g_phase_accum_active_read_bytes: u64 = 0;
+var g_phase_accum_active_pending_bytes: u64 = 0;
+var g_phase_max_active_pending_bytes: usize = 0;
+var g_phase_accum_interactive_frames: usize = 0;
 var g_phase_accum_dirty_frames: usize = 0;
 var g_phase_accum_clean_frames: usize = 0;
 var g_phase_sample_frames: usize = 0;
@@ -6196,10 +6204,10 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     if (g_ft_renderer) |*renderer| if (app.ghostty) |*runtime| {
         if (leaves.len > 0) {
             for (leaves) |leaf| {
-                if (leaf.pane.asTerminal()) |term| renderer.prepareKittyTextures(runtime, term.terminal, term.render_state);
+                if (leaf.pane.asTerminal()) |term| renderer.prepareKittyTextures(runtime, term.terminal, term.render_state, collect_perf);
             }
         } else if (app.activePane()) |pane| {
-            if (pane.asTerminal()) |term| renderer.prepareKittyTextures(runtime, term.terminal, term.render_state);
+            if (pane.asTerminal()) |term| renderer.prepareKittyTextures(runtime, term.terminal, term.render_state, collect_perf);
         }
     };
 
@@ -7387,7 +7395,19 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     sleepForFrameCap(app, frame_wake_generation, frame_start_ns, after_commit_ns, frame_cap_fps);
 
     if (collect_perf) {
+        debug_timing.finishFrame();
+        if (debug_timing.input_to_image_samples != g_logged_input_to_image_samples) {
+            g_logged_input_to_image_samples = debug_timing.input_to_image_samples;
+            std.log.info("kitty input->image {d:.1}ms", .{debug_timing.last_input_to_image_ms});
+        }
         // ── Phase timing accumulation (logged every ~2 s) ─────────────────
+        g_phase_accum_kitty_uploads += debug_timing.last_frame_kitty_uploads;
+        g_phase_accum_kitty_upload_ms += debug_timing.last_frame_kitty_upload_ms;
+        g_phase_accum_kitty_upload_bytes += debug_timing.last_frame_kitty_upload_bytes;
+        g_phase_accum_active_read_bytes += debug_timing.active_read_bytes;
+        g_phase_accum_active_pending_bytes += debug_timing.active_pending_bytes;
+        g_phase_max_active_pending_bytes = @max(g_phase_max_active_pending_bytes, debug_timing.active_pending_bytes);
+        if (debug_timing.active_interactive) g_phase_accum_interactive_frames += 1;
         g_phase_accum_tick_ns += after_tick_ns - frame_start_ns;
         g_phase_accum_offscreen_ns += after_offscreen_ns - offscreen_start_ns;
         g_phase_accum_swapchain_ns += after_commit_ns - after_offscreen_ns;
@@ -7493,8 +7513,30 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
             g_phase_accum_sanitize_ms = 0;
             g_phase_accum_child_alive_ms = 0;
             g_phase_accum_encoder_sync_ms = 0;
+            std.log.info(
+                "active pty (2s): read={d:.2}MiB/s pending avg={d:.0}KiB max={d}KiB interactive_frames={d}/{d}  kitty uploads={d} upload={d:.2}ms total ({d:.2}ms each) data={d:.2}MiB  input->image last={d:.1}ms",
+                .{
+                    @as(f64, @floatFromInt(g_phase_accum_active_read_bytes)) / 2.0 / (1024.0 * 1024.0),
+                    @as(f64, @floatFromInt(g_phase_accum_active_pending_bytes)) / @as(f64, n) / 1024.0,
+                    g_phase_max_active_pending_bytes / 1024,
+                    g_phase_accum_interactive_frames,
+                    g_phase_sample_frames,
+                    g_phase_accum_kitty_uploads,
+                    g_phase_accum_kitty_upload_ms,
+                    g_phase_accum_kitty_upload_ms / @as(f32, @floatFromInt(@max(1, g_phase_accum_kitty_uploads))),
+                    @as(f64, @floatFromInt(g_phase_accum_kitty_upload_bytes)) / (1024.0 * 1024.0),
+                    debug_timing.last_input_to_image_ms,
+                },
+            );
             g_phase_accum_terminal_write_bytes = 0;
             g_phase_accum_terminal_write_chunks = 0;
+            g_phase_accum_kitty_uploads = 0;
+            g_phase_accum_kitty_upload_ms = 0;
+            g_phase_accum_kitty_upload_bytes = 0;
+            g_phase_accum_active_read_bytes = 0;
+            g_phase_accum_active_pending_bytes = 0;
+            g_phase_max_active_pending_bytes = 0;
+            g_phase_accum_interactive_frames = 0;
             g_phase_accum_queue_ns = 0;
             g_phase_accum_gpu_ns = 0;
             g_phase_accum_pass1_ns = 0;
@@ -7586,7 +7628,7 @@ fn drawDebugOverlay(app: *App, renderer: *FtRenderer, width: f32, height: f32) v
     const dirty_count = g_phase_accum_dirty_frames;
     const clean_count = g_phase_accum_clean_frames;
 
-    var lines: [21][128]u8 = undefined;
+    var lines: [23][128]u8 = undefined;
     const text0 = std.fmt.bufPrint(&lines[0], "fps {d:.1}  max {d:.2}ms", .{ g_perf_fps, g_perf_max_frame_ms }) catch "fps ?";
     const text1 = std.fmt.bufPrint(&lines[1], "avg {d:.2}ms", .{g_perf_frame_ms}) catch "frame ?";
     const text2 = std.fmt.bufPrint(&lines[2], "grid {d}x{d}", .{ cols, rows }) catch "grid ?";
@@ -7621,7 +7663,20 @@ fn drawDebugOverlay(app: *App, renderer: *FtRenderer, width: f32, height: f32) v
     const text18 = std.fmt.bufPrint(&lines[18], "tp ti={d:.2} cwd={d:.2} sb={d:.2} st={d:.2}", .{ debug_timing.last_frame_title_ms, debug_timing.last_frame_cwd_ms, debug_timing.last_frame_scrollbar_ms, debug_timing.last_frame_startup_ms }) catch "app detail 3 ?";
     const text19 = std.fmt.bufPrint(&lines[19], "wt bytes={d} chunks={d}", .{ debug_timing.last_frame_terminal_write_bytes, debug_timing.last_frame_terminal_write_chunks }) catch "wt shape ?";
     const text20 = std.fmt.bufPrint(&lines[20], "pty hp={d:.2} san={d:.2} ch={d:.2} enc={d:.2}", .{ debug_timing.last_frame_has_pending_ms, debug_timing.last_frame_sanitize_ms, debug_timing.last_frame_child_alive_ms, debug_timing.last_frame_encoder_sync_ms }) catch "pty detail ?";
-    const overlay_lines = [_][]const u8{ text0, text1, text2, text3, text4, text5, text6, text7, text8, text9, text10, text11, text12, text13, text14, text15, text16, text17, text18, text19, text20 };
+    const text21 = std.fmt.bufPrint(&lines[21], "act pend={d}K rd={d}K bud={d:.2} poll={d:.2}{s}", .{
+        debug_timing.active_pending_bytes / 1024,
+        debug_timing.active_read_bytes / 1024,
+        debug_timing.active_budget_ms,
+        debug_timing.active_poll_ms,
+        if (debug_timing.active_interactive) " int" else "",
+    }) catch "act pty ?";
+    const text22 = std.fmt.bufPrint(&lines[22], "kitty up={d} {d:.2}ms {d}K in->img={d:.1}ms", .{
+        debug_timing.last_frame_kitty_uploads,
+        debug_timing.last_frame_kitty_upload_ms,
+        debug_timing.last_frame_kitty_upload_bytes / 1024,
+        debug_timing.last_input_to_image_ms,
+    }) catch "kitty ?";
+    const overlay_lines = [_][]const u8{ text0, text1, text2, text3, text4, text5, text6, text7, text8, text9, text10, text11, text12, text13, text14, text15, text16, text17, text18, text19, text20, text21, text22 };
 
     const pad_x = renderer.cell_w * 0.75;
     const pad_y = renderer.cell_h * 0.5;
@@ -9169,8 +9224,8 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
             if (g_mouse_over_window) g_pending_mouse_move = event;
             return;
         }
-        if (g_drag_node != null) {
-            _ = app.enqueueMouse(.divider_commit);
+        if (g_drag_node) |node| {
+            queueDividerRatio(app, node, event.mouse_x, event.mouse_y, true);
             // Reset all pane cache entries so they do force-full CLEAR renders
             // for the next few frames after the drag ends.  During the drag,
             // force_full_frames may have been decremented to 0 and
@@ -9646,6 +9701,19 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
     }
 }
 
+fn queueDividerRatio(app: *App, node: *SplitNode, x: f32, y: f32, commit: bool) void {
+    const cursor, const start, const span, const cell_px = switch (g_drag_direction) {
+        .vertical => .{ x, g_drag_bounds.x, g_drag_bounds.width, app.cell_width_px },
+        .horizontal => .{ y, g_drag_bounds.y, g_drag_bounds.height, app.cell_height_px },
+    };
+    const cell = @max(1, cell_px);
+    const total = (span -| 1) / cell;
+    if (total <= 1) return;
+    const seam = cursor - g_drag_grab_offset - @as(f32, @floatFromInt(start)) - 0.5;
+    const first = std.math.clamp(@round(seam / @as(f32, @floatFromInt(cell))), 1, @as(f32, @floatFromInt(total - 1)));
+    _ = app.enqueueMouse(.{ .divider_ratio = .{ .node = node, .ratio = first / @as(f32, @floatFromInt(total)), .commit = commit } });
+}
+
 fn handleMouseMove(app: *App, event: c.sapp_event) void {
     var pane_hover: ?PaneDragHover = null;
     defer setPaneDragHover(app, pane_hover);
@@ -9799,17 +9867,7 @@ fn handleMouseMove(app: *App, event: c.sapp_event) void {
             std.log.info("divider drag cancelled: node={x} no longer in tree", .{@intFromPtr(node)});
             g_drag_node = null;
         } else {
-            const cursor, const start, const span, const cell_px = switch (g_drag_direction) {
-                .vertical => .{ event.mouse_x, g_drag_bounds.x, g_drag_bounds.width, app.cell_width_px },
-                .horizontal => .{ event.mouse_y, g_drag_bounds.y, g_drag_bounds.height, app.cell_height_px },
-            };
-            const cell = @max(1, cell_px);
-            const total = (span -| 1) / cell;
-            if (total > 1) {
-                const seam = cursor - g_drag_grab_offset - @as(f32, @floatFromInt(start)) - 0.5;
-                const first = std.math.clamp(@round(seam / @as(f32, @floatFromInt(cell))), 1, @as(f32, @floatFromInt(total - 1)));
-                _ = app.enqueueMouse(.{ .divider_ratio = .{ .node = node, .ratio = first / @as(f32, @floatFromInt(total)) } });
-            }
+            queueDividerRatio(app, node, event.mouse_x, event.mouse_y, false);
             // Keep the resize cursor active while dragging.
             setMouseCursor(switch (g_drag_direction) {
                 .vertical => c.SAPP_MOUSECURSOR_RESIZE_EW,

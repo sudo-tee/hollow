@@ -335,7 +335,6 @@ pub const App = struct {
     /// all panes on the next frame (safe from the frame callback thread).
     pending_layout_resize: bool = false,
     pending_layout_recreate_render_helpers: bool = false,
-    pending_layout_skip_unchanged_pty: bool = false,
     layout_generation: u32 = 1,
     pending_drag_layout_resize: bool = false,
     pending_split_ratio_node: ?*SplitNode = null,
@@ -1649,16 +1648,11 @@ pub const App = struct {
         self.cell_height_px = @max(1, cell_h);
         self.ui_cell_width_px = @max(1, ui_cell_w);
         self.ui_cell_height_px = @max(1, ui_cell_h);
-        if (self.ghostty) |*runtime| self.resizeAllPanes(runtime, self.config.window_width, self.config.window_height, true, false, false);
+        if (self.ghostty) |*runtime| self.resizeAllPanes(runtime, self.config.window_width, self.config.window_height, true, false);
         std.log.info("app: cell_size updated cell={d}x{d} ui_cell={d}x{d}", .{ self.cell_width_px, self.cell_height_px, self.ui_cell_width_px, self.ui_cell_height_px });
     }
 
     pub fn resize(self: *App, pixel_width: u32, pixel_height: u32) void {
-        const prev_window_width = self.config.window_width;
-        const prev_window_height = self.config.window_height;
-        const prev_cols = self.config.cols;
-        const prev_rows = self.config.rows;
-
         self.config.window_width = pixel_width;
         self.config.window_height = pixel_height;
 
@@ -1686,18 +1680,12 @@ pub const App = struct {
         self.config.cols = @max(1, @as(u16, @intCast(inner_width / @max(@as(u32, 1), self.cell_width_px))));
         self.config.rows = @max(1, @as(u16, @intCast(inner_height / @max(@as(u32, 1), self.cell_height_px))));
 
-        const grid_unchanged = self.config.cols == prev_cols and self.config.rows == prev_rows;
-        const size_unchanged = pixel_width == prev_window_width and pixel_height == prev_window_height;
-
         if (self.ghostty) |*runtime| {
-            // A same-grid resize should stay a pure layout/cache refresh.
-            // Forcing a PTY/ghostty resize in this case sends an unnecessary
-            // SIGWINCH/reflow, which is what causes shell-mode content to come
-            // back looking as if `clear` had run after minimize/restore.
-            self.resizeAllPanes(runtime, pixel_width, pixel_height, false, grid_unchanged, false);
+            // Split panes and docks can cross a cell boundary even when the
+            // whole window doesn't. Each terminal skips its own unchanged size.
+            self.resizeAllPanes(runtime, pixel_width, pixel_height, false, false);
         }
 
-        _ = size_unchanged;
         std.log.info("app: resized window={d}x{d} grid={d}x{d} cell={d}x{d}", .{ pixel_width, pixel_height, self.config.cols, self.config.rows, self.cell_width_px, self.cell_height_px });
         self.emitLuaBuiltInEvent("window:resized", .{ .window_size = .{
             .rows = self.config.rows,
@@ -1730,15 +1718,7 @@ pub const App = struct {
     }
 
     pub fn requestLayoutRefresh(self: *App) void {
-        self.markActiveSessionLayoutDirty();
-        self.pending_layout_resize = true;
-        self.pending_layout_skip_unchanged_pty = true;
-        self.last_resize_activity_ns = io.nanoTimestamp();
-        self.layout_generation +%= 1;
-        if (self.layout_generation == 0) self.layout_generation = 1;
-        self.hover_probe_dirty = true;
-        self.invalidateCachedBarLayouts();
-        self.signalWake();
+        self.requestLayoutResize(false);
     }
 
     /// Repaint-only request: marks the next frame visually active and wakes the
@@ -2678,15 +2658,13 @@ pub const App = struct {
         if (self.pending_drag_layout_resize) {
             self.pending_drag_layout_resize = false;
             if (self.ghostty) |*runtime| {
-                self.resizeAllPanes(runtime, self.config.window_width, self.config.window_height, false, true, false);
+                self.resizeAllPanes(runtime, self.config.window_width, self.config.window_height, false, true);
             }
         }
         if (!self.pending_layout_resize) return;
         const recreate_render_helpers = self.pending_layout_recreate_render_helpers;
-        const skip_unchanged_pty = self.pending_layout_skip_unchanged_pty;
         self.pending_layout_resize = false;
         self.pending_layout_recreate_render_helpers = false;
-        self.pending_layout_skip_unchanged_pty = false;
         if (self.pending_split_ratio_node) |node| {
             // Validate the cached node pointer is still in the active tree
             // before dereferencing it.  Tree mutations can free the node.
@@ -2713,7 +2691,7 @@ pub const App = struct {
             self.pending_post_split_snap = null;
         }
         if (self.ghostty) |*runtime| {
-            self.resizeAllPanes(runtime, self.config.window_width, self.config.window_height, recreate_render_helpers, false, skip_unchanged_pty);
+            self.resizeAllPanes(runtime, self.config.window_width, self.config.window_height, recreate_render_helpers, false);
         }
     }
 
@@ -2805,6 +2783,14 @@ pub const App = struct {
                 };
                 if (!pane_is_active) {
                     background_budget.consume(pty_bytes_read, io.nanoTimestamp() - poll_start_ns);
+                } else if (self.config.debug_overlay) {
+                    debug_timing.setActivePty(
+                        term.pendingPtyOutputBytes() +| term.boot_output.items.len +| term.pending_terminal_inject.items.len,
+                        pty_bytes_read,
+                        pty_budget_ns,
+                        io.nanoTimestamp() - poll_start_ns,
+                        recent_input or recent_resize,
+                    );
                 }
                 const sync_now_ns = io.nanoTimestamp();
                 if (term.clipboard_read.takePrompt()) |generation| {
@@ -3154,7 +3140,7 @@ pub const App = struct {
         self.requestRedraw();
     }
 
-    fn resizeAllPanes(self: *App, runtime: *GhosttyRuntime, pixel_width: u32, pixel_height: u32, recreate_render_helpers: bool, skip_pty: bool, skip_unchanged_pty: bool) void {
+    fn resizeAllPanes(self: *App, runtime: *GhosttyRuntime, pixel_width: u32, pixel_height: u32, recreate_render_helpers: bool, skip_pty: bool) void {
         const mux = if (self.mux) |*m| m else return;
         const ws = mux.activeWorkspace() orelse return;
         const active_tab = ws.activeTab();
@@ -3202,8 +3188,7 @@ pub const App = struct {
                     leaf.pane.height_px = leaf.bounds.height;
                     leaf.pane.x_px = leaf.bounds.x;
                     leaf.pane.y_px = leaf.bounds.y;
-                    const pane_skip_pty = skip_pty or (skip_unchanged_pty and leaf.pane.cols == grid.cols and leaf.pane.rows == grid.rows);
-                    leaf.pane.resize(runtime, grid.cols, grid.rows, self.cell_width_px, self.cell_height_px, pane_skip_pty);
+                    leaf.pane.resize(runtime, grid.cols, grid.rows, self.cell_width_px, self.cell_height_px, skip_pty);
                     const actual_left = inner.x - leaf.bounds.x;
                     const actual_top = inner.y - leaf.bounds.y;
                     const actual_right = leaf.bounds.width - actual_left - inner.width;
@@ -3258,8 +3243,7 @@ pub const App = struct {
                     pane.height_px = pane_h;
                     pane.x_px = left_inset;
                     pane.y_px = tbh;
-                    const pane_skip_pty = skip_pty or (skip_unchanged_pty and pane.cols == cols and pane.rows == rows);
-                    pane.resize(runtime, cols, rows, self.cell_width_px, self.cell_height_px, pane_skip_pty);
+                    pane.resize(runtime, cols, rows, self.cell_width_px, self.cell_height_px, skip_pty);
                     const actual_left = inner.x - outer.x;
                     const actual_top = inner.y - outer.y;
                     const actual_right = outer.width - actual_left - inner.width;
@@ -3352,6 +3336,39 @@ test "initial pane callbacks retain the App-owned runtime after initialization r
     try std.testing.expectEqualStrings("/startup", pane.cwd);
     try std.testing.expect(pane.content.terminal.synchronized_output_active);
     try std.testing.expectEqual(@as(u16, 1), runtime.cursorPos(pane.content.terminal.render_state).?.x);
+}
+
+test "window resize updates a split PTY even when the full window grid is unchanged" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    const posix_c = @import("posix_c");
+    const a = std.testing.allocator;
+    const app = try a.create(App);
+    defer a.destroy(app);
+    app.* = App.init(a);
+    defer app.deinit();
+    app.config.shell = try a.dupe(u8, "/bin/sh");
+    app.config.scrollbar.enabled = false;
+    app.config.terminal_padding = .{};
+    app.setCellSize(8, 16);
+    const runtime = try app.initTerminalRuntime();
+    app.mux = Mux.init(a);
+    const mux = &app.mux.?;
+    const callbacks = terminal_callbacks.terminalCallbacks();
+    try mux.bootstrapSingle(runtime, callbacks, app.config, 8, 16, 800, 600);
+    const right = try mux.splitActivePane(runtime, callbacks, app.config, 8, 16, 800, 600, .vertical, 0.5, null, null, false, null);
+    app.resize(800, 600);
+    const window_cols = app.config.cols;
+    const right_cols = right.cols;
+    const fd = right.content.terminal.pty.?.native.fd;
+
+    // The split consumes one pixel for its divider. The right pane can
+    // gain a column while the whole window still fits exactly 100 columns.
+    app.resize(801, 600);
+    try std.testing.expectEqual(window_cols, app.config.cols);
+    try std.testing.expectEqual(right_cols + 1, right.cols);
+    var size = std.mem.zeroes(posix_c.struct_winsize);
+    try std.testing.expectEqual(@as(c_int, 0), posix_c.ioctl(fd, posix_c.TIOCGWINSZ, &size));
+    try std.testing.expectEqual(right.cols, size.ws_col);
 }
 
 test "closePaneById synchronizes surviving focus without accessing the destroyed pane" {

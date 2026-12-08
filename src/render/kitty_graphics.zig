@@ -9,6 +9,8 @@ const std = @import("std");
 const c = @import("sokol_c");
 const ghostty = @import("../term/ghostty.zig");
 const fastmem = @import("../fastmem.zig");
+const io = @import("../io.zig");
+const debug_timing = @import("debug_timing.zig");
 
 const ft_types = @import("ft_types.zig");
 const FtRenderer = @import("ft_renderer.zig").FtRenderer;
@@ -94,7 +96,7 @@ pub fn expandKittyPixels(allocator: std.mem.Allocator, format: ghostty.KittyImag
 
 // ── Texture cache ─────────────────────────────────────────────────────────────
 
-pub fn getOrCreateKittyTexture(self: *FtRenderer, runtime: *ghostty.Runtime, image_id: u32, image: ?*const anyopaque) ?*KittyTexture {
+pub fn getOrCreateKittyTexture(self: *FtRenderer, runtime: *ghostty.Runtime, image_id: u32, image: ?*const anyopaque, collect_perf: bool) ?*KittyTexture {
     var generation: u64 = 0;
     if (!runtime.kittyImageData(image, .generation, &generation)) return null;
     var free_slot: ?usize = null;
@@ -114,6 +116,7 @@ pub fn getOrCreateKittyTexture(self: *FtRenderer, runtime: *ghostty.Runtime, ima
     if (!runtime.kittyImageData(image, .data_ptr, @ptrCast(&data_ptr)) or data_ptr == null) return null;
     if (!runtime.kittyImageData(image, .data_len, &data_len) or data_len == 0) return null;
 
+    const upload_start_ns = if (collect_perf) io.nanoTimestamp() else 0;
     const pixels = data_ptr.?[0..data_len];
     const rgba_pixels = expandKittyPixels(self.allocator, format, pixels, width, height) orelse return null;
     defer self.allocator.free(rgba_pixels);
@@ -142,6 +145,10 @@ pub fn getOrCreateKittyTexture(self: *FtRenderer, runtime: *ghostty.Runtime, ima
         .image = sg_img,
         .view = view,
     };
+    if (collect_perf) {
+        const now_ns = io.nanoTimestamp();
+        debug_timing.noteKittyUpload(now_ns - upload_start_ns, data_len, now_ns);
+    }
     return &self.kitty_textures[slot_idx].?;
 }
 
@@ -192,12 +199,12 @@ pub fn clipTexturedQuad(
 // ── Kitty layer drawing ───────────────────────────────────────────────────────
 
 /// Upload only outside an active GPU pass. Drawing never creates resources.
-pub fn prepareKittyTextures(self: *FtRenderer, runtime: *ghostty.Runtime, terminal: ?*anyopaque, state: ?*anyopaque) void {
+pub fn prepareKittyTextures(self: *FtRenderer, runtime: *ghostty.Runtime, terminal: ?*anyopaque, state: ?*anyopaque, collect_perf: bool) void {
     const graphics = runtime.terminalKittyGraphics(terminal) orelse return;
     self.render_images.update(self.allocator, state) catch return;
     for (self.render_images.items.items) |placement| {
         const image = runtime.kittyGraphicsImage(graphics, placement.image_id) orelse continue;
-        _ = getOrCreateKittyTexture(self, runtime, placement.image_id, image);
+        _ = getOrCreateKittyTexture(self, runtime, placement.image_id, image, collect_perf);
     }
 }
 

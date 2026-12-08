@@ -608,12 +608,9 @@ pub const RuntimeContext = struct {
 
         const same_grid = cols == prev_cols and rows == prev_rows;
         const cell_size = @import("../agent/session_protocol.zig").CellSize.fromPixels(cell_width_px, cell_height_px);
-        const session_size_changed = if (self.term.pty) |*pty|
-            pty.* == .session and !std.meta.eql(pty.session.cell_size, cell_size)
-        else
-            false;
+        const cell_size_changed = if (self.term.pty) |*pty| pty.cellSizeChanged(cell_size) else false;
 
-        if (same_grid and !session_size_changed) {
+        if (same_grid and !cell_size_changed) {
             // Same-grid layout changes should stay a pure geometry/cache refresh.
             // Resizing the terminal/PTY here can trigger shell reflow or prompt
             // redraw glitches even though the terminal cell grid did not change.
