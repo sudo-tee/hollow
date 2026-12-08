@@ -14,7 +14,7 @@ return {
   ["hollow.activity.dismiss_all"] = "fun()",
   ["hollow.activity.list"] = "fun(opts?: { view?: HollowActivityView|\"running\", pane_id?: integer, workspace?: string, activity_kind?: \"notification\"|\"bell\"|\"program\", level?: HollowNotifyLevel }): HollowActivityEntry[] Retained events newest first; isolated snapshots with exact-match filters. Never acknowledges entries.",
   ["hollow.activity.running"] = "fun(): HollowActivityEntry[] Live working/blocked programs and shell-integrated commands.",
-  ["hollow.activity.setup"] = "fun(opts?: HollowActivityOptions) Replace all shell-command rules; omitted lists reset to empty. Explicit program status is unaffected.",
+  ["hollow.activity.setup"] = "fun(opts?: HollowActivityOptions) Replace Activity Center options. Omitted options reset to defaults.",
   ["hollow.activity.summary"] = "fun(): { count: integer, level?: HollowNotifyLevel } Pending entries only; never running tasks.",
   ["hollow.async.await"] = "fun(register: fun(resolve: fun(value: any), reject?: fun(err: any))): any",
   ["hollow.async.next_tick"] = "fun()",
