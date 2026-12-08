@@ -49,6 +49,11 @@ hollow.config.set({
   restore_window_placement = true, -- Windows: remember window size, position, and maximized state
   top_bar_mode = "always",
   split_width = 1,
+  floating_pane = {
+    border_radius = 8,
+    shadow_size = 16,
+    shadow_opacity = 0.45,
+  },
   cursor = {
     unfocused = "block_hollow",
   },
@@ -63,6 +68,8 @@ hollow.config.set({
     center = { "title" },
     right = { "scope" },
   },
+  -- Hover buttons on a pane's top edge; see hollow.ui.pane_controls.
+  pane_controls = require("hollow.ui.pane_controls").defaults(),
   window_titlebar_show = true,
   scrollbar = {
     enabled = false,
@@ -153,17 +160,26 @@ hollow.ui.topbar.configure({
           end)
       end
 
-      local prefix = (pane and pane.is_maximized) and "󰊓 " or ""
+      local zoomed = hollow.tbl(tab.panes or {}):find(function(p)
+        return p.is_maximized
+      end)
 
+      local indicator_gap = " " -- U+2003 EM SPACE
       local spans = {
-        hollow.ui.span(prefix),
+        zoomed and hollow.ui.span(require("hollow.ui.icons").window_unzoom .. indicator_gap, {
+          fg = ui.widgets.all.divider,
+          on_click = function()
+            require("hollow.state").get().host_api.restore_pane_layout(zoomed.id)
+          end,
+          hover = { fg = ui.tab_bar.hover_tab.fg },
+        }) or hollow.ui.span(""),
         hollow.ui.span(tab_label(), {
           on_click = function()
             hollow.term.focus_tab(tab.id)
           end,
           hover = { fg = ui.tab_bar.hover_tab.fg },
         }),
-        hollow.ui.span(" ×", {
+        hollow.ui.span("  ×", {
           fg = ui.widgets.all.divider,
           on_click = function()
             hollow.term.close_tab(tab.id)
@@ -178,12 +194,19 @@ hollow.ui.topbar.configure({
         table.insert(
           spans,
           2,
-          hollow.ui.span(status, { fg = program_status.color(state), bold = true })
+          hollow.ui.span(status:gsub(" $", indicator_gap), {
+            fg = program_status.color(state),
+            bold = true,
+          })
         )
       end
 
       if tab_bell() then
-        table.insert(spans, 2, hollow.ui.span("● ", { fg = "#ffcc66", bold = true }))
+        table.insert(
+          spans,
+          2,
+          hollow.ui.span("●" .. indicator_gap, { fg = "#ffcc66", bold = true })
+        )
       end
 
       return spans
@@ -236,8 +259,7 @@ hollow.keymap.default("<C-S-Right>", "focus_pane_right")
 hollow.keymap.default("<C-S-Up>", "focus_pane_up")
 hollow.keymap.default("<C-S-Down>", "focus_pane_down")
 hollow.keymap.default("<C-S-m>", "maximize_pane")
-hollow.keymap.default("<C-S-f>", "float_pane")
-hollow.keymap.default("<C-A-S-f>", "tile_pane")
+hollow.keymap.default("<C-S-f>", "toggle_pane_floating")
 hollow.keymap.default("<C-A-h>", "move_pane_left")
 hollow.keymap.default("<C-A-l>", "move_pane_right")
 hollow.keymap.default("<C-A-k>", "move_pane_up")
@@ -294,6 +316,12 @@ hollow.keymap.default("<leader>p", "command_palette", { desc = "command palette"
 hollow.keymap.default("<leader>c", "command_line", { desc = "command line" })
 hollow.keymap.default("<leader>l", "lua_repl", { desc = "Lua REPL" })
 hollow.keymap.default("<leader>n", "mux_navigator", { desc = "mux navigator" })
+hollow.keymap.default("<leader>m", "select_minimized_pane", { desc = "select minimized pane" })
+hollow.keymap.default(
+  "<leader>M",
+  "toggle_pane_minimized",
+  { desc = "minimize or restore floating pane" }
+)
 hollow.keymap.default("<leader>a", "activity_center", { desc = "activity center" })
 hollow.keymap.default("<C-S-.>", "activity_center", { desc = "activity center" })
 hollow.keymap.default("<leader>h", "notification_history", { desc = "notification history" })

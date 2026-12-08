@@ -33,3 +33,7 @@ test "renderer preserves colors across page-local style IDs" {
 test "text caches remain bounded under unique output" {
     try benchmark.runCachePressureTest(std.testing.allocator);
 }
+
+test "dedicated UI font measures and rasterizes separately from monospace" {
+    try benchmark.runUiFontTest(std.testing.allocator);
+}

@@ -132,14 +132,13 @@ same chord and a new action — last set wins.
 
 ### Panes
 
-| Chord       | Action             |
-| ----------- | ------------------ |
-| `<C-\>`     | `split_vertical`   |
-| `<C-S-\>`   | `split_horizontal` |
-| `<C-S-w>`   | `close_pane`       |
-| `<C-S-m>`   | `maximize_pane`    |
-| `<C-S-f>`   | `float_pane`       |
-| `<C-A-S-f>` | `tile_pane`        |
+| Chord     | Action                 |
+| --------- | ---------------------- |
+| `<C-\>`   | `split_vertical`       |
+| `<C-S-\>` | `split_horizontal`     |
+| `<C-S-w>` | `close_pane`           |
+| `<C-S-m>` | `maximize_pane`        |
+| `<C-S-f>` | `toggle_pane_floating` |
 
 #### Focus
 
@@ -198,6 +197,8 @@ See [Copy mode](copy-mode.md) for the modal bindings.
 | `<leader>f`  | [Find](find.md) in terminal |
 | `<leader>/`  | [Find](find.md) (alias)     |
 | `<leader>q`  | Quick select visible text   |
+| `<leader>M`  | Minimize or restore a floating pane |
+| `<leader>m`  | Select a minimized floating pane |
 
 ### Font size
 

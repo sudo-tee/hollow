@@ -307,6 +307,7 @@ pub const Owner = struct {
         options.cwd = cwd;
         options.wake = self.wake;
         options.scrollback_bytes = scrollback_bytes;
+        options.cell_size = spawn.cell_size;
         const backend = try Pane.create(self.a, options);
         // Nothing fallible follows execution/publication.
         prepared.commit(&s.meta);
@@ -385,7 +386,7 @@ pub const Owner = struct {
             // Validation and reply allocation precede all resize/takeover work.
             // A VT allocation failure can leave earlier sizes applied, but never
             // changes controller bindings or reports a successful takeover.
-            try pane.backend.resize(size.cols, size.rows);
+            try pane.backend.resize(.{ .cols = size.cols, .rows = size.rows });
             pane.cols = size.cols;
             pane.rows = size.rows;
         }
@@ -427,7 +428,7 @@ pub const Owner = struct {
             .resize => {
                 const size = try p.decodeResize(bytes);
                 try validSize(size.cols, size.rows);
-                try s.backend.resize(size.cols, size.rows);
+                try s.backend.resize(size);
                 s.cols = size.cols;
                 s.rows = size.rows;
             },

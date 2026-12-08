@@ -1,4 +1,5 @@
 -- Passive discovery surface: keymap owns input and deadlines; this owns presentation.
+local keycap = require("hollow.ui.keycap")
 local shape = require("hollow.shape")
 local shared = require("hollow.ui.shared")
 local util = require("hollow.util")
@@ -71,9 +72,9 @@ local function render(ctx)
   local cw, ch = ctx.cell_w or 8, ctx.cell_h or 19
   local key_width = 1
   for _, item in ipairs(leader.next) do
-    key_width = math.max(key_width, util.display_width(item.key))
+    key_width = math.max(key_width, util.display_width(keycap.label(item.key)) + 1)
   end
-  key_width = math.min(key_width, 14)
+  key_width = math.min(key_width, 15)
   return c.column({
     c.row({
       c.title({ leader.desc or "Leader", theme = theme }),
@@ -84,10 +85,7 @@ local function render(ctx)
       c.each(leader.next, function(item, index)
         return c.when(index <= MAX_ROWS, function()
           return c.row({
-            c.column(
-              { c.text(item.key, { fg = theme.title, bold = true }) },
-              { width = key_width * cw }
-            ),
+            c.column({ c.kbd({ key = item.key, theme = theme }) }, { width = key_width * cw }),
             c.column({
               c.text(item.desc or (item.has_children and "More keys" or "Lua callback"), {
                 fg = theme.fg,

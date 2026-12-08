@@ -40,7 +40,8 @@ serialized nodes. Backgrounds and click targets on text need a container.
 - **`row` / `column`** — one node. Use `c.row({ width = "grow", child })` or
   the compatible `c.row({ child }, { width = "grow" })` form.
 - **`text`** — one node. Accepts `(value, style, opts)` or
-  `{ text = value, style = style, wrap = "none" }`.
+  `{ text = value, style = style, wrap = "none", font = "ui" }`.
+  Pass `font = "mono"` on `text`, `label`, or `input` to render with the terminal monospace font when a dedicated `fonts.ui` font is configured.
 - **`spacer()`** — one growing-width node.
 - **`gap(n)`** — one fixed-width node; use `gap({ height = n })` vertically.
 - **`stack`** — one node. `direction` is `"row"` or `"column"`; `divided`
@@ -60,7 +61,8 @@ serialized nodes. Backgrounds and click targets on text need a container.
 - **`icon`** — one text node. Pass an icon name or `{ name, tone, style }`.
 - **`badge`** — two nodes. Accepts `text` and `color` background override.
 - **`pill`** — two nodes. Accepts `text`, `fg`, and `bg`.
-- **`kbd`** — two nodes. Accepts `key` and normalizes recognized chords.
+- **`kbd`** — two nodes. Accepts `key` and shows recognized chords as readable
+  labels such as `Ctrl+r` or `Enter`.
 - **`progress`** — one custom-paint node: `c.progress(value, opts)`.
 
 Text atoms default to `wrap = "none"`. Style colors may be theme tokens or hex
@@ -73,9 +75,10 @@ colors. Recipe-backed atoms accept component theme overrides.
   `destructive`), `size` (`sm`, `md`), `selected`, `hovered`, and `disabled`.
   Solid buttons use `styles.button.root`; quiet buttons stay text-colored until
   hovered or selected and use `styles.button.dialog`.
-- **`hints`** — one row plus two text nodes per `{ key, description }` pair.
-  `separator` defaults to two spaces. A separately styled separator adds one
-  node between pairs; `plain = true` uses one column and one text node.
+- **`hints`** — one row plus a description and a two-node `kbd` chip per `{ key, description }` pair.
+  `separator` defaults to three spaces.
+  A separately styled separator adds one node between pairs.
+  `plain = true` uses one column and one text node.
 - **`input`** — two containers plus two nodes per behavior run, and one extra
   run while an optional `placeholder` is visible. Pass
   `{ behavior = ui.text_input(...), id = "filter", boxed = false }`.

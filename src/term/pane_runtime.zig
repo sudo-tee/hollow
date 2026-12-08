@@ -607,8 +607,10 @@ pub const RuntimeContext = struct {
         self.node.rows = rows;
 
         const same_grid = cols == prev_cols and rows == prev_rows;
+        const cell_size = @import("../agent/session_protocol.zig").CellSize.fromPixels(cell_width_px, cell_height_px);
+        const cell_size_changed = if (self.term.pty) |*pty| pty.cellSizeChanged(cell_size) else false;
 
-        if (same_grid) {
+        if (same_grid and !cell_size_changed) {
             // Same-grid layout changes should stay a pure geometry/cache refresh.
             // Resizing the terminal/PTY here can trigger shell reflow or prompt
             // redraw glitches even though the terminal cell grid did not change.
@@ -627,7 +629,7 @@ pub const RuntimeContext = struct {
         self.term.syncInput(runtime, self.term.terminal);
         if (self.term.pty) |*pty| {
             if (pty.isAlive()) {
-                pty.resize(cols, rows);
+                pty.resize(cols, rows, cell_size);
             }
         }
     }
@@ -638,18 +640,19 @@ pub const RuntimeContext = struct {
         if (self.node.cols == 0 or self.node.rows == 0) return;
         const original_rows = self.node.rows;
         const bump_rows: u16 = original_rows +| 1;
+        const cell_size = @import("../agent/session_protocol.zig").CellSize.fromPixels(cell_width_px, cell_height_px);
         if (self.term.pty) |*pty| {
             if (pty.isAlive()) {
                 std.log.info("pane.nudgeTerminal: cols={d} rows={d}->{}->{}", .{ self.node.cols, original_rows, bump_rows, original_rows });
                 self.node.rows = bump_rows;
                 runtime.resizeTerminal(self.term.terminal, self.node.cols, bump_rows, cell_width_px, cell_height_px);
                 runtime.updateRenderState(self.term.render_state, self.term.terminal) catch {};
-                pty.resize(self.node.cols, bump_rows);
+                pty.resize(self.node.cols, bump_rows, cell_size);
 
                 self.node.rows = original_rows;
                 runtime.resizeTerminal(self.term.terminal, self.node.cols, original_rows, cell_width_px, cell_height_px);
                 runtime.updateRenderState(self.term.render_state, self.term.terminal) catch {};
-                pty.resize(self.node.cols, original_rows);
+                pty.resize(self.node.cols, original_rows, cell_size);
                 self.term.synchronized_output_active = false;
                 self.term.synchronized_output_started_ns = 0;
                 self.node.render_dirty = .full;

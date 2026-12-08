@@ -317,10 +317,13 @@ pub const App = struct {
     cursor_blink_start_ns: i128 = 0,
     last_resize_activity_ns: i128 = 0,
     last_visual_activity_ns: i128 = 0,
+    next_audio_cue_ns: ?i128 = null,
     previous_frame_slow: bool = false,
     logged_first_render_update: bool = false,
     cell_width_px: u32 = 8,
     cell_height_px: u32 = 16,
+    ui_cell_width_px: u32 = 8,
+    ui_cell_height_px: u32 = 16,
     pending_resize: bool = false,
     pending_width: u32 = 0,
     pending_height: u32 = 0,
@@ -333,7 +336,6 @@ pub const App = struct {
     /// all panes on the next frame (safe from the frame callback thread).
     pending_layout_resize: bool = false,
     pending_layout_recreate_render_helpers: bool = false,
-    pending_layout_skip_unchanged_pty: bool = false,
     layout_generation: u32 = 1,
     pending_drag_layout_resize: bool = false,
     pending_split_ratio_node: ?*SplitNode = null,
@@ -399,6 +401,8 @@ pub const App = struct {
     quick_select_pending_inputs: [64]quick_select.Input = undefined,
     quick_select_pending_input_len: usize = 0,
     quick_select_layout_generation: u32 = 0,
+    floating_pill_selection: ?struct { tab_id: usize, pane_id: usize } = null,
+    focus_floating_pill: ?*const fn (*App, FocusDirection) bool = null,
     pending_session_borrowers: session_borrowers.PendingBorrowers = .{},
     /// App-owned session controllers outlive pane views until close replies
     /// settle. Their connections are destroyed only after mux views unbind.
@@ -443,6 +447,7 @@ pub const App = struct {
     topbar_cache_visible: bool = false,
     topbar_cache_dirty: bool = true,
     window_focused: bool = true,
+    window_maximized: bool = false,
     overlay_keyboard_focused: bool = false,
     /// Input source used when entering a Lua pane.
     keyboard_navigation: bool = false,
@@ -660,6 +665,7 @@ pub const App = struct {
             try putJsonField(self.allocator, &object, "dock", .{ .object = dock });
         };
         try object.put(self.allocator, try self.allocator.dupe(u8, "is_floating"), .{ .bool = pane.is_floating });
+        try object.put(self.allocator, try self.allocator.dupe(u8, "is_minimized"), .{ .bool = pane.floating_minimized });
         try object.put(self.allocator, try self.allocator.dupe(u8, "is_maximized"), .{ .bool = if (self.mux) |*mux| mux.paneIsMaximized(pane) else false });
         try object.put(self.allocator, try self.allocator.dupe(u8, "frame"), try self.paneFrameValue(pane));
         try object.put(self.allocator, try self.allocator.dupe(u8, "size"), try self.paneSizeValue(pane));
@@ -1283,7 +1289,10 @@ pub const App = struct {
             .invalidate_lua_pane = @import("app/lua_panes.zig").invalidate,
             .title_lua_pane = @import("app/lua_panes.zig").title,
             .toggle_pane_maximized = lua_callbacks.luaTogglePaneMaximizedCallback,
+            .restore_pane_layout = lua_callbacks.luaRestorePaneLayoutCallback,
             .set_pane_visible = lua_callbacks.luaSetPaneVisibleCallback,
+            .set_pane_minimized = lua_callbacks.luaSetPaneMinimizedCallback,
+            .toggle_pane_minimized = lua_callbacks.luaTogglePaneMinimizedCallback,
             .dock_pane = lua_callbacks.luaDockPaneCallback,
             .undock_pane = lua_callbacks.luaUndockPaneCallback,
             .get_dock_pane_count = lua_callbacks.luaGetDockPaneCountCallback,
@@ -1373,8 +1382,10 @@ pub const App = struct {
             .set_bar_cache_state = lua_callbacks.luaSetBarCacheStateCallback,
             .request_layout_refresh = lua_callbacks.luaRequestLayoutRefreshCallback,
             .request_redraw = lua_callbacks.luaRequestRedrawCallback,
+            .play_activity_sound = lua_callbacks.luaPlayActivitySoundCallback,
             .request_window_minimize = lua_callbacks.luaRequestWindowMinimizeCallback,
             .request_window_toggle_maximize = lua_callbacks.luaRequestWindowToggleMaximizeCallback,
+            .window_is_maximized = lua_callbacks.luaWindowIsMaximizedCallback,
             .request_window_close = lua_callbacks.luaRequestWindowCloseCallback,
             .copy_selection = lua_callbacks.luaCopySelectionCallback,
             .clipboard_write = lua_callbacks.luaClipboardWriteCallback,
@@ -1399,6 +1410,7 @@ pub const App = struct {
             .copy_mode_search_prev = lua_callbacks.luaCopyModeSearchPrevCallback,
             .terminal_find = lua_callbacks.luaTerminalFindCallback,
             .quick_select_start = lua_callbacks.luaQuickSelectStartCallback,
+            .select_minimized_pane = lua_callbacks.luaSelectMinimizedPaneCallback,
         });
     }
 
@@ -1555,6 +1567,14 @@ pub const App = struct {
         self.leader_visual_expires_at_ns = @as(i128, expires_at_ms) * std.time.ns_per_ms;
     }
 
+    pub fn setWindowMaximized(self: *App, maximized: bool) void {
+        if (self.window_maximized == maximized) return;
+        self.window_maximized = maximized;
+        self.topbar_cache_dirty = true;
+        self.emitLuaBuiltInEvent("topbar:invalidate", .none);
+        self.requestRedraw();
+    }
+
     pub fn setBarCacheState(self: *App, surface: BarSurface, dirty: bool, expires_at_ms: i64, visible: bool) void {
         const expires_at_ns: i128 = if (expires_at_ms > 0) @as(i128, expires_at_ms) * std.time.ns_per_ms else 0;
         const was_visible = switch (surface) {
@@ -1622,18 +1642,19 @@ pub const App = struct {
     }
 
     pub fn setCellSize(self: *App, cell_w: u32, cell_h: u32) void {
+        self.setCellSizes(cell_w, cell_h, cell_w, cell_h);
+    }
+
+    pub fn setCellSizes(self: *App, cell_w: u32, cell_h: u32, ui_cell_w: u32, ui_cell_h: u32) void {
         self.cell_width_px = @max(1, cell_w);
         self.cell_height_px = @max(1, cell_h);
-        if (self.ghostty) |*runtime| self.resizeAllPanes(runtime, self.config.window_width, self.config.window_height, true, false, false);
-        std.log.info("app: cell_size updated cell={d}x{d}", .{ self.cell_width_px, self.cell_height_px });
+        self.ui_cell_width_px = @max(1, ui_cell_w);
+        self.ui_cell_height_px = @max(1, ui_cell_h);
+        if (self.ghostty) |*runtime| self.resizeAllPanes(runtime, self.config.window_width, self.config.window_height, true, false);
+        std.log.info("app: cell_size updated cell={d}x{d} ui_cell={d}x{d}", .{ self.cell_width_px, self.cell_height_px, self.ui_cell_width_px, self.ui_cell_height_px });
     }
 
     pub fn resize(self: *App, pixel_width: u32, pixel_height: u32) void {
-        const prev_window_width = self.config.window_width;
-        const prev_window_height = self.config.window_height;
-        const prev_cols = self.config.cols;
-        const prev_rows = self.config.rows;
-
         self.config.window_width = pixel_width;
         self.config.window_height = pixel_height;
 
@@ -1661,18 +1682,12 @@ pub const App = struct {
         self.config.cols = @max(1, @as(u16, @intCast(inner_width / @max(@as(u32, 1), self.cell_width_px))));
         self.config.rows = @max(1, @as(u16, @intCast(inner_height / @max(@as(u32, 1), self.cell_height_px))));
 
-        const grid_unchanged = self.config.cols == prev_cols and self.config.rows == prev_rows;
-        const size_unchanged = pixel_width == prev_window_width and pixel_height == prev_window_height;
-
         if (self.ghostty) |*runtime| {
-            // A same-grid resize should stay a pure layout/cache refresh.
-            // Forcing a PTY/ghostty resize in this case sends an unnecessary
-            // SIGWINCH/reflow, which is what causes shell-mode content to come
-            // back looking as if `clear` had run after minimize/restore.
-            self.resizeAllPanes(runtime, pixel_width, pixel_height, false, grid_unchanged, false);
+            // Split panes and docks can cross a cell boundary even when the
+            // whole window doesn't. Each terminal skips its own unchanged size.
+            self.resizeAllPanes(runtime, pixel_width, pixel_height, false, false);
         }
 
-        _ = size_unchanged;
         std.log.info("app: resized window={d}x{d} grid={d}x{d} cell={d}x{d}", .{ pixel_width, pixel_height, self.config.cols, self.config.rows, self.cell_width_px, self.cell_height_px });
         self.emitLuaBuiltInEvent("window:resized", .{ .window_size = .{
             .rows = self.config.rows,
@@ -1705,25 +1720,27 @@ pub const App = struct {
     }
 
     pub fn requestLayoutRefresh(self: *App) void {
-        self.markActiveSessionLayoutDirty();
-        self.pending_layout_resize = true;
-        self.pending_layout_skip_unchanged_pty = true;
-        self.last_resize_activity_ns = io.nanoTimestamp();
-        self.layout_generation +%= 1;
-        if (self.layout_generation == 0) self.layout_generation = 1;
-        self.hover_probe_dirty = true;
-        self.invalidateCachedBarLayouts();
-        self.signalWake();
+        self.requestLayoutResize(false);
     }
 
     /// Repaint-only request: marks the next frame visually active and wakes the
     /// loop, without touching pane geometry or bar layout caches.
+    pub fn playAudioCue(self: *App, cue: @import("app/audio_cues_windows.zig").Cue, sound_path: ?[]const u8) void {
+        if (builtin.os.tag != .windows or self.pending_quit) return;
+        const now_ns = io.nanoTimestamp();
+        if (self.next_audio_cue_ns) |deadline| {
+            if (now_ns < deadline) return;
+        }
+        self.next_audio_cue_ns = now_ns + 350 * std.time.ns_per_ms;
+        @import("app/audio_cues_windows.zig").play(cue, sound_path);
+    }
+
     pub fn requestRedraw(self: *App) void {
         self.last_visual_activity_ns = io.nanoTimestamp();
         self.signalWake();
     }
 
-    fn markActiveSessionLayoutDirty(self: *App) void {
+    pub fn markActiveSessionLayoutDirty(self: *App) void {
         if (self.session_layout_suppressed) return;
         const mux = if (self.mux) |*value| value else return;
         if (mux.session_workspace_count == 0) return;
@@ -2140,19 +2157,31 @@ pub const App = struct {
         return null;
     }
 
-    /// Hit-test the divider seams of the active tab's split tree.
+    /// Hit-test the active tab's tiled and floating dividers, and dock dividers.
     /// `radius` is the pixel slop on each side of the 2px seam line.
     /// Returns the matching DividerHit (node + its bounds) or null.
     pub fn hitTestDividerAt(self: *App, x: f32, y: f32, radius: f32) ?DividerHit {
-        if (self.hitTestPane(x, y)) |hit| {
-            if (hit.pane.is_floating) return null;
-        }
         const mux = if (self.mux) |*m| m else return null;
+        var buf: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
+        const leaves = self.computeActiveLayout(&buf);
+        var i = leaves.len;
+        while (i > 0) {
+            i -= 1;
+            const leaf = leaves[i];
+            const bounds = if (leaf.floating_frame) |frame| frame.bounds else leaf.bounds;
+            if (x < @as(f32, @floatFromInt(bounds.x)) or x >= @as(f32, @floatFromInt(bounds.x + bounds.width)) or
+                y < @as(f32, @floatFromInt(bounds.y)) or y >= @as(f32, @floatFromInt(bounds.y + bounds.height))) continue;
+            if (leaf.floating_frame) |frame| {
+                return @import("mux/layout.zig").hitTestVisibleDivider(frame.root, bounds, x, y, radius, self.cell_width_px, self.cell_height_px, true);
+            }
+            if (leaf.pane.is_floating) return null;
+            break;
+        }
         if (mux.hitTestDockDivider(self.contentBounds(), x, y, radius, self.cell_width_px, self.cell_height_px)) |hit| return hit;
         const tab = mux.activeTab() orelse return null;
         const root = tab.root_split orelse return null;
         const bounds = self.activeLayoutBounds();
-        return hitTestDivider(root, bounds, x, y, radius);
+        return hitTestDivider(root, bounds, x, y, radius, self.cell_width_px, self.cell_height_px);
     }
 
     /// Returns true if `node` is still a valid node in the active tab's split
@@ -2163,8 +2192,11 @@ pub const App = struct {
         const mux = if (self.mux) |*m| m else return false;
         if (mux.dockContainsNode(node)) return true;
         const tab = mux.activeTab() orelse return false;
-        const root = tab.root_split orelse return false;
-        return nodeIsInTree(root, node);
+        if (tab.root_split) |root| if (nodeIsInTree(root, node)) return true;
+        for (tab.floating_splits.items) |root| {
+            if (nodeIsInTree(root, node)) return true;
+        }
+        return false;
     }
 
     /// Directly set the ratio of a split node and schedule a layout re-flow.
@@ -2243,6 +2275,8 @@ pub const App = struct {
         const old_window_height = self.config.window_height;
         const old_cell_width = self.cell_width_px;
         const old_cell_height = self.cell_height_px;
+        const old_ui_cell_width = self.ui_cell_width_px;
+        const old_ui_cell_height = self.ui_cell_height_px;
 
         self.config.deinit();
         self.config = Config.init(self.allocator);
@@ -2266,6 +2300,8 @@ pub const App = struct {
         if (old_window_height != 0) self.config.window_height = old_window_height;
         self.cell_width_px = @max(1, old_cell_width);
         self.cell_height_px = @max(1, old_cell_height);
+        self.ui_cell_width_px = @max(1, old_ui_cell_width);
+        self.ui_cell_height_px = @max(1, old_ui_cell_height);
 
         if (self.ghostty) |*runtime| {
             if (self.mux) |*mux| {
@@ -2363,7 +2399,7 @@ pub const App = struct {
 
     /// Height of the title strip above each docked pane; 0 when disabled.
     pub fn dockHeaderHeight(self: *const App) u32 {
-        return if (self.config.dock_header.enabled) self.cell_height_px else 0;
+        return if (self.config.dock_header.enabled) self.ui_cell_height_px else 0;
     }
 
     /// The active tab's region: the content area minus the visible docks.
@@ -2416,8 +2452,8 @@ pub const App = struct {
     pub fn sidebarReservedWidthPx(self: *App, sidebar: SidebarLayout) u32 {
         if (!sidebar.reserve or sidebar.width_cols == 0) return 0;
         const cols_u32 = std.math.cast(u32, sidebar.width_cols) orelse std.math.maxInt(u32);
-        const base = cols_u32 * self.cell_width_px;
-        return @min(self.config.window_width, base + self.cell_width_px);
+        const base = cols_u32 * self.ui_cell_width_px;
+        return @min(self.config.window_width, base + self.ui_cell_width_px);
     }
 
     pub fn activeTitle(self: *App) []const u8 {
@@ -2440,7 +2476,7 @@ pub const App = struct {
         if (!self.shouldShowTopBar()) return 0;
         if (self.topBarLayout()) |layout| return layout.height_px;
         if (self.config.top_bar_height > 0) return self.config.top_bar_height;
-        return (self.cell_height_px * 3 / 2 + 1) & ~@as(u32, 1);
+        return (self.ui_cell_height_px * 3 / 2 + 1) & ~@as(u32, 1);
     }
 
     pub fn shouldShowTopBar(self: *App) bool {
@@ -2634,15 +2670,13 @@ pub const App = struct {
         if (self.pending_drag_layout_resize) {
             self.pending_drag_layout_resize = false;
             if (self.ghostty) |*runtime| {
-                self.resizeAllPanes(runtime, self.config.window_width, self.config.window_height, false, true, false);
+                self.resizeAllPanes(runtime, self.config.window_width, self.config.window_height, false, true);
             }
         }
         if (!self.pending_layout_resize) return;
         const recreate_render_helpers = self.pending_layout_recreate_render_helpers;
-        const skip_unchanged_pty = self.pending_layout_skip_unchanged_pty;
         self.pending_layout_resize = false;
         self.pending_layout_recreate_render_helpers = false;
-        self.pending_layout_skip_unchanged_pty = false;
         if (self.pending_split_ratio_node) |node| {
             // Validate the cached node pointer is still in the active tree
             // before dereferencing it.  Tree mutations can free the node.
@@ -2669,7 +2703,7 @@ pub const App = struct {
             self.pending_post_split_snap = null;
         }
         if (self.ghostty) |*runtime| {
-            self.resizeAllPanes(runtime, self.config.window_width, self.config.window_height, recreate_render_helpers, false, skip_unchanged_pty);
+            self.resizeAllPanes(runtime, self.config.window_width, self.config.window_height, recreate_render_helpers, false);
         }
     }
 
@@ -2761,6 +2795,14 @@ pub const App = struct {
                 };
                 if (!pane_is_active) {
                     background_budget.consume(pty_bytes_read, io.nanoTimestamp() - poll_start_ns);
+                } else if (self.config.debug_overlay) {
+                    debug_timing.setActivePty(
+                        term.pendingPtyOutputBytes() +| term.boot_output.items.len +| term.pending_terminal_inject.items.len,
+                        pty_bytes_read,
+                        pty_budget_ns,
+                        io.nanoTimestamp() - poll_start_ns,
+                        recent_input or recent_resize,
+                    );
                 }
                 const sync_now_ns = io.nanoTimestamp();
                 if (term.clipboard_read.takePrompt()) |generation| {
@@ -2874,6 +2916,8 @@ pub const App = struct {
                 }
                 if (pane.bell_dirty) {
                     pane.bell_dirty = false;
+                    if (pane.bell_sound_pending and self.config.bell.audible) self.playAudioCue(.bell, self.config.bell.sound_path);
+                    pane.bell_sound_pending = false;
                     const now_bell_ns = io.nanoTimestamp();
                     if (self.config.bell.visual) {
                         pane.bell_active = true;
@@ -3110,7 +3154,7 @@ pub const App = struct {
         self.requestRedraw();
     }
 
-    fn resizeAllPanes(self: *App, runtime: *GhosttyRuntime, pixel_width: u32, pixel_height: u32, recreate_render_helpers: bool, skip_pty: bool, skip_unchanged_pty: bool) void {
+    fn resizeAllPanes(self: *App, runtime: *GhosttyRuntime, pixel_width: u32, pixel_height: u32, recreate_render_helpers: bool, skip_pty: bool) void {
         const mux = if (self.mux) |*m| m else return;
         const ws = mux.activeWorkspace() orelse return;
         const active_tab = ws.activeTab();
@@ -3158,8 +3202,7 @@ pub const App = struct {
                     leaf.pane.height_px = leaf.bounds.height;
                     leaf.pane.x_px = leaf.bounds.x;
                     leaf.pane.y_px = leaf.bounds.y;
-                    const pane_skip_pty = skip_pty or (skip_unchanged_pty and leaf.pane.cols == grid.cols and leaf.pane.rows == grid.rows);
-                    leaf.pane.resize(runtime, grid.cols, grid.rows, self.cell_width_px, self.cell_height_px, pane_skip_pty);
+                    leaf.pane.resize(runtime, grid.cols, grid.rows, self.cell_width_px, self.cell_height_px, skip_pty);
                     const actual_left = inner.x - leaf.bounds.x;
                     const actual_top = inner.y - leaf.bounds.y;
                     const actual_right = leaf.bounds.width - actual_left - inner.width;
@@ -3214,8 +3257,7 @@ pub const App = struct {
                     pane.height_px = pane_h;
                     pane.x_px = left_inset;
                     pane.y_px = tbh;
-                    const pane_skip_pty = skip_pty or (skip_unchanged_pty and pane.cols == cols and pane.rows == rows);
-                    pane.resize(runtime, cols, rows, self.cell_width_px, self.cell_height_px, pane_skip_pty);
+                    pane.resize(runtime, cols, rows, self.cell_width_px, self.cell_height_px, skip_pty);
                     const actual_left = inner.x - outer.x;
                     const actual_top = inner.y - outer.y;
                     const actual_right = outer.width - actual_left - inner.width;
@@ -3308,6 +3350,39 @@ test "initial pane callbacks retain the App-owned runtime after initialization r
     try std.testing.expectEqualStrings("/startup", pane.cwd);
     try std.testing.expect(pane.content.terminal.synchronized_output_active);
     try std.testing.expectEqual(@as(u16, 1), runtime.cursorPos(pane.content.terminal.render_state).?.x);
+}
+
+test "window resize updates a split PTY even when the full window grid is unchanged" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    const posix_c = @import("posix_c");
+    const a = std.testing.allocator;
+    const app = try a.create(App);
+    defer a.destroy(app);
+    app.* = App.init(a);
+    defer app.deinit();
+    app.config.shell = try a.dupe(u8, "/bin/sh");
+    app.config.scrollbar.enabled = false;
+    app.config.terminal_padding = .{};
+    app.setCellSize(8, 16);
+    const runtime = try app.initTerminalRuntime();
+    app.mux = Mux.init(a);
+    const mux = &app.mux.?;
+    const callbacks = terminal_callbacks.terminalCallbacks();
+    try mux.bootstrapSingle(runtime, callbacks, app.config, 8, 16, 800, 600);
+    const right = try mux.splitActivePane(runtime, callbacks, app.config, 8, 16, 800, 600, .vertical, 0.5, null, null, false, null);
+    app.resize(800, 600);
+    const window_cols = app.config.cols;
+    const right_cols = right.cols;
+    const fd = right.content.terminal.pty.?.native.fd;
+
+    // The split consumes one pixel for its divider. The right pane can
+    // gain a column while the whole window still fits exactly 100 columns.
+    app.resize(801, 600);
+    try std.testing.expectEqual(window_cols, app.config.cols);
+    try std.testing.expectEqual(right_cols + 1, right.cols);
+    var size = std.mem.zeroes(posix_c.struct_winsize);
+    try std.testing.expectEqual(@as(c_int, 0), posix_c.ioctl(fd, posix_c.TIOCGWINSZ, &size));
+    try std.testing.expectEqual(right.cols, size.ws_col);
 }
 
 test "closePaneById synchronizes surviving focus without accessing the destroyed pane" {
@@ -3766,10 +3841,19 @@ test "Lua panes survive app ticks and terminal-only input without terminal handl
     app.syncActivePaneChange(pane, second);
     app.requestLayoutResize(false);
     try app.tick();
-    try std.testing.expect(mux.setPaneFloating(second, true));
-    app.requestLayoutResize(false);
+
+    lua_callbacks.luaSetPaneFloatingCallback(app, second.id, null);
     try app.tick();
-    try std.testing.expect(mux.setPaneFloating(second, false));
+    try std.testing.expect(second.is_floating);
+    // Both pending toggles must see the result of the previous operation.
+    lua_callbacks.luaSetPaneFloatingCallback(app, second.id, null);
+    lua_callbacks.luaSetPaneFloatingCallback(app, second.id, null);
+    try app.tick();
+    try std.testing.expect(second.is_floating);
+    lua_callbacks.luaSetPaneFloatingCallback(app, second.id, null);
+    try app.tick();
+    try std.testing.expect(!second.is_floating);
+
     _ = tab.setPaneMaximized(second, true, false);
     app.requestLayoutResize(false);
     try app.tick();

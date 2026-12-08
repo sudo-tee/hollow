@@ -45,12 +45,25 @@ pub const Header = struct {
 pub const PathStyle = enum { posix, wsl };
 
 pub const EnvVar = struct { key: []const u8, value: []const u8 };
+pub const CellSize = struct {
+    width: u16,
+    height: u16,
+
+    pub fn fromPixels(width: u32, height: u32) ?CellSize {
+        if (width == 0 or height == 0) return null;
+        return .{
+            .width = std.math.cast(u16, width) orelse return null,
+            .height = std.math.cast(u16, height) orelse return null,
+        };
+    }
+};
 
 /// JSON payload of the spawn frame. An empty argv selects the user's login
 /// shell. `path_style = .wsl` converts Windows cwd/path-like env values.
 pub const Spawn = struct {
     cols: u16 = 80,
     rows: u16 = 24,
+    cell_size: ?CellSize = null,
     cwd: ?[]const u8 = null,
     argv: []const []const u8 = &.{},
     env: []const EnvVar = &.{},
@@ -109,6 +122,24 @@ pub fn decodeResize(payload: []const u8) !struct { cols: u16, rows: u16 } {
     const rows = std.mem.readInt(u16, payload[2..4], .little);
     if (cols == 0 or rows == 0) return error.InvalidResize;
     return .{ .cols = cols, .rows = rows };
+}
+
+pub const Resize = struct { cols: u16, rows: u16, cell_size: ?CellSize = null };
+
+/// Grid size followed by the cell size in pixels.
+pub fn encodePixelResize(cols: u16, rows: u16, cell_size: CellSize) [8]u8 {
+    return encodeResize(cols, rows) ++ encodeResize(cell_size.width, cell_size.height);
+}
+
+/// Accepts both `encodeResize` and `encodePixelResize` payloads.
+pub fn decodePixelResize(bytes: []const u8) !Resize {
+    if (bytes.len != 4 and bytes.len != 8) return error.InvalidResize;
+    const grid = try decodeResize(bytes[0..4]);
+    const cell_size: ?CellSize = if (bytes.len == 8) blk: {
+        const pixels = try decodeResize(bytes[4..8]);
+        break :blk .{ .width = pixels.cols, .height = pixels.rows };
+    } else null;
+    return .{ .cols = grid.cols, .rows = grid.rows, .cell_size = cell_size };
 }
 
 /// Incremental frame splitter over an arbitrary byte stream.

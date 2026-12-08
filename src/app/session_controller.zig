@@ -441,7 +441,7 @@ pub fn confirmBlockedPaste(self: *App, pane_id: usize, generation: usize, allow:
 }
 
 fn paneVisible(self: *App, pane: *Pane) bool {
-    if (pane.is_hidden) return false;
+    if (pane.is_hidden or pane.floating_minimized) return false;
     const mux = if (self.mux) |*value| value else return self.activePane() == pane;
     return mux.activeTabContainsPane(pane) or mux.dockIsShown(pane);
 }
@@ -1084,7 +1084,10 @@ pub fn splitPaneTarget(self: *App, target: ?usize, direction: SplitDirection, ra
         }
         break :blk self.activeLayoutBounds();
     };
-    const snapped_ratio = if (edge != null) std.math.clamp(ratio, 0.05, 0.95) else snapSplitRatio(self, ratio, direction, split_bounds);
+    const snapped_ratio = if (edge != null or (source.is_floating and !floating))
+        std.math.clamp(ratio, 0.05, 0.95)
+    else
+        snapSplitRatio(self, ratio, direction, split_bounds);
     if (mux.activeWorkspace()) |workspace| if (workspace.session_controller != null) {
         if (dock) |scope| {
             // An ordinary domain's pane cannot join the session; a global
@@ -1134,7 +1137,7 @@ pub fn splitPaneTarget(self: *App, target: ?usize, direction: SplitDirection, ra
         if (self.lua) |*lua| lua.invokeOperationCallback(callback_ref, false, .none);
         return;
     };
-    if (!floating and edge == null) {
+    if (!floating and edge == null and !source.is_floating) {
         if (if (target != null) source else previous) |prev| {
             if (mux.splitContainingPane(prev, direction)) |node| {
                 self.pending_post_split_snap = .{
@@ -1246,6 +1249,14 @@ pub fn togglePaneMaximizedById(self: *App, pane_id: usize, show_background: bool
     }
 }
 
+pub fn restorePaneLayoutById(self: *App, pane_id: usize) void {
+    const pane = self.findPaneById(pane_id) orelse return;
+    const mux = if (self.mux) |*value| value else return;
+    if (!mux.restorePaneLayout(pane)) return;
+    self.requestLayoutResize(false);
+    self.emitLuaBuiltInEvent("term:pane_layout_changed", .{ .pane_layout_changed = .{ .pane_id = pane_id } });
+}
+
 /// Hide/show a pane without closing its PTY or releasing its mux session.
 pub fn setPaneVisibleById(self: *App, pane_id: usize, visible: bool) void {
     const pane = self.findPaneById(pane_id) orelse return;
@@ -1324,6 +1335,85 @@ pub fn setFloatingPaneBoundsById(self: *App, pane_id: usize, x: f32, y: f32, wid
     }
 }
 
+pub fn closeMinimizedFrame(self: *App, pane_id: usize) void {
+    const mux = if (self.mux) |*value| value else return;
+    const pane = self.findPaneById(pane_id) orelse return;
+    const tab = mux.tabContainingPane(pane) orelse return;
+    if (!tab.floatingPillPane(pane)) return;
+    if (tab.floatingSplitRoot(pane)) |root| {
+        // Closing a leaf mutates the tree, so take the IDs before the first close.
+        var ids: [MAX_LAYOUT_LEAVES]usize = undefined;
+        var len: usize = 0;
+        var leaves = Tab.LeafIterator.init(root);
+        while (leaves.next()) |leaf| : (len += 1) ids[len] = leaf.pane.id;
+        for (ids[0..len]) |id| closePaneById(self, id);
+    } else {
+        closePaneById(self, pane_id);
+    }
+}
+
+pub fn toggleFloatingMinimized(self: *App) void {
+    const mux = if (self.mux) |*value| value else return;
+    const tab = mux.activeTab() orelse return;
+    const active = mux.activePane();
+    const pill = tab.latestFloatingPill();
+    const return_target = tab.minimize_toggle_return;
+    tab.minimize_toggle_return = null;
+
+    if (active) |pane| {
+        if (pane.is_floating and !pane.is_hidden and !pane.floating_minimized) {
+            // A second press should undo the minimize even if focus fell to another float.
+            const pill_order = if (pill) |minimized| minimized.floating_minimize_order else 0;
+            const restore = if (return_target) |target|
+                pane.id == target.fallback_pane_id and pill_order == target.order
+            else
+                false;
+            if (!restore) {
+                setFloatingMinimizedById(self, pane.id, true);
+                if (mux.activePane()) |fallback| {
+                    if (fallback.is_floating and !fallback.floating_minimized) {
+                        tab.minimize_toggle_return = .{
+                            .order = tab.next_minimize_order,
+                            .fallback_pane_id = fallback.id,
+                        };
+                    }
+                }
+                return;
+            }
+        }
+    }
+    if (pill) |minimized| {
+        self.floating_pill_selection = null;
+        setFloatingMinimizedById(self, minimized.id, false);
+    }
+}
+
+pub fn setFloatingMinimizedById(self: *App, pane_id: usize, minimized: bool) void {
+    const mux = if (self.mux) |*value| value else return;
+    const pane = self.findPaneById(pane_id) orelse return;
+    const tab = mux.tabContainingPane(pane) orelse return;
+    const previous = mux.activePane();
+    if (!tab.setFloatingMinimized(pane, minimized)) return;
+    if (!minimized and mux.activeTab() == tab) mux.focusTab();
+    self.markSessionLayoutsDirty();
+    const current = mux.activePane();
+    self.syncActivePaneChange(previous, current);
+    if (previous != current) {
+        self.refreshActivePaneDisplay();
+        if (current) |active| self.emitLuaBuiltInEvent("term:pane_focused", .{ .pane_id = active.id });
+    }
+    self.requestLayoutResize(false);
+    self.emitLuaBuiltInEvent("term:pane_layout_changed", .{ .pane_layout_changed = .{ .pane_id = pane_id } });
+}
+
+pub fn setFloatingPillPosition(self: *App, pane: *Pane, position: Pane.PillPosition) void {
+    const mux = if (self.mux) |*value| value else return;
+    const tab = mux.activeTab() orelse return;
+    if (!mux.activeTabContainsPane(pane) or !tab.setFloatingPillPosition(pane, position)) return;
+    self.markActiveSessionLayoutDirty();
+    self.requestRedraw();
+}
+
 pub fn movePaneById(self: *App, pane_id: usize, direction: FocusDirection, amount: f32) void {
     const pane = self.findPaneById(pane_id) orelse return;
     if (self.mux) |*mux| {
@@ -1340,11 +1430,22 @@ pub fn movePaneById(self: *App, pane_id: usize, direction: FocusDirection, amoun
 }
 
 pub fn focusPane(self: *App, direction: FocusDirection) void {
+    if (self.floating_pill_selection != null) {
+        if (self.focus_floating_pill) |focus| {
+            if (focus(self, direction)) return;
+        }
+    }
     if (self.mux) |*mux| {
         const previous = mux.activePane();
         mux.focusPaneInDirection(direction, self.config.window_width, self.config.window_height);
-        self.syncActivePaneChange(previous, mux.activePane());
-        if (mux.activePane()) |pane| {
+        const current = mux.activePane();
+        if (current == previous) {
+            if (self.focus_floating_pill) |focus| {
+                if (focus(self, direction)) return;
+            }
+        }
+        self.syncActivePaneChange(previous, current);
+        if (current) |pane| {
             if (previous != pane) self.emitLuaBuiltInEvent("term:pane_focused", .{ .pane_id = pane.id });
         }
     }
@@ -1354,8 +1455,9 @@ pub fn focusPane(self: *App, direction: FocusDirection) void {
 // Workspace metadata operations
 // ============================================================
 
-pub fn setWorkspaceName(self: *App, name: []const u8) void {
-    const ws = self.activeWorkspace() orelse return;
+pub fn setWorkspaceName(self: *App, name: []const u8, workspace_id: ?usize) void {
+    const mux = if (self.mux) |*value| value else return;
+    const ws = if (workspace_id) |id| mux.workspaceById(id) orelse return else mux.activeWorkspace() orelse return;
     ws.setName(name) catch |err| {
         std.log.err("app: setWorkspaceName failed: {s}", .{@errorName(err)});
         return;
@@ -1365,7 +1467,9 @@ pub fn setWorkspaceName(self: *App, name: []const u8) void {
         controller.layout_due_ns = io.nanoTimestamp() + 100 * std.time.ns_per_ms;
         self.signalWake();
     }
-    if (self.mux) |*mux| self.emitLuaBuiltInEvent("workspace:changed", .{ .workspace_index = mux.activeWorkspaceIndex() });
+    if (std.mem.indexOfScalar(*Workspace, mux.workspaces.items, ws)) |index| {
+        self.emitLuaBuiltInEvent("workspace:changed", .{ .workspace_index = index });
+    }
 }
 
 pub fn setWorkspaceDefaultCwd(self: *App, cwd: []const u8) void {
@@ -1504,6 +1608,85 @@ fn wrapCommandForCloseOnExit(self: *App, pane: *Pane, command: []const u8) ![]u8
     }
 
     return std.fmt.allocPrint(self.allocator, "{s}; exit", .{trimmed});
+}
+
+test "minimize toggle restores the last frame even when another float took focus" {
+    const allocator = std.testing.allocator;
+    const app = try allocator.create(App);
+    defer allocator.destroy(app);
+    app.* = App.init(allocator);
+    defer app.deinit();
+    app.ghostty = try GhosttyRuntime.init(allocator, null);
+    const runtime = &app.ghostty.?;
+    app.mux = Mux.init(allocator);
+    const mux = &app.mux.?;
+    const workspace = try allocator.create(Workspace);
+    workspace.* = Workspace.init(allocator, 1);
+    try mux.workspaces.append(allocator, workspace);
+    mux.active_workspace = workspace;
+    const tab = try workspace.newTab(2, false);
+
+    for (3..5) |id| {
+        const pane = try allocator.create(Pane);
+        errdefer allocator.destroy(pane);
+        pane.* = Pane.init(allocator);
+        pane.id = id;
+        const term = pane.asTerminal().?;
+        term.terminal = try runtime.createTerminal(80, 24, 0);
+        errdefer pane.deinit(runtime);
+        try tab.appendPane(pane);
+    }
+    const fallback = tab.panes.items[0];
+    const target = tab.panes.items[1];
+    try std.testing.expect(tab.setPaneFloating(fallback, true));
+    try std.testing.expect(tab.setPaneFloating(target, true));
+
+    toggleFloatingMinimized(app);
+    try std.testing.expect(target.floating_minimized);
+    try std.testing.expectEqual(fallback, mux.activePane().?);
+
+    toggleFloatingMinimized(app);
+    try std.testing.expect(!target.floating_minimized and !fallback.floating_minimized);
+    try std.testing.expectEqual(target, mux.activePane().?);
+}
+
+test "closing a minimized frame closes every leaf and preserves other panes" {
+    const allocator = std.testing.allocator;
+    const app = try allocator.create(App);
+    defer allocator.destroy(app);
+    app.* = App.init(allocator);
+    defer app.deinit();
+    app.ghostty = try GhosttyRuntime.init(allocator, null);
+    const runtime = &app.ghostty.?;
+    app.mux = Mux.init(allocator);
+    const mux = &app.mux.?;
+    const workspace = try allocator.create(Workspace);
+    workspace.* = Workspace.init(allocator, 1);
+    try mux.workspaces.append(allocator, workspace);
+    mux.active_workspace = workspace;
+    const tab = try workspace.newTab(2, false);
+    for (3..6) |id| {
+        const pane = try allocator.create(Pane);
+        errdefer allocator.destroy(pane);
+        pane.* = Pane.init(allocator);
+        pane.id = id;
+        pane.asTerminal().?.terminal = try runtime.createTerminal(80, 24, 0);
+        errdefer pane.deinit(runtime);
+        if (id == 3) {
+            try tab.appendPane(pane);
+        } else {
+            try mux.splitActivePaneWith(pane, .vertical, 0.5, id == 4);
+        }
+    }
+    const tiled, const floating, const child = tab.panes.items[0..3].*;
+    const floating_id = floating.id;
+    const child_id = child.id;
+
+    setFloatingMinimizedById(app, floating_id, true);
+    closeMinimizedFrame(app, floating_id);
+    try std.testing.expect(app.findPaneById(floating_id) == null);
+    try std.testing.expect(app.findPaneById(child_id) == null);
+    try std.testing.expectEqual(tiled, mux.activePane().?);
 }
 
 test "paste capture clears borrowed output on success and unsafe rejection" {

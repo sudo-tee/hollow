@@ -24,7 +24,7 @@ describe("activity center", function()
         local item = payload.id:match("^activity:dismiss:(.+)$")
         if item then
           for _, child in ipairs(clay.children(hollow.ui, ":activity:item:" .. item)) do
-            if child.label == "×" then
+            if child.label == require("hollow.ui.icons").close then
               node = child
             end
           end
@@ -44,7 +44,7 @@ describe("activity center", function()
     )
   end
 
-  local function report(state, progress)
+  local function report(state, progress, kind)
     status[1] = {
       id = "build",
       state = state,
@@ -52,6 +52,7 @@ describe("activity center", function()
       title = "Build",
       message = "Building project",
       progress = progress,
+      kind = kind,
     }
     emit("term:program_status_changed")
   end
@@ -85,6 +86,72 @@ describe("activity center", function()
     assert.equals(1, #hollow.activity.list({ view = "history" }))
     assert.equals("finished", hollow.activity.list({ view = "history" })[1].message)
     assert.equals("󰂜", require("hollow.ui.widgets.attention").topbar_button().render().text)
+  end)
+
+  it("plays optional cues only for new background notifications and status transitions", function()
+    local cues = 0
+    host.play_activity_sound = function()
+      cues = cues + 1
+    end
+
+    emit("window:blurred", {})
+    notify("silent by default")
+    assert.equals(0, cues)
+
+    hollow.activity.setup({ audible = true })
+    emit("window:focused", {})
+    notify("focused notification")
+    assert.equals(0, cues)
+
+    emit("window:blurred", {})
+    notify("background notification", "build")
+    notify("updated notification", "build")
+    emit("term:bell")
+    report("working", 25)
+    report("working", 50)
+    assert.equals(1, cues)
+
+    report("blocked")
+    report("blocked")
+    assert.equals(2, cues)
+    report("done")
+    report("error")
+    assert.equals(4, cues)
+
+    status[1].id = "restored"
+    emit("config:reloaded", {})
+    assert.equals(4, cues)
+  end)
+
+  it("selects distinct activity cues and prefers per-event WAV paths", function()
+    local played
+    host.play_activity_sound = function(cue, path)
+      played = { cue, path }
+    end
+    emit("window:blurred", {})
+
+    hollow.activity.setup({
+      audible = true,
+      sound = "legacy.wav",
+      sound_path = "fallback.wav",
+      sound_paths = { question = "question.wav", error = "error.wav" },
+    })
+    notify("new notification")
+    assert.same({ "notification", "fallback.wav" }, played)
+    report("blocked", nil, "permission")
+    assert.same({ "blocked", "fallback.wav" }, played)
+    report("blocked", nil, "question")
+    assert.same({ "question", "question.wav" }, played)
+    report("error")
+    assert.same({ "error", "error.wav" }, played)
+
+    hollow.activity.setup({ audible = true })
+    report("done")
+    assert.same({ "done" }, played)
+
+    hollow.activity.setup({ audible = true, sound = "legacy.wav" })
+    report("error")
+    assert.same({ "error", "legacy.wav" }, played)
   end)
 
   it("uses padded headers and rounded row highlights in both views", function()
@@ -857,6 +924,8 @@ describe("activity center", function()
     env.get_key_handler()("d", 0)
     assert.equals(0, hollow.activity.summary().count)
     assert.is_nil(text():find("needle", 1, true))
+    notify("unrelated", "other")
+    hollow.activity.dismiss_all()
     env.get_key_handler()("tab", 0)
     assert.is_truthy(text():find("needle", 1, true))
     env.get_key_handler()("slash", 0)
@@ -864,6 +933,19 @@ describe("activity center", function()
     assert.is_nil(text():find("needle", 1, true))
     env.get_key_handler()("escape", 0)
     assert.is_truthy(text():find("needle", 1, true))
+
+    -- A layout can type slash from a different physical key.
+    host.clipboard_read = function()
+      return "NEEDLE"
+    end
+    env.get_key_handler()("digit_7", 1, "/")
+    assert.is_not_nil(clay.text_node(hollow.ui, "/ "))
+    env.get_key_handler()("v", 2)
+    assert.is_not_nil(clay.text_node(hollow.ui, "NEEDLE"))
+    assert.is_truthy(text():find("needle", 1, true))
+    assert.is_nil(text():find("unrelated", 1, true))
+    env.get_key_handler()("enter", 0)
+    assert.equals(101, env.recorded.focus_pane_by_id)
   end)
 
   it("highlights only the active view with a filled pill across key and mouse switches", function()
@@ -1007,7 +1089,7 @@ describe("activity center", function()
     local id = "activity:dismiss:" .. hollow.activity.list()[1].id
     hollow.ui.activity.open({ theme = { hover_fg = "#abcdef", hover_bg = "#123456" } })
     local function button()
-      return assert(clay.label(hollow.ui, "×"))
+      return assert(clay.label(hollow.ui, require("hollow.ui.icons").close))
     end
     assert.same({ left = 4, right = 4, top = 0, bottom = 0 }, button().padding)
     assert.is_nil(button().bg)

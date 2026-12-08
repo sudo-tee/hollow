@@ -173,7 +173,8 @@ describe("UI bars test suite", function()
       })
       assert.equals("", button("split-down-button").text)
       assert.equals("", button("window-minimize-button").text)
-      assert.equals("□", button("window-maximize-button").text)
+      assert.equals("", button("window-maximize-button").text)
+      assert.equals("maximize", button("window-maximize-button").window_action)
       assert.equals("Close", button("close-test").text)
       assert.equals(4, button("window-minimize-button").style.margin.left)
       assert.equals(4, button("window-maximize-button").style.margin.left)
@@ -266,15 +267,14 @@ describe("UI bars test suite", function()
         local tooltip = hollow.ui._topbar_tooltip()
         assert.equals("split-down-button", tooltip.id)
         assert.equals("Split down", tooltip.text)
-        assert.equals("<C-S-x>", tooltip.shortcut)
-        assert.equals(
-          require("hollow.ui.shared").palette("select").panel_border,
-          tooltip.shortcut_fg
-        )
+        assert.equals("Ctrl+Shift+x", tooltip.shortcut)
+        local palette = require("hollow.ui.shared").palette("overlay")
+        assert.equals(palette.muted, tooltip.shortcut_fg)
+        assert.equals(palette.hover_bg, tooltip.shortcut_bg)
 
         hollow.keymap.del("<C-S-x>")
         hollow.keymap.set("<A-x>", "split_horizontal")
-        assert.equals("<A-x>", hollow.ui._topbar_tooltip().shortcut)
+        assert.equals("Alt+x", hollow.ui._topbar_tooltip().shortcut)
         hollow.keymap.del("<A-x>")
         hollow._emit_builtin_event("topbar:leave", {})
         assert.is_nil(hollow.ui._topbar_tooltip())
@@ -303,6 +303,78 @@ describe("UI bars test suite", function()
         })
       end
     )
+
+    it(
+      "switches maximize/restore icons and suppresses default tooltip for Windows Snap Layouts",
+      function()
+        local function button(id)
+          for _, item in ipairs(hollow.ui._topbar_state().items) do
+            if item.id == id then
+              return item
+            end
+          end
+        end
+
+        local maximized = false
+        local prev_is_maximized = host_api.window_is_maximized
+        local prev_is_windows = hollow.platform.is_windows
+        local prev_titlebar = hollow.config.get("window_titlebar_show")
+        host_api.window_is_maximized = function()
+          return maximized
+        end
+
+        hollow.platform.is_windows = false
+        hollow.config.set({ window_titlebar_show = false })
+        hollow.ui.topbar.configure({ maximize = true })
+
+        assert.equals("", button("window-maximize-button").text)
+        assert.equals("maximize", button("window-maximize-button").window_action)
+        hollow._emit_builtin_event("topbar:hover", { id = "window-maximize-button" })
+        env.flush_deferred()
+        assert.equals("Maximize window", hollow.ui._topbar_tooltip().text)
+
+        maximized = true
+        hollow._emit_builtin_event("topbar:invalidate", {})
+        assert.equals("", button("window-maximize-button").text)
+        assert.equals("Restore window", hollow.ui._topbar_tooltip().text)
+
+        hollow.ui.topbar.configure({ maximize = { text = "Max", restore_text = "Res" } })
+        assert.equals("Res", button("window-maximize-button").text)
+        maximized = false
+        hollow._emit_builtin_event("topbar:invalidate", {})
+        assert.equals("Max", button("window-maximize-button").text)
+
+        hollow.ui.topbar.configure({ maximize = false })
+        hollow.ui.topbar.configure({ maximize = { text = "OnlyText" } })
+        maximized = true
+        hollow._emit_builtin_event("topbar:invalidate", {})
+        assert.equals("OnlyText", button("window-maximize-button").text)
+
+        -- On Windows with custom chrome, the native Snap Layouts flyout replaces the default tooltip.
+        hollow._emit_builtin_event("topbar:leave", {})
+        hollow.platform.is_windows = true
+        hollow.config.set({ window_titlebar_show = false })
+        hollow.ui.topbar.configure({ maximize = true })
+        hollow.ui._topbar_state()
+        hollow._emit_builtin_event("topbar:hover", { id = "window-maximize-button" })
+        env.flush_deferred()
+        assert.is_nil(hollow.ui._topbar_tooltip())
+
+        -- Explicit custom tooltip still works when requested.
+        hollow._emit_builtin_event("topbar:leave", {})
+        hollow.ui.topbar.configure({ maximize = { tooltip = "Custom max" } })
+        hollow.ui._topbar_state()
+        hollow._emit_builtin_event("topbar:hover", { id = "window-maximize-button" })
+        env.flush_deferred()
+        assert.equals("Custom max", hollow.ui._topbar_tooltip().text)
+
+        hollow._emit_builtin_event("topbar:leave", {})
+        hollow.ui.topbar.configure({ maximize = false })
+        host_api.window_is_maximized = prev_is_maximized
+        hollow.platform.is_windows = prev_is_windows
+        hollow.config.set({ window_titlebar_show = prev_titlebar })
+      end
+    )
   end)
 
   it("shows shortcut tooltips for the activity bell and workspace switcher", function()
@@ -314,7 +386,7 @@ describe("UI bars test suite", function()
     hollow._emit_builtin_event("topbar:hover", { id = "attention-button" })
     env.flush_deferred()
     assert.equals("Activity Center", hollow.ui._topbar_tooltip().text)
-    assert.equals("<leader>a", hollow.ui._topbar_tooltip().shortcut)
+    assert.equals("Leader a", hollow.ui._topbar_tooltip().shortcut)
     hollow._emit_builtin_event("topbar:leave", {})
 
     hollow.ui.topbar.mount(hollow.ui.topbar.new({
@@ -335,7 +407,7 @@ describe("UI bars test suite", function()
     assert.not_equals(normal.segments[2].fg, hovered.segments[2].fg)
     env.flush_deferred()
     assert.equals("Switch workspace", hollow.ui._topbar_tooltip().text)
-    assert.equals("<C-S-p>", hollow.ui._topbar_tooltip().shortcut)
+    assert.equals("Ctrl+Shift+p", hollow.ui._topbar_tooltip().shortcut)
     hollow._emit_builtin_event("topbar:leave", {})
     assert.equals(normal.segments[2].fg, hollow.ui._topbar_state().items[1].segments[2].fg)
     assert.is_nil(hollow.ui._topbar_tooltip())
@@ -528,7 +600,7 @@ describe("UI bars test suite", function()
         "copy mode should show search status"
       )
       harness.assert_true(
-        copy_bar.items[#copy_bar.items].text:find("move", 1, true) ~= nil,
+        copy_bar.items[#copy_bar.items].text:find("Move", 1, true) ~= nil,
         "copy mode should show key legend hints"
       )
     end)
@@ -557,7 +629,7 @@ describe("UI bars test suite", function()
         "quick select widget should identify mixed action"
       )
       harness.assert_true(
-        quick_select_bar.items[#quick_select_bar.items].text:find("choose", 1, true) ~= nil,
+        quick_select_bar.items[#quick_select_bar.items].text:find("Choose", 1, true) ~= nil,
         "quick select should show key legend hints"
       )
     end)

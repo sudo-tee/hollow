@@ -47,8 +47,9 @@ Snapshots are read-only values.
 
 `pane.kind` is `"terminal"` or `"lua"`. Lua panes share native layout and focus
 fields but have no PTY. Named Lua panes expose `pane.module` and `pane.args`
-(creation-time JSON, not live state); floating Lua snapshots also include
-normalized `pane.floating_bounds`. Use
+(creation-time JSON, not live state).
+Floating terminal and Lua panes include normalized `pane.floating_bounds`.
+Use
 [`hollow.ui.pane`](ui.md#lua-panes) to create or look up a Lua UI owner. Guard
 terminal-only operations by `kind` when iterating mixed panes.
 
@@ -247,6 +248,10 @@ hollow.term.set_pane_visible(pane_id, false) -- hide; keep session running
 hollow.term.set_pane_visible(pane_id, true)  -- show same session
 ```
 
+Use `hollow.term.set_pane_minimized(pane_id, true)` to minimize a floating frame
+to a pill, and `false` to restore it.
+Pane snapshots report `is_minimized` for the entire floating frame.
+
 Hidden panes remain in the mux and keep their terminal process, but are
 excluded from layout, input hit testing and focus navigation. Tiled layouts
 expand into the freed area. Hiding the last visible pane in a tab is ignored.
@@ -394,12 +399,15 @@ hollow.term.close_workspace(id?)
 hollow.term.next_workspace()
 hollow.term.prev_workspace()
 hollow.term.switch_workspace(index)     -- 1-based
-hollow.term.set_workspace_name(name)
+hollow.term.set_workspace_name(name, workspace_id?)
 hollow.term.set_workspace_default_cwd(cwd)
 hollow.term.reload_config()
 hollow.term.scroll(where)               -- "top" | "bottom" | "page-up" | "page-down"
 hollow.term.set_theme(name)             -- switch active theme
 ```
+
+When `workspace_id` is omitted, `set_workspace_name` renames the active workspace.
+When supplied, it renames that open workspace without switching focus.
 
 `new_workspace` options:
 

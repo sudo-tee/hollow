@@ -11,6 +11,7 @@ pub const Options = struct {
     shell: [:0]const u8,
     cols: u16 = 80,
     rows: u16 = 24,
+    cell_size: ?p.CellSize = null,
     cwd: ?[]const u8 = null,
     env_block: ?[]const u8 = null,
     launch_command: ?LaunchCommand = null,
@@ -37,6 +38,7 @@ pub const Pane = struct {
         errdefer a.destroy(self);
         const vt = try terminal.Vt.create(a, options.cols, options.rows, options.scrollback_bytes);
         errdefer vt.destroy();
+        if (options.cell_size) |cell_size| try vt.resize(.{ .cols = options.cols, .rows = options.rows, .cell_size = cell_size });
         // All pane/VT allocation happens before execution. spawnSession assigns
         // the job, installs process-exit notification, and starts workers before
         // resuming the child. No fallible publication remains after it returns.
@@ -88,20 +90,7 @@ pub const Pane = struct {
         const n = try self.pty.read(buffer);
         if (n > 0) {
             self.vt.write(buffer[0..n]);
-            self.reply_failed = self.vt.reply_failed;
-            var replies = self.vt.takeReplies();
-            defer replies.deinit(self.a);
-            // Compact only the unsubmitted suffix, never replay accepted bytes.
-            const pending = self.pending_replies.items.len - self.reply_offset;
-            std.mem.copyForwards(u8, self.pending_replies.items[0..pending], self.pending_replies.items[self.reply_offset..]);
-            self.pending_replies.items.len = pending;
-            self.reply_offset = 0;
-            if (replies.items.len > terminal.reply_limit - pending) {
-                self.reply_failed = true;
-            } else self.pending_replies.appendSlice(self.a, replies.items) catch {
-                self.reply_failed = true;
-            };
-            if (self.pending_replies.items.len > 0 or self.reply_failed) self.wake.signal();
+            self.queueVtReplies();
         }
         _ = self.pty.pollExitStatus();
         return n;
@@ -114,12 +103,33 @@ pub const Pane = struct {
 
     /// Latest requested size is one bounded pending value. If PTY admission is
     /// full, flush retries that value without re-running an application command.
-    pub fn resize(self: *Pane, cols: u16, rows: u16) !void {
+    pub fn resize(self: *Pane, size: p.Resize) !void {
         if (self.closed) return error.Closed;
-        try validSize(cols, rows);
-        try self.vt.resize(cols, rows);
-        self.pending_resize = .{ .cols = cols, .rows = rows };
+        try validSize(size.cols, size.rows);
+        const grid = try self.vt.size();
+        try self.vt.resize(size);
+        self.queueVtReplies();
+        if (size.cell_size == null or grid.cols != size.cols or grid.rows != size.rows) {
+            self.pending_resize = .{ .cols = size.cols, .rows = size.rows };
+        }
         self.wake.signal();
+    }
+
+    fn queueVtReplies(self: *Pane) void {
+        self.reply_failed = self.reply_failed or self.vt.reply_failed;
+        var replies = self.vt.takeReplies();
+        defer replies.deinit(self.a);
+        // Compact only the unsubmitted suffix, never replay accepted bytes.
+        const pending = self.pending_replies.items.len - self.reply_offset;
+        std.mem.copyForwards(u8, self.pending_replies.items[0..pending], self.pending_replies.items[self.reply_offset..]);
+        self.pending_replies.items.len = pending;
+        self.reply_offset = 0;
+        if (replies.items.len > terminal.reply_limit - pending) {
+            self.reply_failed = true;
+        } else self.pending_replies.appendSlice(self.a, replies.items) catch {
+            self.reply_failed = true;
+        };
+        if (self.pending_replies.items.len > 0 or self.reply_failed) self.wake.signal();
     }
 
     pub fn isAlive(self: *Pane) bool {

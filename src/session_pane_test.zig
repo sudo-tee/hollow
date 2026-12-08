@@ -282,8 +282,9 @@ test "session pane retries latest resize after queue pressure without replaying 
     var pty = SessionPty.init(a, &connection, 1, connection.client.generation, null);
     defer pty.deinit();
     for (0..core.queue_frames) |_| try connection.send(.input, 1, "");
-    pty.resize(100, 30);
-    pty.resize(123, 45);
+    connection.client.cell_size_supported = true;
+    pty.resize(.{ .cols = 100, .rows = 30, .cell_size = .{ .width = 8, .height = 16 } });
+    pty.resize(.{ .cols = 123, .rows = 45, .cell_size = .{ .width = 9, .height = 18 } });
     try std.testing.expect(pty.pending_resize != null);
     while (connection.client.nextWrite()) |message| message.deinit();
     var buffer: [1]u8 = undefined;
@@ -293,8 +294,15 @@ test "session pane retries latest resize after queue pressure without replaying 
     const size = try p.decodeResize(resized.payload);
     try std.testing.expectEqual(@as(u16, 123), size.cols);
     try std.testing.expectEqual(@as(u16, 45), size.rows);
+    try std.testing.expectEqual(p.CellSize{ .width = 9, .height = 18 }, size.cell_size.?);
     try std.testing.expect(pty.pending_resize == null);
     try std.testing.expect(connection.client.nextWrite() == null);
+
+    connection.client.cell_size_supported = false;
+    pty.resize(size);
+    const legacy = connection.client.nextWrite().?;
+    defer legacy.deinit();
+    try std.testing.expectEqualSlices(u8, &p.encodeResize(123, 45), legacy.payload);
 }
 
 test "session pane replacement allocates helpers transactionally and cannot convert live panes" {

@@ -24,6 +24,7 @@ const CopyModeMoveKind = app_mod.CopyModeMoveKind;
 const PromptJumpDir = app_mod.PromptJumpDir;
 const SplitCommandMode = app_mod.SplitCommandMode;
 const command_mod = @import("../command.zig");
+const debug_timing = @import("../render/debug_timing.zig");
 const MAX_LAYOUT_LEAVES = @import("../mux.zig").MAX_LAYOUT_LEAVES;
 const LayoutLeaf = @import("../mux.zig").LayoutLeaf;
 const PaneBounds = @import("../mux.zig").PaneBounds;
@@ -63,8 +64,10 @@ pub const PendingInputEvent = union(enum) {
     },
     /// Switch to a specific tab index (calls runtime.registerCallbacks on frame thread).
     switch_tab: usize,
+    switch_tab_by_id: usize,
     /// Close a specific tab index without focusing it first.
     close_tab_at: usize,
+    close_tab_by_id: usize,
     /// A tab-close button click; unlike raw operations, consults Lua action overrides.
     user_close_tab_at: usize,
     /// Native session notice activation, matched again on the frame thread.
@@ -126,7 +129,7 @@ pub const PendingInputEvent = union(enum) {
         direction: SplitDirection,
         ratio: f32,
     },
-    set_workspace_name: []const u8,
+    set_workspace_name: struct { name: []const u8, workspace_id: ?usize = null },
     set_workspace_default_cwd: []const u8,
     split_pane: struct {
         direction: SplitDirection,
@@ -151,12 +154,16 @@ pub const PendingInputEvent = union(enum) {
         pane_id: usize,
         show_background: bool,
     },
+    restore_pane_layout: usize,
     set_pane_visible: struct { pane_id: usize, visible: bool },
+    set_pane_minimized: struct { pane_id: usize, minimized: bool },
+    toggle_pane_minimized,
+    close_minimized_frame: usize,
     dock_pane: struct { pane_id: usize, edge: @import("../mux/types.zig").PaneEdge, scope: @import("../mux.zig").DockScope, ratio: f32 },
     undock_pane: usize,
     set_pane_floating: struct {
         pane_id: usize,
-        floating: bool,
+        floating: ?bool, // null toggles against the state when the queue drains
     },
     set_floating_pane_bounds: struct {
         pane_id: usize,
@@ -184,8 +191,8 @@ pub const PendingInputEvent = union(enum) {
     divider_ratio: struct {
         node: *SplitNode,
         ratio: f32,
+        commit: bool = false,
     },
-    divider_commit,
     /// Focus gained (true) or lost (false) — calls runtime.encodeFocus on frame thread.
     focus: bool,
     /// A key event (calls app.sendKey on frame thread).
@@ -303,7 +310,8 @@ pub fn deinitPendingInputEvent(allocator: std.mem.Allocator, event: *PendingInpu
             if (payload.domain_name) |value| allocator.free(value);
             if (payload.name) |value| allocator.free(value);
         },
-        .set_workspace_name, .set_workspace_default_cwd => |value| allocator.free(value),
+        .set_workspace_name => |value| allocator.free(value.name),
+        .set_workspace_default_cwd => |value| allocator.free(value),
         .split_pane => |payload| {
             if (payload.domain_name) |value| allocator.free(value);
             if (payload.cwd) |value| allocator.free(value);
@@ -386,6 +394,10 @@ pub fn processInputQueue(self: *App) void {
         processed_event = true;
         var ev = queued;
         defer deinitPendingInputEvent(self.allocator, &ev);
+        if (self.config.debug_overlay) switch (ev) {
+            .key, .char, .button, .motion, .scroll => debug_timing.noteInput(io.nanoTimestamp()),
+            else => {},
+        };
 
         switch (ev) {
             .session_notice_activate => |id| @import("session_open.zig").activateNotice(self, id),
@@ -459,7 +471,15 @@ pub fn processInputQueue(self: *App) void {
             .switch_tab => |idx| {
                 mux_ops.switchTab(self, idx);
             },
+            .switch_tab_by_id => |id| {
+                const idx = mux_ops.tabIndexById(self, id) orelse continue;
+                mux_ops.switchTab(self, idx);
+            },
             .close_tab_at => |idx| {
+                mux_ops.closeTabAt(self, idx);
+            },
+            .close_tab_by_id => |id| {
+                const idx = mux_ops.tabIndexById(self, id) orelse continue;
                 mux_ops.closeTabAt(self, idx);
             },
             .user_close_tab_at => |idx| {
@@ -551,8 +571,8 @@ pub fn processInputQueue(self: *App) void {
             .move_pane_to_tab => |move| {
                 mux_ops.movePaneToTab(self, move.pane_id, move.tab_id, move.direction, move.ratio);
             },
-            .set_workspace_name => |name| {
-                mux_ops.setWorkspaceName(self, name);
+            .set_workspace_name => |rename| {
+                mux_ops.setWorkspaceName(self, rename.name, rename.workspace_id);
             },
             .set_workspace_default_cwd => |cwd| {
                 mux_ops.setWorkspaceDefaultCwd(self, cwd);
@@ -567,13 +587,18 @@ pub fn processInputQueue(self: *App) void {
             .toggle_pane_maximized => |maximize| {
                 mux_ops.togglePaneMaximizedById(self, maximize.pane_id, maximize.show_background);
             },
+            .restore_pane_layout => |pane_id| mux_ops.restorePaneLayoutById(self, pane_id),
             .set_pane_visible => |visibility| {
                 mux_ops.setPaneVisibleById(self, visibility.pane_id, visibility.visible);
             },
+            .set_pane_minimized => |state| mux_ops.setFloatingMinimizedById(self, state.pane_id, state.minimized),
+            .toggle_pane_minimized => mux_ops.toggleFloatingMinimized(self),
+            .close_minimized_frame => |pane_id| mux_ops.closeMinimizedFrame(self, pane_id),
             .dock_pane => |dock| mux_ops.dockPaneById(self, dock.pane_id, dock.edge, dock.scope, dock.ratio),
             .undock_pane => |pane_id| mux_ops.undockPaneById(self, pane_id),
             .set_pane_floating => |floating| {
-                mux_ops.setPaneFloatingById(self, floating.pane_id, floating.floating);
+                const value = floating.floating orelse !(self.findPaneById(floating.pane_id) orelse continue).is_floating;
+                mux_ops.setPaneFloatingById(self, floating.pane_id, value);
             },
             .set_floating_pane_bounds => |floating| {
                 mux_ops.setFloatingPaneBoundsById(self, floating.pane_id, floating.x, floating.y, floating.width, floating.height);
@@ -593,11 +618,12 @@ pub fn processInputQueue(self: *App) void {
             },
             .divider_ratio => |drag| {
                 if (self.isSplitNodeValid(drag.node)) {
-                    self.previewSplitNodeRatio(drag.node, drag.ratio);
+                    if (drag.commit) {
+                        self.setSplitNodeRatio(drag.node, drag.ratio);
+                    } else {
+                        self.previewSplitNodeRatio(drag.node, drag.ratio);
+                    }
                 }
-            },
-            .divider_commit => {
-                self.requestLayoutResize(false);
             },
             .focus => |gained| {
                 self.sendFocus(gained) catch {};

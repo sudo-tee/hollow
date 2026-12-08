@@ -172,7 +172,6 @@ local function create_ui(spec, palette)
   local select_bg = color.brighten_hex_color(all.panel_bg, 0.4, all.panel_bg)
   select.selected_bg = color_or(select.selected_bg, select_bg)
   select.selected_detail_bg = color_or(select.selected_detail_bg, all.panel_bg)
-  select.scrollbar_thumb = color_or(select.scrollbar_thumb, palette.bright_yellow)
   if select.backdrop == nil then
     select.backdrop = { color = palette.black, alpha = 168 }
   end
@@ -421,6 +420,19 @@ function M.resolve_widget(kind, theme)
   -- Derive after widget overrides so recipes share the same semantic paint.
   if result.button_emphasis_bg == nil then
     result.button_emphasis_bg = color.brighten_hex_color(result.selected_bg, 0.25, result.panel_bg)
+  end
+  if result.kbd_fg == nil then
+    result.kbd_fg = color.blend_hex_color(result.fg, result.hover_bg, 0.4, result.fg)
+  end
+  if kind == "select" then
+    if all_widgets.scrollbar_track == nil and widget_theme.scrollbar_track == nil then
+      result.scrollbar_track =
+        color.blend_hex_color(result.panel_bg, result.fg, 0.3, result.scrollbar_track)
+    end
+    if all_widgets.scrollbar_thumb == nil and widget_theme.scrollbar_thumb == nil then
+      result.scrollbar_thumb =
+        color.blend_hex_color(result.panel_bg, result.fg, 0.38, result.scrollbar_thumb)
+    end
   end
 
   return result

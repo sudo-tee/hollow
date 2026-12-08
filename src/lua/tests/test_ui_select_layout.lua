@@ -273,6 +273,11 @@ describe("Clay selectable list", function()
   end)
 
   it("publishes full-list scrollbar ratios and routes namespaced drag events", function()
+    local host = require("hollow.state").get().host_api
+    local redraws = 0
+    host.request_redraw = function()
+      redraws = redraws + 1
+    end
     ui.select.open({ items = items(1000) })
     measure(4)
     local view = viewport()
@@ -283,7 +288,12 @@ describe("Clay selectable list", function()
     assert.is_true(view.scrollbar_thumb_size < 0.01)
     assert.is_not_nil(view.scrollbar_track_color)
     assert.is_not_nil(view.scrollbar_thumb_color)
-    ui.dispatch_widget_event("overlay:scrollbar", { id = view.scrollbar_id, index = 1, ratio = 1 })
+    local before = redraws
+    local scrollbar_id = view.scrollbar_id
+    for step, ratio in ipairs({ 0.5, 1 }) do
+      ui.dispatch_widget_event("overlay:scrollbar", { id = scrollbar_id, index = 1, ratio = ratio })
+      assert.equals(before + step, redraws)
+    end
     view = viewport()
     assert.equals(1, view.scrollbar_thumb_ratio)
     assert.is_true(view.reveal_start)

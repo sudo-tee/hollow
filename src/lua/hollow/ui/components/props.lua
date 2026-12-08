@@ -59,6 +59,14 @@ function M.cell_h(ctx)
   return (ctx and ctx.cell_h) or 19
 end
 
+function M.mono_cell_w(ctx)
+  return (ctx and (ctx.mono_cell_w or ctx.cell_w)) or 8
+end
+
+function M.mono_cell_h(ctx)
+  return (ctx and (ctx.mono_cell_h or ctx.cell_h)) or 19
+end
+
 function M.unit(value, field, ctx)
   if type(value) ~= "string" then
     return value

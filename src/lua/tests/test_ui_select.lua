@@ -82,6 +82,117 @@ describe("select search and paint", function()
     assert.same({ "alpha", "beta", "empty", "beta" }, changes)
   end)
 
+  it("shows and enables only actions supported by the selected item", function()
+    local calls = {}
+    ui.select.open({
+      items = {
+        { id = "project", kind = "project" },
+        { id = "opened", kind = "open" },
+      },
+      label = function(item)
+        return item.id
+      end,
+      actions = {
+        {
+          name = "select",
+          desc = function(item)
+            return item.kind == "open" and "switch" or "open"
+          end,
+          fn = function() end,
+        },
+        {
+          name = "rename",
+          key = "<C-r>",
+          when = function(item)
+            return item.kind == "open"
+          end,
+          fn = function(item)
+            calls.rename = item.id
+          end,
+        },
+        {
+          name = "close",
+          key = "<C-x>",
+          when = function(item)
+            return item.kind == "open"
+          end,
+          fn = function(item)
+            calls.close = item.id
+          end,
+        },
+      },
+    })
+
+    local text = clay.text(ui)
+    assert.is_truthy(text:find("Open", 1, true))
+    assert.is_nil(text:find("Rename", 1, true))
+    assert.is_nil(text:find("Close", 1, true))
+
+    local hollow = _G.hollow
+    local key, mods = hollow.keymap.parse_chord("<C-r>")
+    ui.dispatch_overlay_key(key, mods)
+    assert.is_nil(calls.rename)
+
+    assert.is_true(ui.dispatch_overlay_key("arrow_down", 0))
+    text = clay.text(ui)
+    assert.is_truthy(text:find("Switch", 1, true))
+    assert.is_truthy(text:find("Rename", 1, true))
+    assert.is_truthy(text:find("Close", 1, true))
+
+    key, mods = hollow.keymap.parse_chord("<C-r>")
+    assert.is_true(ui.dispatch_overlay_key(key, mods))
+    assert.equals("opened", calls.rename)
+    key, mods = hollow.keymap.parse_chord("<C-x>")
+    assert.is_true(ui.dispatch_overlay_key(key, mods))
+    assert.equals("opened", calls.close)
+    ui.dispatch_overlay_key("escape", 0)
+  end)
+
+  it("keeps global hints pinned right while row hints follow the selection", function()
+    local function zone_text(suffix)
+      local parts = {}
+      for _, node in ipairs(clay.children(ui, suffix)) do
+        parts[#parts + 1] = node.text
+      end
+      return table.concat(parts)
+    end
+    ui.select.open({
+      items = { { kind = "project" }, { kind = "open" } },
+      label = function(item)
+        return item.kind
+      end,
+      actions = {
+        { name = "select", desc = "switch", scope = "row", fn = function() end },
+        {
+          name = "rename",
+          key = "<C-r>",
+          scope = "row",
+          when = function(item)
+            return item.kind == "open"
+          end,
+          fn = function() end,
+        },
+        { name = "new", key = "<C-n>", fn = function() end },
+      },
+    })
+
+    local order = {}
+    for index, node in ipairs(clay.children(ui, ":select:hints")) do
+      if node.id then
+        order[node.id:match("[^:]+$")] = index
+      end
+    end
+    assert.is_true(order.row < order.global, "row hints lead the global hints")
+    assert.is_nil(zone_text(":select:hints:row"):find("Rename", 1, true))
+    local global = zone_text(":select:hints:global")
+    assert.is_truthy(global:find("New", 1, true))
+
+    assert.is_true(ui.dispatch_overlay_key("arrow_down", 0))
+    assert.is_truthy(zone_text(":select:hints:row"):find("Rename", 1, true))
+    assert.equals(global, zone_text(":select:hints:global"))
+    ui.dispatch_overlay_key("escape", 0)
+  end)
+
   it("notifies before a clicked row action and stops after unmount", function()
     local calls = {}
     ui.select.open({

@@ -287,6 +287,7 @@ function bar.custom(opts)
     style = opts.style,
     render = opts.render,
     cache_ttl_ms = opts.cache_ttl_ms,
+    window_action = opts.window_action,
     on_click = opts.on_click,
     on_mouse_enter = opts.on_mouse_enter,
     on_mouse_leave = opts.on_mouse_leave,

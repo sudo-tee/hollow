@@ -69,3 +69,54 @@ pub fn setRendererPass2DetailTimes(glyph_ms: f32, decoration_ms: f32) void {
     last_frame_pass2_glyph_ms = glyph_ms;
     last_frame_pass2_decoration_ms = decoration_ms;
 }
+
+// Kitty uploads and active-pane PTY backlog, for diagnosing graphics-heavy
+// programs. Accumulated during a frame, published by finishFrame().
+var kitty_uploads: u32 = 0;
+var kitty_upload_ns: i128 = 0;
+var kitty_upload_bytes: usize = 0;
+var input_waiting_since_ns: i128 = 0;
+pub var last_frame_kitty_uploads: u32 = 0;
+pub var last_frame_kitty_upload_ms: f32 = 0;
+pub var last_frame_kitty_upload_bytes: usize = 0;
+/// Time from the first unanswered key/mouse event to the next Kitty upload.
+pub var last_input_to_image_ms: f32 = 0;
+pub var input_to_image_samples: u64 = 0;
+
+pub var active_pending_bytes: usize = 0;
+pub var active_read_bytes: usize = 0;
+pub var active_budget_ms: f32 = 0;
+pub var active_poll_ms: f32 = 0;
+pub var active_interactive: bool = false;
+
+pub fn noteInput(now_ns: i128) void {
+    if (input_waiting_since_ns == 0) input_waiting_since_ns = now_ns;
+}
+
+pub fn noteKittyUpload(elapsed_ns: i128, bytes: usize, now_ns: i128) void {
+    kitty_uploads +|= 1;
+    kitty_upload_ns += elapsed_ns;
+    kitty_upload_bytes +|= bytes;
+    if (input_waiting_since_ns != 0) {
+        last_input_to_image_ms = @as(f32, @floatFromInt(now_ns - input_waiting_since_ns)) / 1_000_000.0;
+        input_to_image_samples += 1;
+        input_waiting_since_ns = 0;
+    }
+}
+
+pub fn setActivePty(pending_bytes: usize, read_bytes: usize, budget_ns: i128, poll_ns: i128, interactive: bool) void {
+    active_pending_bytes = pending_bytes;
+    active_read_bytes = read_bytes;
+    active_budget_ms = @as(f32, @floatFromInt(budget_ns)) / 1_000_000.0;
+    active_poll_ms = @as(f32, @floatFromInt(poll_ns)) / 1_000_000.0;
+    active_interactive = interactive;
+}
+
+pub fn finishFrame() void {
+    last_frame_kitty_uploads = kitty_uploads;
+    last_frame_kitty_upload_ms = @as(f32, @floatFromInt(kitty_upload_ns)) / 1_000_000.0;
+    last_frame_kitty_upload_bytes = kitty_upload_bytes;
+    kitty_uploads = 0;
+    kitty_upload_ns = 0;
+    kitty_upload_bytes = 0;
+}

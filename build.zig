@@ -48,6 +48,11 @@ fn addNativeRuntime(b: *std.Build, module: *std.Build.Module, os_tag: std.Target
         .file = b.path("src/render/dwrite_resolver.c"),
         .flags = &.{},
     });
+    if (os_tag == .windows) {
+        module.addCSourceFile(.{ .file = b.path("src/render/taskbar_badge_windows.c") });
+        module.linkSystemLibrary("ole32", .{});
+        module.linkSystemLibrary("uuid", .{});
+    }
     module.addCSourceFile(.{
         .file = b.path("src/render/png_decode.c"),
         .flags = &.{
@@ -209,12 +214,14 @@ pub fn build(b: *std.Build) void {
         .optimize = dep_optimize,
     }) orelse return;
     const shader_libs = @import("src/shader_build.zig").libs(b, target, dep_optimize) orelse return;
+    const windows_shared_lua = target.result.os.tag == .windows;
     const zluajit_dep = b.dependency("zluajit", .{
         .target = target,
         .optimize = dep_optimize,
         .system = false,
-        .shared = false,
+        .shared = windows_shared_lua,
         .@"lua52-compat" = false,
+        .@"disable-profile" = windows_shared_lua,
         .llvm = true,
     });
     const nightwatch_dep = b.dependency("nightwatch", .{
@@ -362,6 +369,12 @@ pub fn build(b: *std.Build) void {
     if (target.result.os.tag == .windows and target.result.cpu.arch == .x86_64) {
         gui_step.dependOn(&b.top_level_steps.get("session-owner-windows").?.step);
     }
+    // Loaded at runtime from bin/fonts/ (see third_party/fonts/fonts.zig).
+    for ([_][]const u8{ "NotoSansMonoCJKsc-Regular.otf", "NotoSansCJK-LICENSE.txt" }) |name| {
+        const install_font = b.addInstallFile(b.path(b.fmt("third_party/fonts/{s}", .{name})), b.fmt("bin/fonts/{s}", .{name}));
+        b.getInstallStep().dependOn(&install_font.step);
+        gui_step.dependOn(&install_font.step);
+    }
     var run_artifact: *std.Build.Step.Compile = undefined;
     if (target.result.os.tag == .windows) {
         const res_obj = b.addSystemCommand(&.{
@@ -407,6 +420,10 @@ pub fn build(b: *std.Build) void {
         const install_gui_exe = b.addInstallArtifact(gui_exe, .{});
         b.getInstallStep().dependOn(&install_gui_exe.step);
         gui_step.dependOn(&install_gui_exe.step);
+
+        const install_lua_dll = b.addInstallArtifact(zluajit_dep.artifact("lua"), .{});
+        b.getInstallStep().dependOn(&install_lua_dll.step);
+        gui_step.dependOn(&install_lua_dll.step);
 
         const launcher_exe = b.addExecutable(.{
             .name = "hollow",
@@ -641,11 +658,11 @@ pub fn build(b: *std.Build) void {
             "-DGHOSTTY_STATIC",
         },
     });
+    renderer_bench_tests.root_module.addCSourceFile(.{
+        .file = b.path("src/render/dwrite_resolver.c"),
+        .flags = &.{},
+    });
     if (target.result.os.tag == .windows) {
-        renderer_bench_tests.root_module.addCSourceFile(.{
-            .file = b.path("src/render/dwrite_resolver.c"),
-            .flags = &.{},
-        });
         renderer_bench_tests.root_module.linkSystemLibrary("dwrite", .{});
     }
     const renderer_bench_test_cmd = b.addRunArtifact(renderer_bench_tests);

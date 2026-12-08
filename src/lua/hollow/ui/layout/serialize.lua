@@ -125,6 +125,7 @@ return function(root, palette, namespace, ctx, focus)
       "invalid layout role"
     )
     assert(node.wrap == nil or wraps[node.wrap] ~= nil, "invalid text wrap mode")
+    assert(node.font == nil or node.font == "ui" or node.font == "mono", "invalid text font")
     local text_align = text_alignments[node.text_align] or node.text_align
     assert(
       text_align == nil or text_align == 0 or text_align == 1 or text_align == 2,
@@ -176,6 +177,7 @@ return function(root, palette, namespace, ctx, focus)
     if kind == 2 then
       local style = text_style(node.style)
       serialized.fg, serialized.bold = focus_fg or style.fg, style.bold
+      serialized.mono = node.font == "mono" or nil
       serialized.button_label = node.button_label == true or nil
     else
       local entry = container_style(node.style)

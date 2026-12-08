@@ -173,6 +173,7 @@ function M.setup(hollow, host_api)
       args = content.args,
       floating_bounds = content.floating_bounds,
       is_hidden = content.is_hidden == true,
+      is_minimized = content.is_minimized == true,
       edge = content.edge,
       dock = content.dock,
       pid = pid,
@@ -372,11 +373,14 @@ function M.setup(hollow, host_api)
     return domain_snapshot(host_api.get_pane_domain(pane_id))
   end
 
-  function hollow.term.set_workspace_name(name)
+  function hollow.term.set_workspace_name(name, workspace_id)
     if type(name) ~= "string" then
       error("hollow.term.set_workspace_name(name) expects a string")
     end
-    host_api.set_workspace_name(name)
+    if workspace_id ~= nil and type(workspace_id) ~= "number" then
+      error("hollow.term.set_workspace_name(name, workspace_id) expects a number or nil")
+    end
+    host_api.set_workspace_name(name, workspace_id)
   end
 
   function hollow.term.set_workspace_default_cwd(cwd)
@@ -1201,6 +1205,15 @@ function M.setup(hollow, host_api)
     end
   end
 
+  --- Minimize a floating pane's frame to a pill, or restore it.
+  function hollow.term.set_pane_minimized(pane_id, minimized)
+    check_pane_id(pane_id, "set_pane_minimized(pane_id, minimized)")
+    if type(minimized) ~= "boolean" then
+      error("hollow.term.set_pane_minimized: minimized must be a boolean")
+    end
+    host_api.set_pane_minimized(pane_id, minimized)
+  end
+
   --- Queue a move into another tab in the same workspace, without restarting the pane.
   function hollow.term.move_pane_to_tab(pane_id, tab_id, opts)
     check_pane_id(pane_id, "move_pane_to_tab(pane_id, tab_id, opts)")
@@ -1281,13 +1294,7 @@ function M.setup(hollow, host_api)
     if type(opts) ~= "table" then
       error("hollow.term.set_floating_pane_bounds(pane_id, opts) expects opts to be a table")
     end
-    host_api.set_floating_pane_bounds(
-      pane_id,
-      opts.x or 0.15,
-      opts.y or 0.1,
-      opts.width or 0.7,
-      opts.height or 0.75
-    )
+    host_api.set_floating_pane_bounds(pane_id, opts.x, opts.y, opts.width, opts.height)
   end
 
   function hollow.term.move_pane(direction_or_opts, opts)

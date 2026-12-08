@@ -303,6 +303,39 @@ describe("session restore", function()
     harness.assert_equal(hollow.term.remembered_sessions()[1].name, "api", "rename updates it")
   end)
 
+  it("renames an inactive session without making it the focused session", function()
+    remembered({
+      { domain = "remote", id = "r1", name = "old" },
+      { domain = "remote", id = "r2", name = "focused" },
+    }, { domain = "remote", id = "r2" })
+    local active = { id = 41, index = 1, is_active = true }
+    local inactive = {
+      id = 42,
+      index = 2,
+      domain = "remote",
+      session_id = "r1",
+      name = "old",
+      is_active = false,
+    }
+    hollow.term.workspaces = function()
+      return { active, inactive }
+    end
+    hollow.term.current_workspace = function()
+      return active
+    end
+
+    hollow.term.set_workspace_name("api", inactive.id)
+    local entries, focused = restore.entries()
+    harness.assert_equal(entries[1].name, "api", "the selected session name is updated")
+    harness.assert_equal(focused.id, "r2", "renaming does not change the remembered focus")
+
+    inactive.name = "api"
+    hollow._emit_builtin_event("workspace:changed", { workspace_index = 1 })
+    entries, focused = restore.entries()
+    harness.assert_equal(entries[1].name, "api", "the rename event keeps the new name")
+    harness.assert_equal(focused.id, "r2", "an inactive change does not activate the session")
+  end)
+
   it("remembers workspace names", function()
     hollow.term.workspaces = function()
       return { { domain = "remote", session_id = "r1", name = "api" } }

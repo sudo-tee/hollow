@@ -64,7 +64,7 @@ describe("hierarchical Clay layout", function()
     end, "unknown icon: unknown")
   end)
 
-  it("renders hints within the two-nodes-per-hint budget", function()
+  it("renders hints as a description and key chip per hint", function()
     local theme = { fg = "#111111", muted = "#222222", panel_border = "#333333" }
     local surface = layout.new({
       theme = theme,
@@ -78,14 +78,14 @@ describe("hierarchical Clay layout", function()
       end,
     })
     local nodes = surface:snapshot()
-    assert.equals(5, #nodes)
+    assert.equals(7, #nodes)
     assert.equals(-1, nodes[1].width)
-    assert.equals("Enter", nodes[2].text)
-    assert.equals("#333333", nodes[2].fg)
-    assert.is_true(nodes[2].bold)
-    assert.equals(" open · ", nodes[3].text)
-    assert.equals("#222222", nodes[3].fg)
-    assert.equals(" close", nodes[5].text)
+    assert.equals("Open ", nodes[2].text)
+    assert.equals("#222222", nodes[2].fg)
+    assert.equals("Enter", nodes[4].text)
+    assert.equals("#111111", nodes[4].fg)
+    assert.equals(" · Close ", nodes[5].text)
+    assert.equals("Esc", nodes[7].text)
   end)
 
   it("renders rich inline nodes and dispatches their original local IDs", function()
@@ -655,8 +655,7 @@ describe("hierarchical Clay layout", function()
     assert.equals("#555555", nodes[5].fg)
     assert.equals("#777777", nodes[6].bg)
     assert.is_nil(nodes[6].clickable)
-    local key, mods = hollow.keymap.parse_chord("<CR>")
-    assert.equals(hollow.keymap.format_chord(key, mods), nodes[7].text)
+    assert.equals("Enter", nodes[7].text)
     surface:dispatch(nodes[2].id)
     assert.equals(1, clicked)
   end)
@@ -685,8 +684,13 @@ describe("hierarchical Clay layout", function()
   it("honors explicit themes for hints, stack and scroll style tokens", function()
     local outer =
       { fg = "#111111", muted = "#222222", panel_border = "#333333", divider = "#444444" }
-    local inner =
-      { fg = "#aaaaaa", muted = "#bbbbbb", panel_border = "#cccccc", divider = "#dddddd" }
+    local inner = {
+      fg = "#aaaaaa",
+      muted = "#bbbbbb",
+      panel_border = "#cccccc",
+      divider = "#dddddd",
+      kbd_fg = "#999999",
+    }
     local surface = layout.new({
       theme = outer,
       render = function()
@@ -702,9 +706,10 @@ describe("hierarchical Clay layout", function()
     local nodes = surface:snapshot()
     assert.equals("#bbbbbb", nodes[1].bg)
     assert.equals("#dddddd", nodes[1].border)
-    assert.equals("#cccccc", nodes[3].fg)
-    assert.equals("#bbbbbb", nodes[4].fg)
-    assert.equals("#bbbbbb", nodes[5].bg)
+    assert.equals("#bbbbbb", nodes[3].fg)
+    assert.is_nil(nodes[4].border)
+    assert.equals("#999999", nodes[5].fg)
+    assert.equals("#bbbbbb", nodes[6].bg)
   end)
 
   it("resolves cell units and reports invalid fields", function()
@@ -951,6 +956,34 @@ describe("hierarchical Clay layout", function()
     assert.is_nil(ui._layout_tree)
     assert.equals(0, clicks)
   end)
+
+  it(
+    "serializes font = 'mono' on text, label, and input nodes and rejects invalid values",
+    function()
+      local input_behavior = ui.text_input({ initial = "abc" })
+      layout.show(c.column({
+        c.text("ui default"),
+        c.text("ui explicit", nil, { font = "ui" }),
+        c.text("mono text", nil, { font = "mono" }),
+        c.label({ text = "mono label", font = "mono" }),
+        c.input({ id = "mono_in", behavior = input_behavior, font = "mono" }),
+      }))
+      local mono_by_text = {}
+      for _, node in ipairs(ui._layout_tree or {}) do
+        if node.kind == 2 then
+          mono_by_text[node.text] = node.mono
+        end
+      end
+      assert.is_nil(mono_by_text["ui default"])
+      assert.is_nil(mono_by_text["ui explicit"])
+      assert.is_true(mono_by_text["mono text"])
+      assert.is_true(mono_by_text["mono label"])
+      assert.is_true(mono_by_text["abc"])
+      assert.has_error(function()
+        layout.show(c.text("bad", nil, { font = "serif" }))
+      end)
+    end
+  )
 
   it("rejects duplicate IDs, invalid sizes and oversized trees atomically", function()
     layout.show(c.text("previous"))

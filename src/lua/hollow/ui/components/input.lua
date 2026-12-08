@@ -15,18 +15,12 @@ local function placeholder_color(theme)
     fg = theme.input_fg or theme.fg,
     bg = theme.input_bg,
   }, theme)
-  local foreground = color.normalize_hex_color(resolved.fg, nil)
-  local background = color.normalize_hex_color(resolved.bg, nil)
-  if not foreground or not background then
-    return resolved.fg or theme.input_fg or theme.fg or theme.muted
-  end
-
-  local function channel(offset)
-    local from = tonumber(foreground:sub(offset, offset + 1), 16)
-    local to = tonumber(background:sub(offset, offset + 1), 16)
-    return math.floor(from + (to - from) * PLACEHOLDER_BACKGROUND_WEIGHT + 0.5)
-  end
-  return string.format("#%02x%02x%02x", channel(2), channel(4), channel(6))
+  return color.blend_hex_color(
+    resolved.fg,
+    resolved.bg,
+    PLACEHOLDER_BACKGROUND_WEIGHT,
+    resolved.fg or theme.input_fg or theme.fg or theme.muted
+  )
 end
 
 ---@param value HollowUiInputProps
@@ -39,7 +33,8 @@ return function(value)
   local theme, ctx = props.theme(options), props.ctx(options)
   local boxed = options.boxed ~= false
   local prefix = options.id or "input"
-  local cell_h = props.cell_h(ctx)
+  local font = options.font
+  local cell_h = font == "mono" and props.mono_cell_h(ctx) or props.cell_h(ctx)
   -- A focusable field only takes keys while focused (and its pane is), so show
   -- a hollow caret otherwise; widget-routed fields pass `focused = true`.
   local focused = options.focused
@@ -51,7 +46,7 @@ return function(value)
   local runs = {}
   local function add_run(index, span)
     local style = explicit and shared.resolve_tokens(span.style, theme) or span.style
-    local run = c.column({ c.text(span.text, style, { wrap = "none" }) }, {
+    local run = c.column({ c.text(span.text, style, { wrap = "none", font = font }) }, {
       id = index == 2 and (prefix .. ":caret") or nil,
       height = cell_h,
       style = style,

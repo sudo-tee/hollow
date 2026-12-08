@@ -244,7 +244,7 @@ test "mux panes reuse a connector and isolate env resize input exit and close" {
     var second = try agent.AgentPty.init(std.testing.allocator, second_request, .{});
     defer second.closeAndJoin();
     try second.writeAll("stty size; echo v=$HOLLOW_TEST_VALUE\n");
-    second.resize(123, 45);
+    second.resize(123, 45, null);
     try second.start();
     try std.testing.expect(first.session.mux_connection == second.session.mux_connection);
     var out: std.ArrayList(u8) = .empty;
@@ -509,7 +509,7 @@ test "agent pty runs a shell with env, size, resize, input and exit status" {
     defer pty.closeAndJoin();
     // Input and resizes before the agent starts are buffered and replayed.
     try pty.writeAll("stty size; echo \"v=$HOLLOW_TEST_VALUE\"\n");
-    pty.resize(100, 30);
+    pty.resize(100, 30, null);
     try pty.start();
     try std.testing.expect(pty.isAlive());
 
@@ -518,7 +518,7 @@ test "agent pty runs a shell with env, size, resize, input and exit status" {
     try readUntil(&pty, &out, "30 100");
     try readUntil(&pty, &out, "v=from-client");
 
-    pty.resize(120, 40);
+    pty.resize(120, 40, .{ .width = 9, .height = 18 });
     try pty.writeAll("stty size\n");
     try readUntil(&pty, &out, "40 120");
 

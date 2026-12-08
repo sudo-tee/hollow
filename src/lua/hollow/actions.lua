@@ -357,6 +357,22 @@ function M.setup(hollow, host_api)
     category = "pane",
   })
 
+  register(hollow, "toggle_pane_minimized", {
+    run = function()
+      host_api.toggle_pane_minimized()
+    end,
+    desc = "Minimize or restore floating pane",
+    category = "pane",
+  })
+
+  register(hollow, "toggle_pane_floating", {
+    run = function()
+      host_api.toggle_pane_floating()
+    end,
+    desc = "Toggle pane floating",
+    category = "pane",
+  })
+
   register(hollow, "float_pane", {
     run = function()
       host_api.set_pane_floating(nil, true)
@@ -490,6 +506,13 @@ function M.setup(hollow, host_api)
 
   -- ── Tab Actions ──────────────────────────────────
 
+  local function action_tab(opts)
+    if type(opts) == "table" and opts.tab_id ~= nil then
+      return hollow.term.tab_by_id(opts.tab_id), true
+    end
+    return hollow.term.current_tab()
+  end
+
   register(hollow, "new_tab", {
     run = function(opts)
       host_api.new_tab(opts or {})
@@ -528,16 +551,20 @@ function M.setup(hollow, host_api)
   })
 
   register(hollow, "rename_tab", {
-    run = function()
-      local tab = hollow.term.current_tab()
+    run = function(opts)
+      local tab, targeted = action_tab(opts)
       if not tab then
         return
       end
       hollow.ui.input.open({
         prompt = "Rename tab",
+        placeholder = "Tab name",
+        confirm_label = "Rename",
         default = tab.title,
         on_confirm = function(new_title)
-          hollow.term.set_title(new_title, tab.id)
+          if not targeted or host_api.get_tab_index_by_id(tab.id) ~= nil then
+            hollow.term.set_title(new_title, tab.id)
+          end
         end,
       })
     end,
@@ -933,6 +960,14 @@ function M.setup(hollow, host_api)
     category = "general",
   })
 
+  register(hollow, "select_minimized_pane", {
+    run = function()
+      host_api.select_minimized_pane()
+    end,
+    desc = "Select Minimized Pane",
+    category = "pane",
+  })
+
   register(hollow, "mux_navigator", {
     run = function()
       hollow.ui.mux_navigator.open()
@@ -1258,14 +1293,17 @@ function M.setup(hollow, host_api)
   })
 
   register(hollow, "move_tab_to_workspace", {
-    run = function()
-      local tab = hollow.term.current_tab()
+    run = function(opts)
+      local tab, targeted = action_tab(opts)
       if not tab then
         return
       end
       pick_workspace_for_move("tab", function(index)
+        if targeted and host_api.get_tab_index_by_id(tab.id) == nil then
+          return false
+        end
         return host_api.move_tab_to_workspace(tab.id, index - 1)
-      end)
+      end, targeted)
     end,
     desc = "Move current tab to workspace",
     category = "tab",

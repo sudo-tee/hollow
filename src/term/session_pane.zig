@@ -85,7 +85,10 @@ pub fn replaceTerminal(term: *TerminalPane, node: *Pane, runtime: *ghostty.Runti
     if (term.pty) |pty| if (pty != .session) return error.CannotConvertLivePane;
     runtime.setTerminalUserdata(terminal, node);
     runtime.registerCallbacks(terminal, callbacks);
-    if (node.cols > 0 and node.rows > 0) runtime.resizeTerminal(terminal, node.cols, node.rows, 0, 0);
+    if (node.cols > 0 and node.rows > 0) {
+        const cell_size = if (term.pty) |*pty| pty.session.cell_size else null;
+        runtime.resizeTerminal(terminal, node.cols, node.rows, if (cell_size) |size| size.width else 0, if (cell_size) |size| size.height else 0);
+    }
     const render_state = try runtime.createRenderState();
     errdefer runtime.freeRenderState(render_state);
     const row_iterator = try runtime.createRowIterator();

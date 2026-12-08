@@ -389,7 +389,7 @@ into private node styles. Automatic IDs no longer mutate the source style table.
 | `title` | `fg = "title"`, bold |
 | `pill` | Radius 4, horizontal padding 4 |
 | `badge` | `fg = "panel_bg"`, bold, radius 4, padding x=5/y=1 |
-| `kbd` | `fg = "fg"`, `bg = "input_bg"`, radius 3, horizontal padding 4 |
+| `kbd` | `fg = "kbd_fg|fg"`, `bg = "hover_bg"`, radius 3, horizontal padding 4 |
 
 ### Compatibility notes
 
@@ -415,8 +415,9 @@ hollow.ui.topbar.invalidate()       -- redraw
 `mount` is for a complete replacement.
 
 The shipped configuration enables `split_right` and `split_down`, while `minimize`, `maximize`, and `close` are opt-in.
-The `maximize` button toggles between maximized and restored window sizes.
-Set an option to `true` to show its button, `false` to hide it, or pass `{ id?, text?, style? }` to show and customize it.
+The `maximize` button toggles between maximized and restored window sizes and switches its icon automatically.
+Set an option to `true` to show its button, `false` to hide it, or pass `{ id?, text?, restore_text?, style? }` to show and customize it (`restore_text` applies to `maximize` while maximized).
+On Windows with `window_titlebar_show = false`, the maximize button participates in native Windows 11 Snap Layouts on hover and suppresses its default Hollow tooltip unless `tooltip` is explicitly configured; custom top-bar widgets can opt into this with `hollow.ui.bar.custom({ window_action = "maximize", ... })`.
 These buttons and `new_tab` show their built-in labels on hover by default.
 Set `tooltip = false` to disable a button’s tooltip or `tooltip = "Custom label"` to customize it.
 Tooltips show the current shortcut when available unless `tooltip_shortcut = false`.
@@ -883,8 +884,10 @@ Pass an ID to clear only toast with matching `id`.
 
 ```lua
 hollow.ui.input.open({
-  prompt = "Rename",
-  default = "value",
+  prompt = "Rename workspace",
+  default = "main",
+  placeholder = "Workspace name",
+  confirm_label = "Rename",
   width = 48, height = 8,
   backdrop = ...,
   chrome = ...,
@@ -898,6 +901,10 @@ hollow.ui.input.close()
 
 `Enter` confirms, `Escape` cancels, `Backspace` deletes, printable
 keys append. A visible caret is rendered.
+
+Set `placeholder` to show a hint in an empty field.
+Set `confirm_label` to show Cancel and a primary button with that label.
+The new-workspace name prompt and both rename prompts use this dialog.
 
 ### `hollow.ui.confirm`
 
@@ -967,8 +974,20 @@ hollow.ui.select.open({
   chrome = ...,
   theme = ...,
   actions = {
-    { name = "open",  desc = "open",  fn = function(item) end, key = "<Enter>" },
-    { name = "rename", desc = "rename", fn = function(item) end, key = "<C-r>" },
+    {
+      name = "open",
+      desc = function(item) return item.is_open and "switch" or "open" end,
+      fn = function(item) end,
+      key = "<Enter>",
+    },
+    {
+      name = "rename",
+      desc = "rename",
+      scope = "row",
+      when = function(item) return item.is_open end,
+      fn = function(item) end,
+      key = "<C-r>",
+    },
   },
   on_cancel = function() end,
 })
@@ -999,6 +1018,10 @@ processes from them.
 
 The first action is the primary action bound to `Enter` (or whatever
 key you put in `actions[1].key`).
+`when(item)` hides unsupported action hints and disables those keys.
+`desc(item)` may return a row-specific footer label.
+Set `scope = "row"` on actions that act on the selected row.
+Their hints lead the footer with brighter labels, and global hints stay pinned to the right.
 
 Optional `group_by(item)` returns a category key, ordered lexically; filtering remains global and ranks matches within each category.
 `group_label(key)` supplies its heading, and `group_item(key)` supplies the payload passed to actions when that heading is focused.

@@ -276,9 +276,10 @@ pub const GridDebug = struct {
                     if (tab.maximized_show_background) if (tab.root_split) |node| self.pushTree(tab_index, tab, node, bounds, cell_w_px, cell_h_px);
                     self.pushPane(tab_index, tab, pane, bounds, tab.maximized_show_background);
                 } else if (tab.root_split) |node| self.pushTree(tab_index, tab, node, bounds, cell_w_px, cell_h_px);
-                for (tab.panes.items) |pane| {
-                    if (!pane.is_floating or pane.is_hidden or same(tab.maximized_pane, pane)) continue;
-                    self.pushPane(tab_index, tab, pane, mux.floatingPaneBounds(bounds, pane), true);
+                var leaves: [mux.MAX_LAYOUT_LEAVES]mux.LayoutLeaf = undefined;
+                for (tab.computeLayoutInBounds(bounds, &leaves, cell_w_px, cell_h_px)) |leaf| {
+                    if (!leaf.pane.is_floating or same(tab.maximized_pane, leaf.pane)) continue;
+                    self.pushPane(tab_index, tab, leaf.pane, leaf.bounds, true);
                 }
                 self.pushHidden(tab_index, tab, bounds);
             };
@@ -313,6 +314,11 @@ pub const GridDebug = struct {
             else
                 self.string("{s}", .{item.text});
         }
+    }
+
+    pub fn setMeasureText(self: *GridDebug, fn_ptr: c.HollowClayMeasureTextFn, user_data: ?*anyopaque, font_generation: u32) void {
+        if (self.context == null) self.context = c.hollow_clay_create();
+        if (self.context) |ctx| c.hollow_clay_set_measure_text(ctx, fn_ptr, user_data, font_generation);
     }
 
     pub fn layout(self: *GridDebug, width: f32, height: f32, cell_w: f32, cell_h: f32, dt: f32) c.Clay_RenderCommandArray {

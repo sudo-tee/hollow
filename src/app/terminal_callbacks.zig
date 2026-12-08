@@ -51,6 +51,7 @@ fn bellCallback(_: ?*anyopaque, userdata: ?*anyopaque) callconv(.c) void {
         // any rendering data from ghostty's parser thread.
         pane.bell_flash_color = null;
         pane.bell_dirty = true;
+        pane.bell_sound_pending = true;
     }
 }
 

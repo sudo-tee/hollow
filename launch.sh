@@ -165,7 +165,7 @@ fi
 
 if [[ $INSTALL -eq 1 ]]; then
   WINDOWS_APP_DIR="$(wslpath -u 'C:\Applications\Hollow')"
-  for name in "$EXE_NAME" "$GUI_NAME" hollow-cli.exe; do
+  for name in "$EXE_NAME" "$GUI_NAME" hollow-cli.exe lua.dll; do
     if [[ ! -f "$BIN_DIR/$name" ]]; then
       echo "[launch] missing $BIN_DIR/$name; build before installing" >&2
       exit 1
@@ -201,13 +201,17 @@ if [[ $INSTALL -eq 1 ]]; then
   PHASE_START=$SECONDS
   mkdir -p "$WINDOWS_APP_DIR"
   echo "[launch] copying Windows artifacts to $WINDOWS_APP_DIR (log: $INSTALL_LOG)"
-  for name in "$EXE_NAME" "$GUI_NAME" hollow-cli.exe hollow-cli.py; do
+  for name in "$EXE_NAME" "$GUI_NAME" hollow-cli.exe hollow-cli.py lua.dll; do
     copy_if_exists "$BIN_DIR/$name" "$WINDOWS_APP_DIR/$name"
   done
   if [[ $PDB -eq 1 ]]; then
     for name in "$PDB_NAME" "$GUI_PDB_NAME"; do
       copy_if_exists "$BIN_DIR/$name" "$WINDOWS_APP_DIR/$name"
     done
+  fi
+  if [[ -d "$BIN_DIR/fonts" ]]; then
+    mkdir -p "$WINDOWS_APP_DIR/fonts"
+    cp -Ru --preserve=timestamps "$BIN_DIR/fonts/." "$WINDOWS_APP_DIR/fonts/"
   fi
   mkdir -p "$WINDOWS_APP_DIR/cli/linux-x86_64" "$WINDOWS_APP_DIR/cli/linux-aarch64"
   for name in linux-x86_64/hollow-cli linux-aarch64/hollow-cli SHA256SUMS; do

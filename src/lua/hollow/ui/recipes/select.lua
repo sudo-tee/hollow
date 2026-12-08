@@ -15,7 +15,8 @@ return sheet.define("select", {
   muted = common.muted,
   key_hint = common.key_hint,
   match = common.key_hint,
-  hint_separator = { fg = "divider" },
+  row_hint = { fg = "fg" },
+  global_hint = { fg = "muted" },
   label = {
     fg = "fg",
     hovered = { fg = "hover_fg" },

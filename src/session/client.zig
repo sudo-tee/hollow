@@ -105,6 +105,7 @@ pub const Client = struct {
     respawn_supported: bool = false,
     tab_transfer_supported: bool = false,
     create_id_supported: bool = false,
+    cell_size_supported: bool = false,
     wsl_keepalive_supported: bool = false,
     /// Recent in-place owner handoff from the welcome, until taken.
     handoff: ?Handoff = null,
@@ -477,6 +478,7 @@ pub const Client = struct {
                 self.respawn_supported = p.hasFeature(w.features, "respawn");
                 self.tab_transfer_supported = p.hasFeature(w.features, "tab-transfer");
                 self.create_id_supported = p.hasFeature(w.features, "create-id");
+                self.cell_size_supported = p.hasFeature(w.features, p.cell_size_feature);
                 self.wsl_keepalive_supported = p.hasFeature(w.features, "wsl-keepalive");
                 if (w.handoff) |notice| if (shortBuild(notice.from)) |from| if (shortBuild(notice.to)) |to| {
                     self.handoff = .{ .owner_pid = w.owner_pid, .from = from, .to = to, .ok = notice.ok };

@@ -21,6 +21,7 @@ A Windows release zip should contain:
 | -------------------------------------------- | -------------------------------------------- |
 | `hollow.exe`                                 | Console launcher and `hollow cli …` host     |
 | `hollow-native.exe`                          | Actual GUI process                           |
+| `lua.dll`                                    | Bundled LuaJIT runtime shared library        |
 | `hollow-cli.exe`                             | Standalone shared Zig CLI                   |
 | `hollow-cli.py` _(optional)_                 | Legacy Python compatibility client          |
 | `cli/SHA256SUMS`                             | Checksums for standalone guest CLIs         |
@@ -52,6 +53,7 @@ After a user unpacks a release and runs `hollow.exe` once:
 <install dir>/
   hollow.exe
   hollow-native.exe
+  lua.dll                     # bundled LuaJIT runtime
   hollow-cli.exe              # standalone Zig CLI
   hollow-cli.py               # Python compatibility fallback
   cli/

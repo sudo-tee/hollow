@@ -15,7 +15,7 @@ local MAX_INPUT_ROWS = 7
 local KIND_LABELS = { ["function"] = "fn", boolean = "bool" }
 
 local function text(value, style)
-  return c.text(value, style, { wrap = "none" })
+  return c.text(value, style, { wrap = "none", font = "mono" })
 end
 
 local function spacer()
@@ -121,7 +121,11 @@ local function input_line(line, theme, h, input, id_prefix, prompt, focused)
   local plain = { fg = theme.input_fg }
   local has_cursor = editor.cursor >= offset and editor.cursor <= offset + #value
   return c.row({
-    c.text(ui.when(offset == 0, prompt or "> ", ".. "), { fg = theme.title }),
+    c.text(
+      ui.when(offset == 0, prompt or "> ", ".. "),
+      { fg = theme.title },
+      { wrap = "none", font = "mono" }
+    ),
     ui.when(has_cursor, function()
       local col = editor.cursor - offset
       local next_col = editor.next(editor.cursor) - offset
@@ -168,7 +172,7 @@ local function key_hints(muted, h, scrolled, docked)
     hints[#hints + 1] = { "PgUp/PgDn", "scroll" }
   end
   hints.id, hints.height, hints.width, hints.scroll_x = "repl:footer", h, "grow", true
-  hints.plain, hints.separator, hints.description_style = true, " · ", muted
+  hints.description_style = muted
   return c.hints(hints)
 end
 
@@ -185,11 +189,12 @@ end
 -- Returns the layout and the height it needs when the modal has no fixed height.
 function M.render(theme, ctx, opts)
   local h = props.cell_h(ctx)
+  local mono_h = props.mono_cell_h(ctx)
   local muted = { fg = theme.muted or theme.fg }
 
   local menu, menu_rows = {}, 0
   if completion.menu then
-    menu, menu_rows = candidate_rows(completion.menu, theme, h, muted)
+    menu, menu_rows = candidate_rows(completion.menu, theme, mono_h, muted)
   end
   local hint = tools.hint(editor.text, editor.cursor, eval.env, completion.selected())
   local assist_rows = menu_rows + (hint and 1 or 0)
@@ -197,17 +202,17 @@ function M.render(theme, ctx, opts)
   local lines = editor.lines()
   local input_rows = math.min(MAX_INPUT_ROWS, #lines)
 
-  local rows = transcript_rows(ctx, opts, h, input_rows + assist_rows)
+  local rows = transcript_rows(ctx, opts, mono_h, input_rows + assist_rows)
   local _, last, hidden = transcript.window(rows)
   local output_rows = math.min(rows, #transcript.lines)
 
   local sections = 3 + (output_rows > 0 and 1 or 0) + (assist_rows > 0 and 1 or 0)
-  local height = (2 + output_rows + assist_rows + input_rows) * h + (sections - 1) * GAP
+  local height = 2 * h + (output_rows + assist_rows + input_rows) * mono_h + (sections - 1) * GAP
 
   return c.column({
     title_bar(theme, h, muted, #transcript.lines - last),
     ui.when(output_rows > 0, function()
-      return output_view(theme, h, ctx, opts, rows)
+      return output_view(theme, mono_h, ctx, opts, rows)
     end),
     ui.when(assist_rows > 0, function()
       return c.column({
@@ -218,19 +223,19 @@ function M.render(theme, ctx, opts)
       }, {
         id = "repl:completion",
         width = "grow",
-        height = assist_rows * h,
+        height = assist_rows * mono_h,
         scroll_x = true,
         style = { bg = theme.input_bg },
       })
     end),
     c.column(
       ui.each(lines, function(line)
-        return input_line(line, theme, h, nil, nil, nil, ctx.focused)
+        return input_line(line, theme, mono_h, nil, nil, nil, ctx.focused)
       end),
       {
         id = "repl:input",
         width = "grow",
-        height = input_rows * h,
+        height = input_rows * mono_h,
         scroll = true,
         scroll_x = true,
         reveal = "repl:caret",

@@ -13,7 +13,7 @@ describe("widget style recipes", function()
     return assert(clay.text_node(hollow.ui, text), "missing text: " .. text)
   end
 
-  local theme = { title = "#123456", muted = "#654321" }
+  local theme = { fg = "#abcdef", title = "#123456", muted = "#654321" }
 
   it("keeps select header and hints on its custom theme", function()
     hollow.ui.select.open({
@@ -25,7 +25,7 @@ describe("widget style recipes", function()
     assert.equals(theme.title, segment("Styled:").fg)
     assert.is_true(segment("Styled:").bold)
     assert.equals(theme.title, segment("Filter: ").fg)
-    assert.equals(theme.muted, segment(" Choose").fg)
+    assert.equals(theme.muted, segment("Choose ").fg)
   end)
 
   it("keeps palette header and hints on its custom theme", function()
@@ -37,7 +37,8 @@ describe("widget style recipes", function()
     assert.equals(theme.title, segment("Styled:").fg)
     assert.is_true(segment("Styled:").bold)
     assert.equals(theme.title, segment("Filter: ").fg)
-    assert.equals(theme.muted, segment(" dismiss").fg)
+    assert.equals(theme.fg, segment("Execute ").fg)
+    assert.equals(theme.muted, segment("Dismiss ").fg)
   end)
 
   it("keeps mux search styles on its custom theme", function()
@@ -51,6 +52,7 @@ describe("widget style recipes", function()
     hollow.ui.activity.open({ theme = theme })
     assert.equals(theme.title, segment("Activity  ").fg)
     assert.is_true(segment("Activity  ").bold)
-    assert.equals(theme.muted, segment(" views   ").fg)
+    assert.equals(theme.muted, segment("   Views ").fg)
+    assert.is_nil(clay.text_node(hollow.ui, "Open "))
   end)
 end)

@@ -10,6 +10,7 @@ const core = @import("session_core.zig");
 const delivery = @import("session_stream.zig");
 const attachment = @import("session_attachment.zig");
 const pty = @import("pty.zig");
+const kitty_file = @import("kitty_file.zig");
 const Vt = @import("session_vt.zig").Vt;
 const session_vt = @import("session_vt.zig");
 const handoff = @import("session_handoff.zig");
@@ -123,6 +124,7 @@ const Pane = struct {
     vt: *Vt,
     cols: u16,
     rows: u16,
+    cell_size: ?p.CellSize = null,
     /// Spawn request as JSON, kept for state files and later respawn.
     spawn: []u8,
     close_on_exit: bool = false,
@@ -133,6 +135,8 @@ const Pane = struct {
     stream: delivery.Stream = .{},
     /// Client input and VT query replies waiting for the PTY.
     input: Queue = .{},
+    /// Turns guest image files into pixels the client can display.
+    kitty: kitty_file.Filter = .{},
     removed: bool = false,
 };
 
@@ -343,6 +347,54 @@ test "direct feed fast path sends credited prefix and queues remainder" {
     try std.testing.expectEqualStrings("hello", client.out.slice()[p.header_len..]);
 }
 
+test "a transfer with budget left keeps the owner from sleeping in poll" {
+    const a = std.testing.allocator;
+    var owner = Owner.init(a, std.testing.io);
+    defer owner.deinit();
+    var client: Client = .{ .fd = -1 };
+    defer client.out.deinit(a);
+    var session: Session = .{ .meta = .{ .id = @splat('k') } };
+    defer session.panes.deinit(a);
+    var vt = try session_vt.Vt.create(a, 80, 24, 0);
+    defer vt.destroy();
+    var pane: Pane = .{ .id = 1, .pid = -1, .master = -1, .launch = -1, .vt = vt, .cols = 80, .rows = 24, .spawn = undefined };
+    defer pane.stream.deinit(a);
+    defer pane.kitty.deinit(a);
+    try session.panes.append(a, &pane);
+    try owner.sessions.append(a, &session);
+    defer owner.sessions.clearRetainingCapacity();
+    _ = attachment.link(&client, &session);
+    pane.stream.snapshot_pending = false;
+
+    const path = "/tmp/tty-graphics-protocol-hollow-owner-pump-test.rgb";
+    {
+        const fd = c.open(path, c.O_WRONLY | c.O_CREAT | c.O_TRUNC | c.O_CLOEXEC, @as(c_uint, 0o600));
+        if (fd < 0) return error.TestFileFailed;
+        defer _ = c.close(fd);
+        if (c.ftruncate(fd, p.resync_limit) != 0) return error.TestFileFailed;
+    }
+    var b64: [128]u8 = undefined;
+    var command: [256]u8 = undefined;
+    const apc = try std.fmt.bufPrint(&command, "\x1b_Ga=T,f=24,s=1024,v=1024,t=t;{s}\x1b\\", .{std.base64.standard.Encoder.encode(&b64, path)});
+    var sink: Owner.PaneSink = .{ .owner = &owner, .s = &session, .pane = &pane };
+    try std.testing.expect(owner.canHandoff());
+    try pane.kitty.feed(a, apc[0..1], &sink);
+    try std.testing.expect(!owner.canHandoff());
+    try pane.kitty.feed(a, apc[1..], &sink);
+    try std.testing.expect(pane.kitty.busy());
+    // Bytes sent within credit leave budget for the next pump.
+    try std.testing.expect(owner.pumpKitties());
+    // Without credit the queue fills and the owner waits for the client.
+    var pumps: usize = 0;
+    while (owner.pumpKitties()) pumps += 1;
+    try std.testing.expect(pane.kitty.busy() and pumps < 4);
+    try std.testing.expect(!owner.canHandoff());
+    // Draining the queue lets the transfer resume.
+    pane.stream.unsent.clear();
+    _ = owner.pumpKitties();
+    try std.testing.expect(pane.stream.unsent.len() > 0);
+}
+
 const Slot = union(enum) { listen, signal, client: *Client, master: struct { s: *Session, pane: *Pane }, launch: *Pane };
 
 pub const Owner = struct {
@@ -435,13 +487,15 @@ pub const Owner = struct {
         self.slots.clearRetainingCapacity();
         if (self.listen_fd >= 0 and self.stop != .kill and self.stop != .retire) try self.watch(.listen, self.listen_fd, c.POLLIN);
         if (self.signal_fd >= 0) try self.watch(.signal, self.signal_fd, c.POLLIN);
+        const pumping = self.pumpKitties();
         for (self.clients.items) |client| {
             if (client.dead) continue;
             const events: c_int = if (client.closing) 0 else c.POLLIN;
             try self.watch(.{ .client = client }, client.fd, events | if (client.wantsPollout()) @as(c_int, c.POLLOUT) else 0);
         }
         for (self.sessions.items) |s| for (s.panes.items) |pane| {
-            if (pane.master >= 0) try self.watch(.{ .master = .{ .s = s, .pane = pane } }, pane.master, c.POLLIN | if (pane.input.len() > 0) @as(c_int, c.POLLOUT) else 0);
+            // A busy filter holds output; the PTY waits until it is sent.
+            if (pane.master >= 0 and pane.kitty.heldBytes() < kitty_file.read_ahead) try self.watch(.{ .master = .{ .s = s, .pane = pane } }, pane.master, c.POLLIN | if (pane.input.len() > 0) @as(c_int, c.POLLOUT) else 0);
             if (pane.launch >= 0) try self.watch(.{ .launch = pane }, pane.launch, c.POLLIN);
         };
 
@@ -455,13 +509,15 @@ pub const Owner = struct {
         };
         if (!self.had_client and self.sessions.items.len == 0) timeout = clampTimeout(timeout, self.started + startup_grace_ms - now);
         for (self.sessions.items) |s| for (s.panes.items) |pane| if (pane.status != null and s.client != null and
-            pane.master >= 0 and pane.stream.exitReady(true))
+            pane.master >= 0 and !pane.kitty.hasPending() and pane.stream.exitReady(true))
         {
             timeout = clampTimeout(timeout, pane.exit_deadline - now);
         };
         // Without signalfd (tests), exits are only noticed by polling.
         if (self.signal_fd < 0) timeout = clampTimeout(timeout, 20);
 
+        // Nothing wakes the poll for a transfer that still has room.
+        if (pumping) timeout = 0;
         const polled = c.poll(self.fds.items.ptr, @intCast(self.fds.items.len), timeout);
         if (polled < 0 and errno() != c.EINTR) return error.PollFailed;
         if (polled > 0) for (self.fds.items, self.slots.items) |fd, slot| {
@@ -516,8 +572,7 @@ pub const Owner = struct {
             }
         };
         self.collect();
-        // A pane still waiting for its exec status would lose the pipe.
-        if (self.handoff != null and self.stop == .none and !self.launching()) self.execHandoff();
+        if (self.handoff != null and self.stop == .none and self.canHandoff()) self.execHandoff();
         if (self.stop != .kill and self.upgrade.ready(self.sessionsEmpty())) self.stop = .retire;
         if (self.touch_paths.len > 0 and nowMs() - self.touched >= touch_interval_ms) {
             self.touched = nowMs();
@@ -680,9 +735,13 @@ pub const Owner = struct {
         return .{ .from = &notice.from, .to = &notice.to, .ok = notice.ok };
     }
 
-    fn launching(self: *const Owner) bool {
-        for (self.sessions.items) |s| for (s.panes.items) |pane| if (pane.launch >= 0) return true;
-        return false;
+    fn canHandoff(self: *const Owner) bool {
+        for (self.sessions.items) |s| for (s.panes.items) |pane| {
+            // The exec pipe and bytes still held by the filter are not in
+            // the terminal snapshot handed to the successor.
+            if (pane.launch >= 0 or pane.kitty.hasPending()) return false;
+        };
+        return true;
     }
 
     /// Only returns when the exec failed; this build keeps serving and never
@@ -886,7 +945,10 @@ pub const Owner = struct {
                 client.trace_identity = trace.Identity.capture(hello.value.trace);
                 const identity = client.trace_identity.wire();
                 std.log.info("session.client.hello instance={s} build={s} connection={s} role={s} pid={d} probe={any}", .{ identity.instance, identity.build, identity.connection, identity.role, identity.pid, hello.value.owner_probe });
-                self.sendJson(client, .welcome, p.Welcome{ .ghostty = self.identity, .snapshot = if (client.binary) .binary else .vt, .owner_pid = c.getpid(), .host = self.host, .features = &p.posix_owner_features, .owner_build = self.upgrade.identity(), .retiring = (hello.value.owner_probe and self.handoff != null) or self.upgrade.ready(self.sessionsEmpty()), .handoff = self.recentHandoff(), .window = if (hello.value.window != 0) client.window else 0 });
+                // Let clients connect while a deferred handoff waits for
+                // output credit or for more bytes from a pane.
+                const handing_off = hello.value.owner_probe and self.handoff != null and self.canHandoff();
+                self.sendJson(client, .welcome, p.Welcome{ .ghostty = self.identity, .snapshot = if (client.binary) .binary else .vt, .owner_pid = c.getpid(), .host = self.host, .features = &p.posix_owner_features, .owner_build = self.upgrade.identity(), .retiring = handing_off or self.upgrade.ready(self.sessionsEmpty()), .handoff = self.recentHandoff(), .window = if (hello.value.window != 0) client.window else 0 });
             },
             .request => {
                 const parsed = try p.parse(p.Request, self.a, payload);
@@ -907,7 +969,7 @@ pub const Owner = struct {
             .resize => {
                 const size = try p.decodeResize(payload);
                 const pane = self.attachedPane(client, h.stream) orelse return;
-                try resizePane(pane, size.cols, size.rows);
+                try self.resizePane(pane, size);
             },
             .credit => {
                 const grant = try p.decodeCreditLimit(payload, client.window);
@@ -1089,7 +1151,7 @@ pub const Owner = struct {
             self.sendJson(other, .event, p.Event{ .event = .taken, .session = &s.meta.id, .takeover = value });
         }
         for (sizes) |size| if (s.find(size.pane)) |pane| {
-            if (size.cols > 0 and size.rows > 0) resizePane(pane, size.cols, size.rows) catch {};
+            if (size.cols > 0 and size.rows > 0) self.resizePane(pane, .{ .cols = size.cols, .rows = size.rows }) catch {};
         };
         var arena_state = std.heap.ArenaAllocator.init(self.a);
         defer arena_state.deinit();
@@ -1194,11 +1256,12 @@ pub const Owner = struct {
         errdefer self.a.free(spawn_json);
         const vt = try Vt.create(self.a, spawn.cols, spawn.rows, self.scrollback_bytes);
         errdefer vt.destroy();
+        if (spawn.cell_size) |cell_size| try vt.resize(.{ .cols = spawn.cols, .rows = spawn.rows, .cell_size = cell_size });
         const pane = try self.a.create(Pane);
         errdefer self.a.destroy(pane);
         try s.panes.ensureUnusedCapacity(self.a, 1);
-        const child = try self.forkChild(spawn, spawn.cols, spawn.rows);
-        pane.* = .{ .id = prepared.id, .pid = child.pid, .master = child.master, .launch = child.launch, .vt = vt, .cols = spawn.cols, .rows = spawn.rows, .spawn = spawn_json, .close_on_exit = @import("pty_protocol.zig").sessionCloseOnExit(spawn) };
+        const child = try self.forkChild(spawn, spawn.cols, spawn.rows, spawn.cell_size);
+        pane.* = .{ .id = prepared.id, .pid = child.pid, .master = child.master, .launch = child.launch, .vt = vt, .cols = spawn.cols, .rows = spawn.rows, .cell_size = spawn.cell_size, .spawn = spawn_json, .close_on_exit = @import("pty_protocol.zig").sessionCloseOnExit(spawn) };
         s.panes.appendAssumeCapacity(pane);
         prepared.commit(&s.meta);
         self.saveState(s);
@@ -1213,11 +1276,12 @@ pub const Owner = struct {
         var arena_state = std.heap.ArenaAllocator.init(self.a);
         defer arena_state.deinit();
         const spawn = try std.json.parseFromSliceLeaky(p.Spawn, arena_state.allocator(), pane.spawn, .{ .ignore_unknown_fields = true });
-        const child = try self.forkChild(spawn, pane.cols, pane.rows);
+        const child = try self.forkChild(spawn, pane.cols, pane.rows, pane.cell_size);
         // Late output of the old process (already reported dead) is dropped.
         if (pane.master >= 0) _ = c.close(pane.master);
         if (pane.launch >= 0) _ = c.close(pane.launch);
         pane.input.clear();
+        pane.kitty.reset();
         pane.stream.respawn();
         pane.pid = child.pid;
         pane.master = child.master;
@@ -1230,7 +1294,7 @@ pub const Owner = struct {
 
     const Child = struct { pid: c.pid_t, master: c_int, launch: c_int };
 
-    fn forkChild(self: *Owner, spawn: p.Spawn, cols: u16, rows: u16) !Child {
+    fn forkChild(self: *Owner, spawn: p.Spawn, cols: u16, rows: u16, cell_size: ?p.CellSize) !Child {
         var launch: [2]c_int = undefined;
         if (c.pipe2(&launch, c.O_CLOEXEC | c.O_NONBLOCK) != 0) return error.PipeFailed;
         errdefer _ = c.close(launch[0]);
@@ -1238,6 +1302,7 @@ pub const Owner = struct {
         var size = std.mem.zeroes(c.struct_winsize);
         size.ws_col = cols;
         size.ws_row = rows;
+        pty.setPixels(&size, cell_size);
         var master: c_int = -1;
         const pid = c.forkpty(&master, null, null, &size);
         if (pid < 0) return error.ForkFailed;
@@ -1279,8 +1344,9 @@ pub const Owner = struct {
     fn readPane(self: *Owner, s: *Session, pane: *Pane) void {
         var filled: usize = 0;
         var eof = false;
-        while (filled < self.read_buf.len) {
-            const n = c.read(pane.master, self.read_buf[filled..].ptr, self.read_buf.len - filled);
+        const limit = @min(self.read_buf.len, kitty_file.read_ahead - pane.kitty.heldBytes());
+        while (filled < limit) {
+            const n = c.read(pane.master, self.read_buf[filled..limit].ptr, limit - filled);
             if (n > 0) {
                 filled += @intCast(n);
                 continue;
@@ -1291,28 +1357,67 @@ pub const Owner = struct {
             eof = true;
             break;
         }
-        if (filled > 0) self.feed(s, pane, self.read_buf[0..filled]);
+        var sink: PaneSink = .{ .owner = self, .s = s, .pane = pane };
+        if (filled > 0) pane.kitty.feed(self.a, self.read_buf[0..filled], &sink) catch |err| {
+            std.log.warn("kitty file filter: {s}", .{@errorName(err)});
+            pane.kitty.reset();
+        };
         if (eof) {
             _ = c.close(pane.master);
             pane.master = -1;
             pane.input.clear();
+            if (!pane.kitty.busy()) pane.kitty.finish(&sink) catch {};
             self.flushPane(s, pane);
         }
     }
 
+    /// Sends a pending image while the client keeps up, so its pixels do
+    /// not overflow the resync queue.
+    fn pumpKitty(self: *Owner, s: *Session, pane: *Pane) void {
+        const budget = @min(kittyBudget(s, pane), kitty_file.pump_work_limit);
+        if (budget == 0) return;
+        var sink: PaneSink = .{ .owner = self, .s = s, .pane = pane };
+        pane.kitty.pump(self.a, &sink, budget) catch |err| {
+            std.log.warn("kitty file filter: {s}", .{@errorName(err)});
+            pane.kitty.reset();
+        };
+        if (pane.master < 0 and !pane.kitty.busy()) pane.kitty.finish(&sink) catch {};
+    }
+
+    /// True when a transfer can continue without waiting for the client.
+    fn pumpKitties(self: *Owner) bool {
+        var more = false;
+        for (self.sessions.items) |s| for (s.panes.items) |pane| if (pane.kitty.busy()) {
+            self.pumpKitty(s, pane);
+            more = more or (pane.kitty.busy() and kittyBudget(s, pane) > 0);
+        };
+        return more;
+    }
+
+    fn kittyBudget(s: *Session, pane: *Pane) usize {
+        const live = s.client != null and s.meta.offer == null and !pane.stream.snapshot_pending and !pane.stream.stale and !pane.stream.exit_sent;
+        return if (live) (p.resync_limit / 2) -| pane.stream.unsent.len() else std.math.maxInt(usize);
+    }
+
+    const PaneSink = struct {
+        owner: *Owner,
+        s: *Session,
+        pane: *Pane,
+
+        pub fn write(self: *PaneSink, bytes: []const u8) !void {
+            self.owner.feed(self.s, self.pane, bytes);
+        }
+    };
+
     /// All PTY bytes go through the owner VT, even with no client attached.
     fn feed(self: *Owner, s: *Session, pane: *Pane, bytes: []const u8) void {
         pane.vt.write(bytes);
-        var replies = pane.vt.takeReplies();
-        defer replies.deinit(self.a);
-        if (replies.items.len > 0 and pane.master >= 0 and pane.input.len() + replies.items.len <= input_limit) {
-            pane.input.append(self.a, replies.items, input_limit) catch {};
-        }
+        const replied = self.queueVtReplies(pane);
         // Output after the exit status only updates the VT (and so the next
         // snapshot); the client has already been told the pane is dead.
         const client = s.client orelse return;
         client.noteOutput(bytes.len, nowMs());
-        if (replies.items.len > 0 or pane.status != null) client.flush_now = true;
+        if (replied or pane.status != null) client.flush_now = true;
         var remaining = bytes;
         if (s.meta.offer == null and !pane.stream.snapshot_pending and !pane.stream.stale and !pane.stream.exit_sent and pane.stream.unsent.len() == 0) {
             while (remaining.len > 0 and pane.stream.credit > 0) {
@@ -1349,7 +1454,7 @@ pub const Owner = struct {
             pane.stream.consumeOutput(bytes.len);
         }
         if (pane.stream.credit == 0 or pane.stream.stale) client.flush_now = true;
-        if (pane.status) |status| if (pane.stream.exitReady(pane.master < 0 or nowMs() >= pane.exit_deadline)) {
+        if (pane.status) |status| if (!pane.kitty.hasPending() and pane.stream.exitReady(pane.master < 0 or nowMs() >= pane.exit_deadline)) {
             if (self.send(client, .exit, pane.id, &p.encodeExit(status))) pane.stream.exit_sent = true;
         };
     }
@@ -1386,11 +1491,25 @@ pub const Owner = struct {
         };
     }
 
-    fn resizePane(pane: *Pane, cols: u16, rows: u16) !void {
-        try pane.vt.resize(cols, rows);
-        pane.cols = cols;
-        pane.rows = rows;
-        if (pane.master >= 0) pty.applyResize(pane.master, cols, rows);
+    fn queueVtReplies(self: *Owner, pane: *Pane) bool {
+        var replies = pane.vt.takeReplies();
+        defer replies.deinit(self.a);
+        if (replies.items.len > 0 and pane.master >= 0 and pane.input.len() + replies.items.len <= input_limit) {
+            pane.input.append(self.a, replies.items, input_limit) catch {};
+        }
+        return replies.items.len > 0;
+    }
+
+    fn resizePane(self: *Owner, pane: *Pane, size: p.Resize) !void {
+        try pane.vt.resize(size);
+        _ = self.queueVtReplies(pane);
+        const cell_size = size.cell_size orelse pane.cell_size;
+        if (pane.master >= 0 and (size.cell_size == null or pane.cols != size.cols or pane.rows != size.rows or !std.meta.eql(cell_size, pane.cell_size))) {
+            pty.applyResize(pane.master, .{ .cols = size.cols, .rows = size.rows, .cell_size = cell_size });
+        }
+        pane.cols = size.cols;
+        pane.rows = size.rows;
+        pane.cell_size = cell_size;
     }
 
     fn closePane(self: *Owner, s: *Session, pane: *Pane) void {
@@ -1457,6 +1576,7 @@ pub const Owner = struct {
         if (pane.master >= 0) _ = c.close(pane.master);
         if (pane.launch >= 0) _ = c.close(pane.launch);
         pane.vt.destroy();
+        pane.kitty.deinit(self.a);
         pane.input.deinit(self.a);
         pane.stream.deinit(self.a);
         self.a.free(pane.spawn);

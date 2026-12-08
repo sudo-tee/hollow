@@ -13,6 +13,38 @@ describe("config test suite", function()
   end)
 
   describe("config.set", function()
+    it("forwards custom pane buttons and replaces the previous list", function()
+      local action = function() end
+      hollow.config.set({
+        pane_controls = {
+          "split_right",
+          {
+            icon = "◎",
+            label = "Focus",
+            action = action,
+          },
+        },
+      })
+      assert.equals(2, #recorded.config.pane_controls)
+      assert.equals(action, recorded.config.pane_controls[2].action)
+
+      hollow.config.set({ pane_controls = { "close" } })
+      assert.same({ "close" }, hollow.config.get("pane_controls"))
+      hollow.config.set({ pane_controls = false })
+      assert.is_false(recorded.config.pane_controls)
+      hollow.config.set({ pane_controls = true })
+    end)
+
+    it("restores pane buttons drawn with hollow.ui.icons", function()
+      local icons = require("hollow.ui.icons")
+      hollow.config.set({ pane_controls = false })
+      hollow.config.set({ pane_controls = true })
+      local zoom = recorded.config.pane_controls[4]
+      assert.equals("zoom", zoom.action)
+      assert.equals(icons.window_zoom, zoom.icon)
+      assert.equals(icons.window_unzoom, zoom.alternate_icon)
+    end)
+
     it("forwards config to the host", function()
       hollow.config.set({ theme = { ui = { accent = "#abcdef" } } })
       harness.assert_equal(

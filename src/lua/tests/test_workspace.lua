@@ -456,4 +456,97 @@ describe("workspace test suite", function()
       }))
     end)
   end)
+
+  describe("floating layout files", function()
+    before_each(function()
+      env = harness.boot()
+      hollow, recorded, flush_deferred = env.hollow, env.recorded, env.flush_deferred
+    end)
+
+    it("exports a floating terminal loaded as a pill, with its restore bounds", function()
+      local path = "/tmp/floating.json"
+      recorded.files[path] = [[{
+        "tabs": [{ "panes": [{ "minimized": true, "x": 0.2, "y": 0.3, "width": 0.4, "height": 0.5 }] }]
+      }]]
+      hollow.workspace.bootstrap(hollow.workspace.load(path))
+      flush_deferred()
+
+      local pane = hollow.workspace.export_current().tabs[1].panes[1]
+      assert.is_true(pane.floating)
+      assert.is_true(pane.minimized)
+      assert.same({ 0.2, 0.3, 0.4, 0.5 }, { pane.x, pane.y, pane.width, pane.height })
+    end)
+
+    it("builds ordinary splits before floating leaves from the same file", function()
+      hollow.workspace.bootstrap({
+        tabs = {
+          { panes = { {}, { command = "float", floating = true }, { command = "tiled" } } },
+        },
+      })
+      flush_deferred()
+
+      assert.equals("tiled", recorded.split_pane_calls[1].command)
+      assert.equals("float", recorded.split_pane_calls[2].command)
+      assert.is_true(recorded.split_pane_calls[2].floating)
+    end)
+
+    it("restores a minimized floating frame's nested splits from an export", function()
+      local h = hollow
+      h.workspace.bootstrap({
+        tabs = {
+          {
+            panes = {
+              {},
+              { command = "first", minimized = true, width = 0.5 },
+              { command = "bottom", floating = true },
+              { command = "right", floating = true },
+            },
+          },
+        },
+      })
+      flush_deferred()
+
+      -- The outer divider is added before splitting its first child.
+      local tabs = h.term.tabs()
+      local first, bottom, right = table.unpack(tabs[1].panes, #tabs[1].panes - 2)
+      local content = env.host_api.get_pane_content
+      env.host_api.get_pane_content = function(id, include_tree)
+        local value = content(id)
+        if include_tree and id == first.id then
+          value.floating_tree = {
+            direction = "vertical",
+            size = 0.35,
+            first = { direction = "horizontal", size = 0.6, first = first.id, second = bottom.id },
+            second = right.id,
+          }
+        end
+        return value
+      end
+      local exported = h.json.decode(h.json.encode(h.workspace.export_current()))
+      local panes = exported.tabs[1].panes
+      local root_index = #panes - 2
+      assert.is_true(panes[root_index].minimized)
+      assert.equals(0.5, panes[root_index].width)
+      local outer, inner = panes[root_index + 1], panes[root_index + 2]
+      assert.same({ root_index, "vertical", 0.35 }, { outer.split_from, outer.direction, outer.size })
+      assert.same({ root_index, "horizontal", 0.6 }, { inner.split_from, inner.direction, inner.size })
+
+      local restored = harness.boot()
+      local host = restored.host_api
+      local split_pane = host.split_pane
+      local split_sources = {}
+      host.split_pane = function(opts)
+        if opts.command == "right" or opts.command == "bottom" then
+          split_sources[#split_sources + 1] = host.current_pane_id()
+          assert.is_false(opts.floating)
+        end
+        split_pane(opts)
+      end
+      restored.hollow.workspace.bootstrap(exported)
+      restored.flush_deferred()
+      local minimized = restored.recorded.set_pane_minimized
+      assert.is_true(minimized.minimized)
+      assert.same({ minimized.id, minimized.id }, split_sources)
+    end)
+  end)
 end)

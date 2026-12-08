@@ -163,6 +163,27 @@ pub const Config = struct {
             normal,
         };
 
+        pub const Ui = struct {
+            size: ?f32 = null,
+            line_height: ?f32 = null,
+            embolden: ?f32 = null,
+            regular_embolden: ?f32 = null,
+            bold_embolden: ?f32 = null,
+            family: ?[]u8 = null,
+            regular: ?[]u8 = null,
+            bold: ?[]u8 = null,
+            fallback_paths: std.ArrayListUnmanaged([]u8) = .empty,
+
+            pub fn deinit(self: *Ui, allocator: std.mem.Allocator) void {
+                freeOwned(allocator, &self.family);
+                freeOwned(allocator, &self.regular);
+                freeOwned(allocator, &self.bold);
+                for (self.fallback_paths.items) |path| allocator.free(path);
+                self.fallback_paths.deinit(allocator);
+                self.* = .{};
+            }
+        };
+
         size: f32 = 15,
         line_height: f32 = 1.0,
         padding_x: f32 = 0,
@@ -183,6 +204,7 @@ pub const Config = struct {
         italic: ?[]u8 = null,
         bold_italic: ?[]u8 = null,
         fallback_paths: std.ArrayListUnmanaged([]u8) = .empty,
+        ui: Ui = .{},
 
         pub fn deinit(self: *Fonts, allocator: std.mem.Allocator) void {
             freeOwned(allocator, &self.family);
@@ -192,6 +214,7 @@ pub const Config = struct {
             freeOwned(allocator, &self.bold_italic);
             for (self.fallback_paths.items) |path| allocator.free(path);
             self.fallback_paths.deinit(allocator);
+            self.ui.deinit(allocator);
             self.* = .{};
         }
     };
@@ -468,9 +491,10 @@ pub const Config = struct {
     pub const Bell = struct {
         /// Draw a brief flash overlay on the pane that received the BEL.
         visual: bool = true,
-        /// Reserved: emit an audible bell. Currently a no-op; the `term:bell`
-        /// Lua event can be used to play a sound from script in the meantime.
+        /// Play a sound on Windows when a terminal receives BEL.
         audible: bool = false,
+        /// Optional WAV path; null uses the bundled sound.
+        sound_path: ?[]u8 = null,
         /// Duration of the visual flash in milliseconds.
         visual_duration_ms: u32 = 150,
         /// RGB fill colour for the visual flash overlay.
@@ -520,6 +544,7 @@ pub const Config = struct {
     bottom_bar_bg: ghostty.ColorRgb = .{ .r = 28, .g = 30, .b = 38 },
     bottom_bar_draw_status: bool = true,
     split_width: f32 = 2.0,
+    floating_pane: FloatingPane = .{},
     split_active_color: ghostty.ColorRgb = .{ .r = 120, .g = 150, .b = 220 },
     split_inactive_color: ghostty.ColorRgb = .{ .r = 60, .g = 65, .b = 75 },
     floating_active_color: ghostty.ColorRgb = .{ .r = 120, .g = 150, .b = 220 },
@@ -536,6 +561,7 @@ pub const Config = struct {
     /// not enabled bracketed paste, or an embedded bracketed-paste terminator.
     paste_protection: bool = true,
     terminal_menu: bool = true,
+    pane_controls: @import("ui/pane_controls.zig").Settings = .{},
     /// Hold terminal content while DEC synchronized output is active. The
     /// terminal parser continues tracking mode 2026 when this is disabled.
     synchronized_output: bool = true,
@@ -566,6 +592,23 @@ pub const Config = struct {
     terminal_theme: TerminalTheme = .{},
     watch_dirs: std.ArrayListUnmanaged([]u8) = .empty,
 
+    pub const FloatingPane = struct {
+        border_radius: f32 = 8,
+        shadow_size: f32 = 16,
+        shadow_opacity: f32 = 0.45,
+        pills: Pills = .{},
+
+        pub const Pills = struct {
+            anchor: enum { bottom_right, bottom_left, top_right, top_left } = .bottom_right,
+            flow: enum { horizontal, vertical } = .horizontal,
+            gap: f32 = 10,
+        };
+
+        pub fn radius(self: FloatingPane, width: f32, height: f32) f32 {
+            return @min(self.border_radius, @min(width, height) * 0.5);
+        }
+    };
+
     pub fn init(allocator: std.mem.Allocator) Config {
         return .{ .allocator = allocator };
     }
@@ -580,6 +623,7 @@ pub const Config = struct {
         freeOwned(self.allocator, &self.window_title);
         freeOwned(self.allocator, &self.lib_dir);
         self.hyperlinks.deinit(self.allocator);
+        freeOwned(self.allocator, &self.bell.sound_path);
         self.background.deinit(self.allocator);
         self.custom_shader.deinit(self.allocator);
         for (self.watch_dirs.items) |dir| self.allocator.free(dir);
@@ -813,6 +857,16 @@ pub const Config = struct {
         try replaceOwned(self.allocator, &self.htp_transport, value);
     }
 
+    pub fn setBellSoundPath(self: *Config, path: ?[]const u8) !void {
+        var owned: ?[]u8 = null;
+        if (path) |value| {
+            if (!@import("app/audio_cues_windows.zig").isValidPath(value)) return error.InvalidSoundPath;
+            owned = try self.allocator.dupe(u8, value);
+        }
+        freeOwned(self.allocator, &self.bell.sound_path);
+        self.bell.sound_path = owned;
+    }
+
     pub fn setWindowTitle(self: *Config, value: []const u8) !void {
         try replaceOwned(self.allocator, &self.window_title, value);
     }
@@ -864,6 +918,51 @@ pub const Config = struct {
 
     pub fn addFontFallback(self: *Config, value: []const u8) !void {
         try self.fonts.fallback_paths.append(self.allocator, try self.allocator.dupe(u8, value));
+    }
+
+    pub fn clearUiFont(self: *Config) void {
+        self.fonts.ui.deinit(self.allocator);
+    }
+
+    pub fn setUiFontFamily(self: *Config, value: []const u8) !void {
+        try replaceOwned(self.allocator, &self.fonts.ui.family, value);
+    }
+
+    pub fn setUiFontRegular(self: *Config, value: []const u8) !void {
+        try replaceOwned(self.allocator, &self.fonts.ui.regular, value);
+    }
+
+    pub fn setUiFontBold(self: *Config, value: []const u8) !void {
+        try replaceOwned(self.allocator, &self.fonts.ui.bold, value);
+    }
+
+    pub fn setUiFontSize(self: *Config, value: f32) void {
+        self.fonts.ui.size = value;
+    }
+
+    pub fn setUiFontLineHeight(self: *Config, value: f32) void {
+        self.fonts.ui.line_height = value;
+    }
+
+    pub fn setUiFontEmbolden(self: *Config, value: f32) void {
+        self.fonts.ui.embolden = value;
+    }
+
+    pub fn setUiFontRegularEmbolden(self: *Config, value: f32) void {
+        self.fonts.ui.regular_embolden = value;
+    }
+
+    pub fn setUiFontBoldEmbolden(self: *Config, value: f32) void {
+        self.fonts.ui.bold_embolden = value;
+    }
+
+    pub fn clearUiFontFallbacks(self: *Config) void {
+        for (self.fonts.ui.fallback_paths.items) |path| self.allocator.free(path);
+        self.fonts.ui.fallback_paths.clearRetainingCapacity();
+    }
+
+    pub fn addUiFontFallback(self: *Config, value: []const u8) !void {
+        try self.fonts.ui.fallback_paths.append(self.allocator, try self.allocator.dupe(u8, value));
     }
 
     pub fn setHyperlinkPrefixes(self: *Config, value: []const u8) !void {

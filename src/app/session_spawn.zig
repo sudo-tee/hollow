@@ -101,6 +101,7 @@ fn admit(app: *App, placement: Mux.SessionPlacement, cwd: ?[]const u8, requested
     const host = try lua.sessionHost(a, domain, shell_hint);
     if (!sameHost(controller.connection.options, host)) return error.SessionHostChanged;
     var spawn = try @import("session_domain.zig").prepareSpawn(a, app.config, host, if (host.connector.argv.len == 0) shell_hint else configured_shell orelse "", owned_cwd, domain, command, mux.spawn_filter);
+    spawn.cell_size = p.CellSize.fromPixels(app.cell_width_px, app.cell_height_px);
     if (spawn_command) {
         spawn.command = command;
         spawn.close_on_exit = close_on_exit;
@@ -1131,13 +1132,20 @@ test "session borrowers background spawn does not scroll unrelated active pane" 
     try std.testing.expectEqual(before.offset, app.ghostty.?.terminalScrollbar(other.content.terminal.terminal).?.offset);
 }
 
-test "session borrowers workspace rename persists without another layout action" {
+test "renaming an inactive session workspace preserves focus and persists its name" {
     const a = std.testing.allocator;
     const app = try mockApp();
     defer a.destroy(app);
     defer app.deinit();
-    const controller = app.activeWorkspace().?.session_controller.?;
-    @import("session_controller.zig").setWorkspaceName(app, "renamed-session");
+    const active = app.activeWorkspace().?;
+    const target = try mockWorkspace(app, "rename-target");
+    app.mux.?.switchWorkspace(0);
+    const controller = target.session_controller.?;
+    controller.layout_dirty = false;
+    controller.layout_due_ns = 0;
+    @import("session_controller.zig").setWorkspaceName(app, "renamed-session", target.id);
+    try std.testing.expectEqual(active.id, app.activeWorkspace().?.id);
+    try std.testing.expectEqualStrings("renamed-session", target.name.?);
     try std.testing.expect(app.nextIdleWakeNs() > 0);
     controller.layout_due_ns = 0;
     mockPump(app);
@@ -1251,14 +1259,14 @@ test "session borrowers quit flushes a debounced layout behind the in-flight sav
     defer app.deinit();
     const controller = app.activeWorkspace().?.session_controller.?;
     const connection = controller.connection;
-    @import("session_controller.zig").setWorkspaceName(app, "first-name");
+    @import("session_controller.zig").setWorkspaceName(app, "first-name", null);
     controller.layout_due_ns = 0;
     mockPump(app);
     const first = connection.client.nextWrite().?;
     const first_id = first.request_id.?;
     first.deinit();
     // Renamed again within the debounce window, with the first save unanswered.
-    @import("session_controller.zig").setWorkspaceName(app, "final-name");
+    @import("session_controller.zig").setWorkspaceName(app, "final-name", null);
     try std.testing.expect(controller.layout_due_ns > io.nanoTimestamp());
     try mockReply(connection, .{ .id = first_id, .revision = 5 });
     flushLayouts(app, 0);

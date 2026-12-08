@@ -146,7 +146,7 @@ fn renderLuaPaneToCache(app: *App, renderer: *FtRenderer, pane: *Pane, bounds: P
         .app = app,
         .renderer = renderer,
         .surface = surface,
-        .viewport = .{ .pane_id = pane.id, .width = pw, .height = ph, .cols = pane.cols, .rows = pane.rows, .focused = focused and app.window_focused, .keyboard_focus = app.keyboard_navigation, .cell_w = renderer.cell_w, .cell_h = renderer.cell_h },
+        .viewport = .{ .pane_id = pane.id, .width = pw, .height = ph, .cols = pane.cols, .rows = pane.rows, .focused = focused and app.window_focused, .keyboard_focus = app.keyboard_navigation, .cell_w = renderer.ui_cell_w, .cell_h = renderer.ui_cell_h, .mono_cell_w = renderer.cell_w, .mono_cell_h = renderer.cell_h },
     };
     if (app.lua) |*runtime| {
         if (surface.needsPrepare(runtime.generation, ctx.viewport)) {
@@ -216,7 +216,7 @@ fn renderLuaPaneToCache(app: *App, renderer: *FtRenderer, pane: *Pane, bounds: P
 
 fn blitLuaPaneCache(renderer: *FtRenderer, pane: *Pane, bounds: PaneBounds, width: f32, height: f32) void {
     if (getOrCreatePaneCacheEntry(pane, @max(1, bounds.width), @max(1, bounds.height))) |entry| {
-        renderer.blitCache(&entry.cache, @floatFromInt(bounds.x), @floatFromInt(bounds.y), @floatFromInt(bounds.width), @floatFromInt(bounds.height), width, height);
+        renderer.blitCache(&entry.cache, @floatFromInt(bounds.x), @floatFromInt(bounds.y), @floatFromInt(bounds.width), @floatFromInt(bounds.height), width, height, .{});
     }
 }
 const clay_paint = @import("../ui/clay_paint.zig");
@@ -275,7 +275,7 @@ fn prepareClaySurface(runtime: *lua_mod.Runtime) void {
     if (g_grid_debug.enabled) g_clay_surface.debug = false;
     // Inspector labels are produced during the swapchain pass, after the atlas flush.
     if (g_grid_debug.enabled or (g_clay_surface.active and g_clay_surface.debug))
-        ctx.renderer.preRasterizeLabelFace(&clay_grid_debug.inspector_glyphs, 0);
+        ctx.renderer.preRasterizeUiLabel(&clay_grid_debug.inspector_glyphs, false);
 }
 
 // The edge sidebar owns its Clay context independently of the overlay stack.
@@ -299,8 +299,8 @@ fn prepareSidebarClaySurface(runtime: *lua_mod.Runtime, renderer: *FtRenderer, w
     }
     api.push_number(state, width);
     api.push_number(state, height);
-    api.push_number(state, renderer.cell_w);
-    api.push_number(state, renderer.cell_h);
+    api.push_number(state, renderer.ui_cell_w);
+    api.push_number(state, renderer.ui_cell_h);
     if (api.pcall(state, 4, 0, 0) != 0) {
         g_sidebar_clay.active = false;
         return;
@@ -347,12 +347,16 @@ fn prepareLowerClayOverlays(runtime: *lua_mod.Runtime, renderer: anytype, width:
         api.get_field(state, LUA_GLOBALSINDEX, "hollow");
         api.get_field(state, -1, "ui");
         api.get_field(state, -1, "_layout_prepare_overlay");
+        const ui_cw = if (@hasField(@TypeOf(renderer.*), "ui_cell_w")) renderer.ui_cell_w else renderer.cell_w;
+        const ui_ch = if (@hasField(@TypeOf(renderer.*), "ui_cell_h")) renderer.ui_cell_h else renderer.cell_h;
         api.push_number(state, @floatFromInt(count));
         api.push_number(state, width);
         api.push_number(state, height);
+        api.push_number(state, ui_cw);
+        api.push_number(state, ui_ch);
         api.push_number(state, renderer.cell_w);
         api.push_number(state, renderer.cell_h);
-        if (api.pcall(state, 5, 0, 0) != 0) std.log.err("Clay active overlay restore failed", .{});
+        if (api.pcall(state, 7, 0, 0) != 0) std.log.err("Clay active overlay restore failed", .{});
     }
 }
 
@@ -481,11 +485,20 @@ fn inspectorResizeEvent(app: *App, event: c.sapp_event) bool {
     return true;
 }
 
+fn clayMeasureTextCallback(chars: [*c]const u8, length: i32, bold: bool, mono: bool, user_data: ?*anyopaque) callconv(.c) clay.HollowClayTextMetrics {
+    const renderer: *FtRenderer = @ptrCast(@alignCast(user_data orelse return .{ .width = 0, .height = 0 }));
+    const len: usize = if (length > 0) @intCast(length) else 0;
+    const text: []const u8 = if (len > 0 and chars != null) chars[0..len] else "";
+    const m = renderer.measureLabelStyled(text, bold, mono);
+    return .{ .width = m.width, .height = m.height };
+}
+
 /// Clay inspector over the window's bars, sidebar and pane layout.
 fn drawGridDebug(app: *App, renderer: *FtRenderer, width: f32, height: f32) void {
     if (!g_grid_debug.enabled) return;
-    g_grid_debug.collect(app, width, height, renderer.cell_w);
-    const commands = g_grid_debug.layout(width, height, renderer.cell_w, renderer.cell_h, @floatCast(c.sapp_frame_duration()));
+    g_grid_debug.collect(app, width, height, renderer.ui_cell_w);
+    g_grid_debug.setMeasureText(clayMeasureTextCallback, renderer, renderer.font_generation);
+    const commands = g_grid_debug.layout(width, height, renderer.ui_cell_w, renderer.ui_cell_h, @floatCast(c.sapp_frame_duration()));
     paintClayCommands(renderer, commands, 0, 0, .{ .x = 0, .y = 0, .width = width, .height = height }, null, 1);
 }
 
@@ -607,11 +620,22 @@ fn paintClayCommands(renderer: *FtRenderer, commands: clay.Clay_RenderCommandArr
             clay.CLAY_RENDER_COMMAND_TYPE_TEXT => {
                 const text = command.renderData.text;
                 const color = text.textColor;
-                if (text.fontId >= 2) {
+                if ((text.fontId >> 2) > 0) {
                     const node: *const clay.HollowClayNode = @ptrCast(@alignCast(command.userData orelse continue));
                     b.x += node.ink_offset;
                 }
-                if (text.stringContents.length > 0 and color.a > 0) renderer.drawLabelFace(b.x, b.y, text.stringContents.chars[0..@intCast(text.stringContents.length)], clayChannel(color.r), clayChannel(color.g), clayChannel(color.b), @intCast(text.fontId & 1));
+                if (text.stringContents.length > 0 and color.a > 0) {
+                    renderer.drawLabelStyled(
+                        b.x,
+                        b.y,
+                        text.stringContents.chars[0..@intCast(text.stringContents.length)],
+                        clayChannel(color.r),
+                        clayChannel(color.g),
+                        clayChannel(color.b),
+                        (text.fontId & 1) != 0,
+                        (text.fontId & 2) != 0,
+                    );
+                }
                 c.sgl_load_default_pipeline();
             },
             clay.CLAY_RENDER_COMMAND_TYPE_CUSTOM => {
@@ -668,10 +692,10 @@ fn drawClaySurface(surface: *ClaySurface, renderer: *FtRenderer, width: f32, hei
         const text = node.text.chars[0..@intCast(node.text.length)];
         const cluster = text_width.next(text) orelse continue;
         if (cluster.len != text.len or cluster.width == 0 or text[0] <= ' ') continue;
-        const ink = renderer.labelInk(text, if (node.bold) 1 else 0) orelse continue;
-        const cells = @as(f32, @floatFromInt(cluster.width)) * renderer.cell_w;
+        const ink = renderer.labelInkStyled(text, node.bold, node.mono) orelse continue;
+        const cells = renderer.measureLabelStyled(text, node.bold, node.mono).width;
         const extra = @ceil(barLabelWidth(cells, ink) - cells);
-        if (extra > 32766) continue;
+        if (extra > 16382) continue;
         node.center_ink = true;
         node.ink_extra = @intFromFloat(extra);
         node.ink_offset = barLabelOffset(cells + extra, ink);
@@ -683,7 +707,8 @@ fn drawClaySurface(surface: *ClaySurface, renderer: *FtRenderer, width: f32, hei
         .b = @floatFromInt(press_ink.b),
         .a = 255,
     });
-    const commands = surface.layout(width, height, renderer.cell_w, renderer.cell_h, @floatCast(c.sapp_frame_duration()));
+    surface.setMeasureText(clayMeasureTextCallback, renderer, renderer.font_generation);
+    const commands = surface.layout(width, height, renderer.ui_cell_w, renderer.ui_cell_h, @floatCast(c.sapp_frame_duration()));
     const context = surface.context;
     const nodes = &surface.nodes;
     const framed = surface.frame.enabled;
@@ -850,11 +875,26 @@ const win32 = if (builtin.os.tag == .windows) struct {
     const GWL_STYLE: c_int = -16;
     const GWLP_WNDPROC: c_int = -4;
     const WS_CAPTION: u32 = 0x00C00000;
+    const WS_SYSMENU: u32 = 0x00080000;
     const WS_THICKFRAME: u32 = 0x00040000;
+    const WS_MINIMIZEBOX: u32 = 0x00020000;
+    const WS_MAXIMIZEBOX: u32 = 0x00010000;
+    const WM_SIZE: u32 = 0x0005;
     const WM_NCCALCSIZE: u32 = 0x0083;
     const WM_NCHITTEST: u32 = 0x0084;
-    const WM_GETMINMAXINFO: u32 = 0x0024;
+    const WM_NCACTIVATE: u32 = 0x0086;
+    const WM_NCMOUSEMOVE: u32 = 0x00A0;
+    const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+    const WM_NCLBUTTONUP: u32 = 0x00A2;
+    const WM_NCLBUTTONDBLCLK: u32 = 0x00A3;
+    const WM_MOUSEMOVE: u32 = 0x0200;
+    const WM_LBUTTONUP: u32 = 0x0202;
+    const WM_NCMOUSELEAVE: u32 = 0x02A2;
     const WM_DWMCOMPOSITIONCHANGED: u32 = 0x031E;
+    const SIZE_RESTORED: usize = 0;
+    const SIZE_MAXIMIZED: usize = 2;
+    const TME_LEAVE: u32 = 0x00000002;
+    const TME_NONCLIENT: u32 = 0x00000010;
     const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWA_CAPTION_COLOR: u32 = 35;
     const DWMWA_TEXT_COLOR: u32 = 36;
@@ -868,9 +908,9 @@ const win32 = if (builtin.os.tag == .windows) struct {
     const SWP_NOZORDER: u32 = 0x0004;
     const SWP_NOACTIVATE: u32 = 0x0010;
     const SWP_FRAMECHANGED: u32 = 0x0020;
-    const WM_NCLBUTTONDOWN: u32 = 0x00A1;
     const HTCLIENT: usize = 1;
     const HTCAPTION: usize = 2;
+    const HTMAXBUTTON: usize = 9;
     const HTLEFT: usize = 10;
     const HTRIGHT: usize = 11;
     const HTTOP: usize = 12;
@@ -883,8 +923,15 @@ const win32 = if (builtin.os.tag == .windows) struct {
     const SM_CYSIZEFRAME: c_int = 33;
     const SM_CXPADDEDBORDER: c_int = 92;
     const VK_RMENU: c_int = 0xA5;
+    const TRACKMOUSEEVENT = extern struct {
+        cbSize: u32,
+        dwFlags: u32,
+        hwndTrack: HWND,
+        dwHoverTime: u32,
+    };
 
     extern "user32" fn GetKeyState(nVirtKey: c_int) callconv(.c) i16;
+    extern "user32" fn TrackMouseEvent(lpEventTrack: *TRACKMOUSEEVENT) callconv(.c) i32;
     extern "user32" fn GetWindowLongPtrW(hWnd: HWND, nIndex: c_int) callconv(.c) LONG_PTR;
     extern "user32" fn SetWindowLongPtrW(hWnd: HWND, nIndex: c_int, dwNewLong: LONG_PTR) callconv(.c) LONG_PTR;
     extern "user32" fn SetWindowPos(
@@ -934,8 +981,11 @@ var g_gui_ready_fired = false;
 var g_window_chrome_applied = false;
 var g_prev_wnd_proc: WinLongPtr = 0;
 var g_subclassed_hwnd: ?WinHwnd = null;
-/// Set once the caption is stripped; `windowProc` then handles chrome messages.
+/// Set once custom chrome is active; `windowProc` then handles chrome messages.
 var g_custom_chrome = false;
+var g_nc_hover_max = false;
+var g_nc_max_pressed = false;
+var g_nc_tracking = false;
 var g_window_iconified = false;
 var g_restore_pending = false;
 var g_render_state_colors_scratch: ghostty.RenderStateColors = undefined;
@@ -1003,6 +1053,12 @@ const FloatingDrag = struct {
     mouse_x: f32,
     mouse_y: f32,
     bounds: [4]f32,
+    pill: bool = false,
+    moved: bool = false,
+
+    fn shouldMove(self: FloatingDrag, x: f32, y: f32, scale: f32) bool {
+        return !self.pill or self.moved or @max(@abs(x - self.mouse_x), @abs(y - self.mouse_y)) >= 4 * scale;
+    }
 
     fn movedBounds(self: FloatingDrag, dx: f32, dy: f32) [4]f32 {
         const x, const y, const width, const height = self.bounds;
@@ -1041,10 +1097,11 @@ fn floatingGrip(app: *App, x: f32, y: f32) ?struct { pane: *Pane, grip: Floating
     while (i > 0) {
         i -= 1;
         const leaf = leaves[i];
-        const w: f32 = @floatFromInt(leaf.bounds.width);
-        const h: f32 = @floatFromInt(leaf.bounds.height);
-        const px = x - @as(f32, @floatFromInt(leaf.bounds.x));
-        const py = y - @as(f32, @floatFromInt(leaf.bounds.y));
+        const bounds = if (leaf.floating_frame) |frame| frame.bounds else leaf.bounds;
+        const w: f32 = @floatFromInt(bounds.width);
+        const h: f32 = @floatFromInt(bounds.height);
+        const px = x - @as(f32, @floatFromInt(bounds.x));
+        const py = y - @as(f32, @floatFromInt(bounds.y));
         if (px < 0 or px >= w or py < 0 or py >= h) continue;
         if (!leaf.pane.is_floating or leaf.pane == tab.maximized_pane) return null;
         const edge_x = @min(6, w * 0.2);
@@ -1065,15 +1122,39 @@ fn updateFloatingDrag(app: *App, drag: FloatingDrag, x: f32, y: f32) void {
     const mux = if (app.mux) |*m| m else return;
     const tab = mux.activeTab() orelse return;
     const pane = app.findPaneById(drag.pane_id) orelse return;
-    if (pane.is_hidden or !pane.is_floating or tab.maximized_pane == pane or !mux.activeTabContainsPane(pane)) return;
+    if (pane.is_hidden or !pane.is_floating or pane.floating_minimized != drag.pill or
+        tab.maximized_pane == pane or !mux.activeTabContainsPane(pane)) return;
     const region = app.activeLayoutBounds();
     if (region.width == 0 or region.height == 0) return;
     const dx = (x - drag.mouse_x) / @as(f32, @floatFromInt(region.width));
     const dy = (y - drag.mouse_y) / @as(f32, @floatFromInt(region.height));
     const bx, const by, const w, const h = drag.movedBounds(dx, dy);
+    if (drag.pill) {
+        mux_ops.setFloatingPillPosition(app, pane, .{ .x = bx, .y = by });
+        return;
+    }
     if (@abs(pane.floating_x - bx) < 0.000001 and @abs(pane.floating_y - by) < 0.000001 and
         @abs(pane.floating_width - w) < 0.000001 and @abs(pane.floating_height - h) < 0.000001) return;
     @import("../app/session_controller.zig").setFloatingPaneBoundsById(app, pane.id, bx, by, w, h);
+}
+
+fn beginFloatingDrag(event: c.sapp_event, pane: *Pane, grip: FloatingDrag.Grip, pill_bounds: ?[4]f32) void {
+    g_floating_drag = .{
+        .pane_id = pane.id,
+        .grip = grip,
+        .mouse_x = event.mouse_x,
+        .mouse_y = event.mouse_y,
+        .bounds = pill_bounds orelse .{ pane.floating_x, pane.floating_y, pane.floating_width, pane.floating_height },
+        .pill = pill_bounds != null,
+    };
+    g_mouse_button_down = null;
+    g_scrollbar_hover_pane = null;
+    g_terminal_pointer_mods = null;
+    setMouseCursor(if (pill_bounds != null) c.SAPP_MOUSECURSOR_POINTING_HAND else grip.cursor());
+    if (builtin.os.tag == .windows) {
+        if (c.sapp_win32_get_hwnd()) |hwnd| _ = win32.SetCapture(@ptrCast(@constCast(hwnd)));
+    }
+    c.sapp_consume_event();
 }
 
 fn stopFloatingDrag() void {
@@ -1327,12 +1408,19 @@ fn layoutDragEvent(app: *App, event: c.sapp_event) bool {
     return true;
 }
 
-fn paneDragHoverAt(app: *App, x: f32, y: f32) ?PaneDragHover {
-    if (layoutDragBlocked(x, y)) return null;
+/// Returns the active tab id when the pane can start a layout drag.
+fn paneDragTab(app: *App, pane: *Pane) ?usize {
     const mux = if (app.mux) |*m| m else return null;
     const ws = mux.activeWorkspace() orelse return null;
     if (!mux_ops.canArrangeWorkspace(ws)) return null;
     const tab = ws.active_tab orelse return null;
+    if (!pane_drop.eligible(tab, pane) and !pane_drop.floatingSource(tab, pane) and !mux.dockIsShown(pane)) return null;
+    return tab.id;
+}
+
+fn paneDragHoverAt(app: *App, x: f32, y: f32) ?PaneDragHover {
+    if (layoutDragBlocked(x, y)) return null;
+    const mux = if (app.mux) |*m| m else return null;
     var buffer: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
     const leaves = app.computeActiveLayout(&buffer);
     const scale = @max(1, c.sapp_dpi_scale());
@@ -1343,11 +1431,15 @@ fn paneDragHoverAt(app: *App, x: f32, y: f32) ?PaneDragHover {
         if (!layout_drag.contains(layout_drag.rect(leaf.bounds), x, y)) continue;
         // A dock title strip is its drag handle.
         if (leaf.header > 0) return null;
-        const draggable = pane_drop.eligible(tab, leaf.pane) or pane_drop.floatingSource(tab, leaf.pane) or mux.dockIsShown(leaf.pane);
-        if (leaf.bounds.width < 20 or !draggable or !layout_drag.contains(layout_drag.handleReveal(leaf.bounds, scale), x, y)) return null;
-        const h = if (leaf.pane.is_floating) layout_drag.floatingHandle(leaf.bounds, scale) else layout_drag.handle(leaf.bounds, scale);
+        const tab = paneDragTab(app, leaf.pane) orelse return null;
+        if (leaf.bounds.width < 20 or !layout_drag.contains(layout_drag.handleReveal(leaf.bounds, scale), x, y)) return null;
+        const controls = if (g_ft_renderer) |*renderer| paneControls(app, renderer, leaves) else null;
+        const h = paneControlGrip(controls, leaf.pane.id) orelse dock: {
+            if (mux.paneDock(leaf.pane) == null) return null;
+            break :dock layout_drag.dockHandle(leaf.bounds, scale);
+        };
         if (layoutDragBlocked(h.x + h.width / 2, h.y + h.height / 2)) return null;
-        return .{ .pane = leaf.pane.id, .tab = tab.id, .hot = layout_drag.contains(h, x, y) };
+        return .{ .pane = leaf.pane.id, .tab = tab, .hot = layout_drag.contains(h, x, y) };
     }
     return null;
 }
@@ -1358,22 +1450,297 @@ fn setPaneDragHover(app: *App, hover: ?PaneDragHover) void {
     app.requestRedraw();
 }
 
+const pane_actions = @import("../app/context_menu.zig");
+const pane_controls_mod = @import("../ui/pane_controls.zig");
+const PaneControlButton = pane_controls_mod.Button;
+const pane_control_hold_ns = 500 * std.time.ns_per_ms;
+const pane_control_tooltip_delay_ns = 500 * std.time.ns_per_ms;
+
+const PaneControlTarget = struct { pane: usize, button: usize, value: usize };
+const PaneControlHover = struct { pane: usize, revision: u64, button: ?usize, target: ?PaneControlTarget };
+const PaneControlPress = struct {
+    target: PaneControlTarget,
+    started: i128,
+    layout_generation: u32,
+    revision: u64,
+    lua_generation: ?u64,
+    canceled: bool = false,
+};
+
+var g_pane_control_hover: ?PaneControlHover = null;
+var g_pane_control_press: ?PaneControlPress = null;
+var g_pane_controls_hidden: ?usize = null;
+var g_pane_controls_shift = false;
+var g_pane_control_tooltip_at: ?i128 = null;
+
+const PaneControls = struct {
+    pane: usize,
+    /// Buttons only; the grip sits immediately to the left.
+    rect: ui_semantics.Bounds,
+    grip: ?ui_semantics.Bounds,
+    size: f32,
+    first: usize,
+    end: usize,
+    indices: [pane_controls_mod.Settings.max_buttons]u8,
+    buttons: []const PaneControlButton,
+    revision: u64,
+
+    fn buttonIndices(self: *const PaneControls) []const u8 {
+        return self.indices[self.first..self.end];
+    }
+
+    fn buttonAt(self: PaneControls) ?usize {
+        if (!layout_drag.contains(self.rect, g_mouse_x, g_mouse_y)) return null;
+        const indices = self.buttonIndices();
+        const slot: usize = @intFromFloat((g_mouse_x - self.rect.x) / self.size);
+        return indices[@min(indices.len - 1, slot)];
+    }
+
+    fn targetAt(self: PaneControls, app: *App) ?PaneControlTarget {
+        const button = self.buttonAt() orelse return null;
+        return .{ .pane = self.pane, .button = button, .value = paneControlValue(app, self.pane, self.buttons[button]) orelse return null };
+    }
+
+    fn hover(self: PaneControls, app: *App) PaneControlHover {
+        return .{ .pane = self.pane, .revision = self.revision, .button = self.buttonAt(), .target = self.targetAt(app) };
+    }
+};
+
+fn paneControlGrip(controls: ?PaneControls, pane: usize) ?ui_semantics.Bounds {
+    const strip = controls orelse return null;
+    return if (strip.pane == pane) strip.grip else null;
+}
+
+/// Float and Zoom report 2 while active; they then show their alternate label and icon.
+fn paneControlToggled(button: PaneControlButton, value: ?usize) bool {
+    return switch (button.action) {
+        .builtin => |action| (action == .float or action == .zoom) and value == 2,
+        .callback => false,
+    };
+}
+
+fn paneControlIcon(button: *const PaneControlButton, value: ?usize) []const u8 {
+    return if (paneControlToggled(button.*, value) and button.alternate_icon.len != 0) button.alternate_icon.slice() else button.icon.slice();
+}
+
+fn paneControlValue(app: *App, pane: usize, button: PaneControlButton) ?usize {
+    return switch (button.action) {
+        .builtin => |action| pane_actions.query(app, pane, action),
+        .callback => if (app.lua != null) pane_actions.query(app, pane, .target) else null,
+    };
+}
+
+fn paneControls(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) ?PaneControls {
+    const buttons = app.config.pane_controls.items();
+    if (buttons.len == 0) return null;
+    if (!g_mouse_over_window or !app.window_focused or g_mouse_cursor_hidden or
+        g_pane_controls_shift or g_layout_drag != null or g_floating_drag != null or
+        panePointerBlocked(app, g_mouse_x, g_mouse_y) or g_overlay_has_modal or
+        g_menu_gesture.held != 0 or g_app_right_pane != null) return null;
+    var i = leaves.len;
+    while (i > 0) {
+        i -= 1;
+        const leaf = leaves[i];
+        const bounds = layout_drag.rect(leaf.bounds);
+        if (!layout_drag.contains(bounds, g_mouse_x, g_mouse_y)) continue;
+        if (leaf.header > 0 or !leaf.pane.isTerminal() or leaf.pane.id == g_pane_controls_hidden) return null;
+        const scale = @max(1, c.sapp_dpi_scale());
+        const reveal = layout_drag.handleReveal(leaf.bounds, scale);
+        if (!layout_drag.contains(reveal, g_mouse_x, g_mouse_y)) return null;
+        // Context menus capture the pointer even outside their painted bounds.
+        if (menuSurfaces(app) != null) return null;
+        const right_inset = @max(9 * scale, @as(f32, @floatFromInt(scroll.paneScrollbarGutter(app, leaf.pane))) + 2 * scale);
+        const size = @ceil(@max(18 * scale, renderer.ui_cell_h + scale));
+        const height = @min(reveal.height, size);
+        const grip_width: f32 = if (leaf.bounds.width >= 20 and paneDragTab(app, leaf.pane) != null) @ceil(size * 0.75) else 0;
+        // Wider than tall so the glyphs breathe without growing the strip's height.
+        const button_width = size + 6 * scale;
+        const available = bounds.width - right_inset - 9 * scale - grip_width;
+        var indices: [pane_controls_mod.Settings.max_buttons]u8 = undefined;
+        const eligible = app.config.pane_controls.visibleButtonIndices(leaf.pane.is_floating, &indices).len;
+        const count: usize = @intFromFloat(@min(@as(f32, @floatFromInt(eligible)), @max(0, @floor(available / button_width))));
+        if (count == 0 or height < renderer.ui_cell_h) return null;
+        const width = button_width * @as(f32, @floatFromInt(count));
+        const rect: ui_semantics.Bounds = .{
+            .x = bounds.x + bounds.width - right_inset - width,
+            .y = bounds.y,
+            .width = width,
+            .height = height,
+        };
+        const strip_x = rect.x - grip_width;
+        for (leaves[i + 1 ..]) |above| {
+            const b = layout_drag.rect(above.bounds);
+            if (b.x < rect.x + rect.width and b.x + b.width > strip_x and
+                b.y < rect.y + rect.height and b.y + b.height > rect.y) return null;
+        }
+        return .{
+            .pane = leaf.pane.id,
+            .rect = rect,
+            .grip = if (grip_width > 0) .{ .x = strip_x, .y = rect.y, .width = grip_width, .height = height } else null,
+            .size = button_width,
+            .first = eligible - count,
+            .end = eligible,
+            .indices = indices,
+            .buttons = buttons,
+            .revision = app.config.pane_controls.revision,
+        };
+    }
+    return null;
+}
+
+fn probePaneControls(app: *App) ?PaneControls {
+    const renderer = if (g_ft_renderer) |*value| value else return null;
+    var buf: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
+    return paneControls(app, renderer, app.computeActiveLayout(&buf));
+}
+
+fn updatePaneControlHover(app: *App) void {
+    if (g_pane_controls_hidden != null) {
+        const hit = if (g_mouse_over_window) app.hitTestVisiblePane(g_mouse_x, g_mouse_y) else null;
+        if (hit == null or hit.?.pane.id != g_pane_controls_hidden) g_pane_controls_hidden = null;
+    }
+    const controls = if (g_mouse_button_down == null) probePaneControls(app) else null;
+    const hover = if (controls) |value| value.hover(app) else null;
+    if (g_pane_control_press) |*press| {
+        if (hover == null or hover.?.revision != press.revision or
+            !std.meta.eql(hover.?.target, @as(?PaneControlTarget, press.target))) press.canceled = true;
+    }
+    if (setPaneControlHover(hover, io.nanoTimestamp())) app.requestRedraw();
+}
+
+fn setPaneControlHover(hover: ?PaneControlHover, now: i128) bool {
+    if (std.meta.eql(g_pane_control_hover, hover)) return false;
+    g_pane_control_hover = hover;
+    g_pane_control_tooltip_at = if (hover != null and hover.?.button != null) now + pane_control_tooltip_delay_ns else null;
+    return true;
+}
+
+fn expirePaneControlPress(app: *App, now: i128) void {
+    const press = if (g_pane_control_press) |*value| value else return;
+    if (press.canceled or now - press.started < pane_control_hold_ns) return;
+    press.canceled = true;
+    g_pane_controls_hidden = press.target.pane;
+    updatePaneControlHover(app);
+    setTextSelectionCursor(.arrow);
+}
+
+fn renderPaneControls(app: *App, renderer: *FtRenderer, controls: PaneControls) void {
+    const theme = app.config.terminal_theme;
+    const rect = controls.rect;
+    const scale = @max(1, c.sapp_dpi_scale());
+    const hover = controls.buttonAt();
+    // Opaque so terminal text never shows through, but barely tinted.
+    const bg = color_math.mixColor(theme.background, theme.palette[4], 0.04);
+    const strip_x = if (controls.grip) |grip| grip.x else rect.x;
+    const strip_w = rect.x + rect.width - strip_x;
+    drawRoundedRect(strip_x, rect.y, strip_w, rect.height, 4 * scale, bg.r, bg.g, bg.b, 255);
+    drawBorderRect(strip_x, rect.y, strip_w, 4 * scale, bg.r, bg.g, bg.b, 255);
+    if (controls.grip) |grip| {
+        const hot = layout_drag.contains(grip, g_mouse_x, g_mouse_y);
+        const fg = color_math.mixColor(bg, theme.foreground, if (hot) 0.85 else 0.35);
+        drawCenteredUiIcon(renderer, grip, pane_control_grip_icon, fg);
+    }
+    for (controls.buttonIndices(), 0..) |i, slot| {
+        const button = &controls.buttons[i];
+        const left = rect.x + controls.size * @as(f32, @floatFromInt(slot));
+        const value = paneControlValue(app, controls.pane, button.*);
+        const enabled = value != null;
+        const fg = color_math.mixColor(bg, theme.foreground, if (!enabled) 0.2 else if (hover == i) 0.92 else 0.42);
+        if (enabled and hover == i) {
+            const pressed = if (g_pane_control_press) |press| !press.canceled else false;
+            drawRoundedRect(left + scale, rect.y + scale, controls.size - 2 * scale, rect.height - 2 * scale, 3 * scale, fg.r, fg.g, fg.b, if (pressed) 75 else 40);
+        }
+        drawCenteredUiIcon(renderer, .{ .x = left, .y = rect.y, .width = controls.size, .height = rect.height }, paneControlIcon(button, value), fg);
+    }
+    c.sgl_load_default_pipeline();
+}
+
+const pane_control_grip_icon = "\u{eb04}"; // nf-cod-gripper
+
+fn drawCenteredUiIcon(renderer: *FtRenderer, box: ui_semantics.Bounds, text: []const u8, fg: ghostty.ColorRgb) void {
+    const scale = @max(1, c.sapp_dpi_scale());
+    var icon_buf: [64]u8 = undefined;
+    const icon = fitUiLabel(renderer, text, false, @max(0, box.width - 4 * scale), &icon_buf);
+    const ink = renderer.labelInkStyled(icon, false, false) orelse FtRenderer.LabelInk{ .left = 0, .right = renderer.ui_cell_w, .bottom = renderer.ui_cell_h };
+    const x = @round(box.x + box.width / 2 - (ink.left + ink.right) / 2);
+    const y = @round(box.y + box.height / 2 - (ink.top + ink.bottom) / 2);
+    renderer.drawUiLabel(x, y, icon, fg.r, fg.g, fg.b, false);
+}
+
+const PaneTooltipCtx = struct {
+    renderer: *FtRenderer,
+    label: []const u8,
+    action: []const u8,
+    placement: ?ButtonTooltipPlacement,
+};
+
+var g_pane_tooltip_ctx: ?PaneTooltipCtx = null;
+
+fn renderPaneControlTooltip(app: *App, renderer: *FtRenderer, controls: PaneControls, viewport: ?[2]f32) void {
+    if (g_pane_control_tooltip_at != null or g_pane_control_press != null or
+        controls.revision != app.config.pane_controls.revision) return;
+    const runtime = if (app.lua) |*lua| lua else return;
+    const hover = g_pane_control_hover orelse return;
+    const index = hover.button orelse return;
+    const slot = std.mem.indexOfScalar(u8, controls.buttonIndices(), @intCast(index)) orelse return;
+    const button = &controls.buttons[index];
+    const toggled = paneControlToggled(button.*, if (hover.target) |target| target.value else null);
+    const label = if (toggled and button.alternate.len != 0)
+        button.alternate.slice()
+    else
+        button.label.slice();
+    g_pane_tooltip_ctx = .{
+        .renderer = renderer,
+        .label = label,
+        .action = button.shortcut_action.slice(),
+        .placement = if (viewport) |size| .{
+            .viewport = size,
+            .anchor = .{
+                .x = controls.rect.x + @as(f32, @floatFromInt(slot)) * controls.size,
+                .y = controls.rect.y,
+                .width = controls.size,
+                .height = controls.rect.height,
+            },
+            .allow_above = true,
+        } else null,
+    };
+    defer g_pane_tooltip_ctx = null;
+    runtime.withLockedState(void, paintPaneControlTooltip);
+}
+
+fn paintPaneControlTooltip(runtime: *lua_mod.Runtime) void {
+    const ctx = g_pane_tooltip_ctx orelse return;
+    const api = runtime.context.api;
+    const state = runtime.state;
+    const top = api.get_top(state);
+    defer api.set_top(state, top);
+    api.get_field(state, LUA_GLOBALSINDEX, "hollow");
+    if (api.value_type(state, -1) != @backingInt(LuaType.table)) return;
+    api.get_field(state, -1, "ui");
+    if (api.value_type(state, -1) != @backingInt(LuaType.table)) return;
+    api.get_field(state, -1, "_button_tooltip");
+    if (api.value_type(state, -1) != @backingInt(LuaType.function)) return;
+    api.push_lstring(state, ctx.label.ptr, ctx.label.len);
+    if (ctx.action.len == 0) api.push_nil(state) else api.push_lstring(state, ctx.action.ptr, ctx.action.len);
+    if (api.pcall(state, 2, 1, 0) != 0 or api.value_type(state, -1) != @backingInt(LuaType.table)) return;
+    renderButtonTooltip(api, state, absoluteIndex(api, state, -1), ctx.renderer, ctx.placement);
+}
+
 fn chipWidth(renderer: *FtRenderer, label: []const u8) f32 {
-    const cells = std.unicode.utf8CountCodepoints(label) catch label.len;
-    return renderer.cell_w * @as(f32, @floatFromInt(cells + 2));
+    return renderer.measureUiLabel(label, false) + renderer.ui_cell_w * 2;
 }
 
 /// A chip centered in `m`, or null when the label does not fit.
 fn centeredChip(renderer: *FtRenderer, m: ui_semantics.Bounds, label: []const u8) ?ui_semantics.Bounds {
     const w = chipWidth(renderer, label);
-    if (w >= m.width or renderer.cell_h >= m.height) return null;
-    return .{ .x = m.x + (m.width - w) / 2, .y = m.y + (m.height - renderer.cell_h) / 2, .width = w, .height = renderer.cell_h };
+    if (w >= m.width or renderer.ui_cell_h >= m.height) return null;
+    return .{ .x = m.x + (m.width - w) / 2, .y = m.y + (m.height - renderer.ui_cell_h) / 2, .width = w, .height = renderer.ui_cell_h };
 }
 
 fn drawDropChip(renderer: *FtRenderer, chip: ?ui_semantics.Bounds, label: []const u8, scale: f32, bg: ghostty.ColorRgb, fg: ghostty.ColorRgb) void {
     const b = chip orelse return;
     drawRoundedRect(b.x, b.y, b.width, b.height, 4 * scale, bg.r, bg.g, bg.b, 245);
-    renderer.drawLabel(b.x + renderer.cell_w, b.y, label, fg.r, fg.g, fg.b);
+    renderer.drawUiLabel(b.x + renderer.ui_cell_w, b.y, label, fg.r, fg.g, fg.b, false);
     c.sgl_load_default_pipeline();
 }
 
@@ -1435,6 +1802,290 @@ fn paneLabel(pane: *const Pane, buf: []u8) []const u8 {
     return std.fmt.bufPrint(buf, "Pane {d}", .{pane.id}) catch "Pane";
 }
 
+const floating_pill_icon = "\u{ea85}"; // Codicon terminal
+const floating_pill_close_icon = "\u{eab8}"; // Codicon close
+
+const PillTiling = struct {
+    advance: f32 = 0,
+    cross: f32 = 0,
+    line_size: f32 = 0,
+
+    fn place(self: *PillTiling, region: PaneBounds, width: f32, height: f32, position: ?Pane.PillPosition, settings: Config.FloatingPane.Pills, scale: f32) ui_semantics.Bounds {
+        const area = layout_drag.rect(region);
+        const w = @min(width, area.width);
+        const h = @min(height, area.height);
+        const x, const y = if (position) |p|
+            .{ p.x * area.width, p.y * area.height }
+        else blk: {
+            const horizontal = settings.flow == .horizontal;
+            const size = if (horizontal) w else h;
+            const gap = settings.gap * scale;
+            const span = if (horizontal) area.width else area.height;
+            if (self.line_size > 0 and gap + self.advance + size + gap > span) {
+                self.cross += self.line_size + gap;
+                self.advance = 0;
+                self.line_size = 0;
+            }
+            const dx = gap + if (horizontal) self.advance else self.cross;
+            const dy = gap + if (horizontal) self.cross else self.advance;
+            self.line_size = @max(self.line_size, if (horizontal) h else w);
+            self.advance += size + gap;
+            const right = settings.anchor == .bottom_right or settings.anchor == .top_right;
+            const bottom = settings.anchor == .bottom_right or settings.anchor == .bottom_left;
+            break :blk .{ if (right) area.width - w - dx else dx, if (bottom) area.height - h - dy else dy };
+        };
+        return .{
+            .x = area.x + std.math.clamp(x, 0, area.width - w),
+            .y = area.y + std.math.clamp(y, 0, area.height - h),
+            .width = w,
+            .height = h,
+        };
+    }
+};
+
+const FloatingPill = struct {
+    pane: *Pane,
+    rect: ui_semantics.Bounds,
+    region: PaneBounds,
+
+    fn closeBounds(self: FloatingPill, scale: f32) ui_semantics.Bounds {
+        const size = @min(24 * scale, self.rect.height, self.rect.width);
+        const inset = @min(6 * scale, self.rect.width - size);
+        return .{
+            .x = self.rect.x + self.rect.width - size - inset,
+            .y = self.rect.y + (self.rect.height - size) / 2,
+            .width = size,
+            .height = size,
+        };
+    }
+
+    fn normalizedBounds(self: FloatingPill) [4]f32 {
+        const area = layout_drag.rect(self.region);
+        return .{ (self.rect.x - area.x) / area.width, (self.rect.y - area.y) / area.height, self.rect.width / area.width, self.rect.height / area.height };
+    }
+};
+
+const FloatingPillHover = struct { pane_id: usize, close: bool };
+var g_floating_pill_hover: ?FloatingPillHover = null;
+
+fn setFloatingPillHover(app: *App, hover: ?FloatingPillHover) void {
+    if (std.meta.eql(g_floating_pill_hover, hover)) return;
+    g_floating_pill_hover = hover;
+    app.requestRedraw();
+}
+
+fn pillDirectionScore(direction: @import("../mux.zig").FocusDirection, from: ui_semantics.Bounds, to: ui_semantics.Bounds) [3]f32 {
+    const dx = to.x + to.width / 2 - from.x - from.width / 2;
+    const dy = to.y + to.height / 2 - from.y - from.height / 2;
+    const advance, const across = switch (direction) {
+        .left => .{ -dx, dy },
+        .right => .{ dx, dy },
+        .up => .{ -dy, dx },
+        .down => .{ dy, dx },
+    };
+    // Prefer a pill in the requested half-plane. At the edge, wrap to
+    // the opposite side, breaking ties by distance across that axis.
+    if (advance < 0) return .{ 1, advance, @abs(across) };
+    if (advance == 0) {
+        // A single row or column can still be cycled using either axis.
+        const along_line = if (direction == .left or direction == .up) -across else across;
+        return .{ if (along_line > 0) 2 else 3, along_line, 0 };
+    }
+    return .{ 0, advance * advance + across * across, @abs(across) };
+}
+
+fn pillScoreLess(a: [3]f32, b: [3]f32) bool {
+    for (a, b) |left, right| {
+        if (left != right) return left < right;
+    }
+    return false;
+}
+
+fn visiblePaneFromPill(direction: @import("../mux.zig").FocusDirection, origin: ui_semantics.Bounds, leaves: []const LayoutLeaf, best: [3]f32) ?*Pane {
+    var nearest: ?*Pane = null;
+    var nearest_score = best;
+    for (leaves) |leaf| {
+        if (leaf.bounds.width == 0 or leaf.bounds.height == 0) continue;
+        const score = pillDirectionScore(direction, origin, layout_drag.rect(leaf.bounds));
+        if (score[0] != 0 or !pillScoreLess(score, nearest_score)) continue;
+        nearest = leaf.pane;
+        nearest_score = score;
+    }
+    return nearest;
+}
+
+const FloatingPills = struct {
+    tab: *@import("../mux.zig").Tab,
+    region: PaneBounds,
+    index: usize = 0,
+    tiling: PillTiling = .{},
+    settings: Config.FloatingPane.Pills,
+    scale: f32,
+
+    fn init(app: *App) ?FloatingPills {
+        const tab = if (app.mux) |*mux| mux.activeTab() orelse return null else return null;
+        for (tab.panes.items) |pane| {
+            if (tab.floatingPillPane(pane)) break;
+        } else return null;
+        return .{ .tab = tab, .region = app.activeLayoutBounds(), .settings = app.config.floating_pane.pills, .scale = @max(1, c.sapp_dpi_scale()) };
+    }
+
+    fn next(self: *FloatingPills, renderer: *FtRenderer) ?FloatingPill {
+        while (self.index < self.tab.panes.items.len) {
+            const pane = self.tab.panes.items[self.index];
+            self.index += 1;
+            if (!self.tab.floatingPillPane(pane)) continue;
+            var fallback: [32]u8 = undefined;
+            const label = paneLabel(pane, &fallback);
+            const width = @ceil(std.math.clamp(renderer.measureUiLabel(label, false) + pillLabelInset(self.scale) + 12 * self.scale, 110 * self.scale, 280 * self.scale));
+            const height = @ceil(@max(36 * self.scale, renderer.ui_cell_h + 14 * self.scale));
+            const rect = self.tiling.place(self.region, width, height, pane.floating_pill_position, self.settings, self.scale);
+            return .{ .pane = pane, .rect = rect, .region = self.region };
+        }
+        return null;
+    }
+};
+
+fn pillLabelInset(scale: f32) f32 {
+    return 36 * scale;
+}
+
+fn floatingPillAt(app: *App, x: f32, y: f32) ?FloatingPill {
+    const renderer = if (g_ft_renderer) |*renderer| renderer else return null;
+    var pills = FloatingPills.init(app) orelse return null;
+    var hit: ?FloatingPill = null;
+    while (pills.next(renderer)) |pill| {
+        if (layout_drag.contains(pill.rect, x, y)) hit = pill;
+    }
+    return hit;
+}
+
+fn selectedFloatingPill(app: *App) ?*Pane {
+    const target = app.floating_pill_selection orelse return null;
+    if (app.mux) |*mux| if (mux.activeTab()) |tab| {
+        if (tab.id == target.tab_id) for (tab.panes.items) |pane| {
+            if (pane.id == target.pane_id and tab.floatingPillPane(pane)) return pane;
+        };
+    };
+    app.floating_pill_selection = null;
+    return null;
+}
+
+fn focusFloatingPill(app: *App, direction: @import("../mux.zig").FocusDirection) bool {
+    const selected = selectedFloatingPill(app);
+    const renderer = if (g_ft_renderer) |*value| value else return selected != null;
+    var pills = FloatingPills.init(app) orelse return false;
+    const origin = if (selected) |pane| blk: {
+        while (pills.next(renderer)) |pill| {
+            if (pill.pane == pane) break :blk pill.rect;
+        }
+        return false;
+    } else if (app.activePane()) |pane| blk: {
+        var leaves: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
+        for (app.computeActiveLayout(&leaves)) |leaf| {
+            if (leaf.pane == pane) break :blk layout_drag.rect(leaf.bounds);
+        }
+        return false;
+    } else {
+        const latest = pills.tab.latestFloatingPill() orelse return false;
+        app.floating_pill_selection = .{ .tab_id = pills.tab.id, .pane_id = latest.id };
+        app.requestRedraw();
+        return true;
+    };
+    pills.index = 0;
+    pills.tiling = .{};
+    var next = selected;
+    // Enter from a regular pane only when a pill is in the requested direction.
+    // Once among pills, allow wrapping in every direction.
+    var best: [3]f32 = .{ if (selected == null) 1 else 4, 0, 0 };
+    while (pills.next(renderer)) |pill| {
+        if (pill.pane == selected) continue;
+        const score = pillDirectionScore(direction, origin, pill.rect);
+        if (pillScoreLess(score, best)) {
+            best = score;
+            next = pill.pane;
+        }
+    }
+    if (selected != null) {
+        var leaves: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
+        if (visiblePaneFromPill(direction, origin, app.computeActiveLayout(&leaves), best)) |pane| {
+            cancelPillSelection(app);
+            mux_ops.focusPaneById(app, pane.id);
+            return true;
+        }
+    }
+    const target = next orelse return false;
+    app.floating_pill_selection = .{ .tab_id = pills.tab.id, .pane_id = target.id };
+    app.requestRedraw();
+    return true;
+}
+
+var g_pill_keys: std.StaticBitSet(512) = .empty;
+
+fn cancelPillSelection(app: *App) void {
+    if (app.floating_pill_selection == null) return;
+    app.floating_pill_selection = null;
+    app.requestRedraw();
+}
+
+fn pillKeyDown(app: *App, event: c.sapp_event, key: ghostty.Key) bool {
+    if (key == .tab) {
+        cancelPillSelection(app);
+        return false;
+    }
+    const index = event.key_code;
+    if (index < g_pill_keys.capacity() and event.key_repeat and g_pill_keys.isSet(index) and app.floating_pill_selection == null) return true;
+    if (key != .enter and key != .numpad_enter and key != .escape) return false;
+    const pane = selectedFloatingPill(app) orelse return false;
+    if (index < g_pill_keys.capacity()) g_pill_keys.set(index);
+    cancelPillSelection(app);
+    if (key != .escape) mux_ops.setFloatingMinimizedById(app, pane.id, false);
+    return true;
+}
+
+fn renderFloatingPills(app: *App, renderer: *FtRenderer, draw: bool) void {
+    const selected = selectedFloatingPill(app);
+    var pills = FloatingPills.init(app) orelse return;
+    const label_inset = pillLabelInset(pills.scale);
+    while (pills.next(renderer)) |pill| {
+        var fallback: [32]u8 = undefined;
+        var cut: [256]u8 = undefined;
+        const label = paneLabel(pill.pane, &fallback);
+        const rect = pill.rect;
+        const hover = g_floating_pill_hover;
+        const close = pill.closeBounds(pills.scale);
+        const hovered = if (hover) |value| value.pane_id == pill.pane.id else false;
+        const label_end = if (hovered) close.x - 4 * pills.scale else rect.x + rect.width - 12 * pills.scale;
+        const text = fitUiLabel(renderer, label, false, @max(0, label_end - rect.x - label_inset), &cut);
+        if (!draw) {
+            renderer.preRasterizeUiLabel(floating_pill_icon, false);
+            if (hovered) renderer.preRasterizeUiLabel(floating_pill_close_icon, false);
+            renderer.preRasterizeUiLabel(text, false);
+            continue;
+        }
+        const colors = app.config.terminal_theme;
+        const fg = colors.foreground;
+        const highlighted = pill.pane == selected;
+        const border = if (highlighted) colors.palette[4] else app.config.floating_active_color;
+        const bg = color_math.mixColor(colors.background, border, if (highlighted) 0.42 else 0.16);
+        const radius = rect.height / 2;
+        drawRoundedRect(rect.x, rect.y, rect.width, rect.height, radius, bg.r, bg.g, bg.b, 255);
+        drawRoundedRectOutline(rect.x, rect.y, rect.width, rect.height, radius, if (highlighted) 2 * pills.scale else 1, border.r, border.g, border.b, 255);
+        if (hovered and hover.?.close) {
+            const accent = color_math.mixColor(bg, colors.palette[1], 0.55);
+            drawRoundedRect(close.x, close.y, close.width, close.height, 5 * pills.scale, accent.r, accent.g, accent.b, 255);
+        }
+        if (rect.height >= renderer.ui_cell_h) {
+            if (rect.width >= label_inset) {
+                drawCenteredUiIcon(renderer, .{ .x = rect.x, .y = rect.y, .width = label_inset, .height = rect.height }, floating_pill_icon, fg);
+            }
+            renderer.drawUiLabel(rect.x + label_inset, rect.y + (rect.height - renderer.ui_cell_h) / 2, text, fg.r, fg.g, fg.b, false);
+            if (hovered) drawCenteredUiIcon(renderer, close, floating_pill_close_icon, fg);
+            c.sgl_load_default_pipeline();
+        }
+    }
+}
+
 fn dockHeaderText(item: DockHeaderItem, header: *const DockHeader, buf: []u8) []const u8 {
     return switch (item) {
         .hide => "\u{f0209}",
@@ -1473,15 +2124,18 @@ fn dockHeaderLayout(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf) ?DockHea
     const location = mux.paneDock(leaf.pane) orelse return null;
     const strip = @import("../mux.zig").dockHeaderBounds(leaf) orelse return null;
     var header: DockHeader = .{ .pane = leaf.pane, .location = location, .rect = layout_drag.rect(strip) };
-    const cw = renderer.cell_w;
+    const cw = renderer.ui_cell_w;
     if (cw <= 0) return header;
     const total: usize = @intFromFloat(@floor(header.rect.width / cw));
     const config = &app.config.dock_header;
     var buf: [32]u8 = undefined;
     const cellsOf = struct {
-        fn get(item: DockHeaderItem, h: *const DockHeader, b: []u8) usize {
+        fn get(r: *FtRenderer, item: DockHeaderItem, h: *const DockHeader, b: []u8) usize {
             // Nerd Font icons draw wider than one cell, so buttons get two.
-            return if (dockHeaderIsButton(item)) 2 else textCells(dockHeaderText(item, h, b));
+            if (dockHeaderIsButton(item)) return 2;
+            const text = dockHeaderText(item, h, b);
+            if (!r.has_ui_font) return textCells(text);
+            return @max(@as(usize, 1), @as(usize, @intFromFloat(@ceil(r.measureUiLabel(text, false) / r.ui_cell_w))));
         }
     }.get;
     const at = struct {
@@ -1500,7 +2154,7 @@ fn dockHeaderLayout(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf) ?DockHea
     var left: usize = 0;
     var right: usize = total;
     for (config.left.slice()) |item| {
-        const cells = cellsOf(item, &header, &buf);
+        const cells = cellsOf(renderer, item, &header, &buf);
         if (left + cells + 1 > right) break;
         header.add(item, side(&header, cw, left, cells, mirror), cw * @as(f32, @floatFromInt(cells + 1)), cells);
         left += cells + 1;
@@ -1510,7 +2164,7 @@ fn dockHeaderLayout(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf) ?DockHea
     while (i > 0) {
         i -= 1;
         const item = config.right.buf[i];
-        const cells = cellsOf(item, &header, &buf);
+        const cells = cellsOf(renderer, item, &header, &buf);
         if (right < left + cells + 1) continue;
         right -= cells + 1;
         header.add(item, side(&header, cw, right, cells, mirror), cw * @as(f32, @floatFromInt(cells + 1)), cells);
@@ -1521,7 +2175,7 @@ fn dockHeaderLayout(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf) ?DockHea
     var titles: usize = 0;
     var wanted: usize = 0;
     for (config.center.slice()) |item| {
-        const cells = cellsOf(item, &header, &buf) + 1;
+        const cells = cellsOf(renderer, item, &header, &buf) + 1;
         wanted += cells;
         if (item == .title) titles += 1 else fixed += cells;
     }
@@ -1532,7 +2186,7 @@ fn dockHeaderLayout(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf) ?DockHea
     const lo = if (mirror) total - right else left;
     var cursor = std.math.clamp(total / 2 -| width / 2, lo, lo + room - width);
     for (config.center.slice()) |item| {
-        var cells = cellsOf(item, &header, &buf);
+        var cells = cellsOf(renderer, item, &header, &buf);
         if (item == .title) cells = @min(cells, title_room -| 1);
         if (cells == 0) continue;
         header.add(item, at(&header, cw, cursor), cw * @as(f32, @floatFromInt(cells + 1)), cells);
@@ -1598,13 +2252,17 @@ fn renderDockHeader(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf, draw: bo
     const scale = @max(1, c.sapp_dpi_scale());
     if (draw) drawBorderRect(r.x, r.y, r.width, r.height, bg.r, bg.g, bg.b, 255);
     const hover = g_dock_header_hover;
-    const text_y = r.y + (r.height - renderer.cell_h) / 2;
+    const text_y = r.y + (r.height - renderer.ui_cell_h) / 2;
     for (header.parts[0..header.len]) |part| {
         var buf: [32]u8 = undefined;
         var cut: [256]u8 = undefined;
-        const text = truncateCells(dockHeaderText(part.item, &header, &buf), part.cells, &cut);
+        const raw_text = dockHeaderText(part.item, &header, &buf);
+        const text = if (dockHeaderIsButton(part.item) or !renderer.has_ui_font)
+            truncateCells(raw_text, part.cells, &cut)
+        else
+            fitUiLabel(renderer, raw_text, false, @max(0, part.width - renderer.ui_cell_w), &cut);
         if (!draw) {
-            renderer.preRasterizeLabel(text);
+            renderer.preRasterizeUiLabel(text, false);
             continue;
         }
         if (hover != null and hover.?.pane == leaf.pane.id and hover.?.item == part.item) {
@@ -1612,14 +2270,14 @@ fn renderDockHeader(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf, draw: bo
         }
         if (!dockHeaderIsButton(part.item)) {
             const color = if (part.item == .scope) accent else fg;
-            renderer.drawLabel(part.x + renderer.cell_w / 2, text_y, text, color.r, color.g, color.b);
+            renderer.drawUiLabel(part.x + renderer.ui_cell_w / 2, text_y, text, color.r, color.g, color.b, false);
             continue;
         }
         // Center the icon's ink, not its advance or baseline, on the button.
-        const ink = renderer.labelInk(text, 0) orelse FtRenderer.LabelInk{ .left = 0, .right = renderer.cell_w, .bottom = renderer.cell_h };
+        const ink = renderer.labelInkStyled(text, false, false) orelse FtRenderer.LabelInk{ .left = 0, .right = renderer.ui_cell_w, .bottom = renderer.ui_cell_h };
         const x = @round(part.x + part.width / 2 - (ink.left + ink.right) / 2);
         const y = @round(r.y + r.height / 2 - (ink.top + ink.bottom) / 2);
-        renderer.drawLabel(x, y, text, fg.r, fg.g, fg.b);
+        renderer.drawUiLabel(x, y, text, fg.r, fg.g, fg.b, false);
     }
     if (draw) c.sgl_load_default_pipeline();
 }
@@ -1656,7 +2314,7 @@ fn renderDockHeaderTooltip(app: *App, renderer: *FtRenderer, leaves: []const Lay
     } else return;
     var buf: [64]u8 = undefined;
     const text = dockHeaderTooltipText(app, &header, item, &buf) orelse return;
-    if (!draw) return renderer.preRasterizeLabel(text);
+    if (!draw) return renderer.preRasterizeUiLabel(text, false);
     const scale = @max(1, c.sapp_dpi_scale());
     const w = chipWidth(renderer, text);
     const max_x = @max(0, c.sapp_widthf() - w);
@@ -1664,17 +2322,17 @@ fn renderDockHeaderTooltip(app: *App, renderer: *FtRenderer, leaves: []const Lay
         .x = std.math.clamp(part.x + part.width / 2 - w / 2, 0, max_x),
         .y = header.rect.y + header.rect.height + 2 * scale,
         .width = w,
-        .height = renderer.cell_h,
+        .height = renderer.ui_cell_h,
     };
     const theme = app.config.terminal_theme;
     const accent = dockColor(app, header.location.scope, true);
     drawRoundedRect(chip.x, chip.y, chip.width, chip.height, 4 * scale, theme.background.r, theme.background.g, theme.background.b, 245);
     drawRoundedRectOutline(chip.x, chip.y, chip.width, chip.height, 4 * scale, scale, accent.r, accent.g, accent.b, 200);
-    renderer.drawLabel(chip.x + renderer.cell_w, chip.y, text, theme.foreground.r, theme.foreground.g, theme.foreground.b);
+    renderer.drawUiLabel(chip.x + renderer.ui_cell_w, chip.y, text, theme.foreground.r, theme.foreground.g, theme.foreground.b, false);
     c.sgl_load_default_pipeline();
 }
 
-fn drawLayoutDrag(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) void {
+fn drawLayoutDrag(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf, controls: ?PaneControls) void {
     const mux = if (app.mux) |*m| m else return;
     const ws = mux.activeWorkspace() orelse return;
     const tab = ws.active_tab orelse return;
@@ -1696,13 +2354,12 @@ fn drawLayoutDrag(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) 
                 const box = layout_drag.rect(leaf.bounds);
                 drawBorderRect(box.x, box.y, box.width, box.height, bg.r, bg.g, bg.b, 255);
                 drawRectOutline(box.x, box.y, box.width, box.height, 1, fg.r, fg.g, fg.b, 90);
-                if (box.width > 7 * renderer.cell_w and box.height > renderer.cell_h * 2) {
+                if (box.width > 7 * renderer.ui_cell_w and box.height > renderer.ui_cell_h * 2) {
                     var text: [48]u8 = undefined;
                     var fit_buf: [256]u8 = undefined;
                     const title = paneLabel(leaf.pane, &text);
-                    const len: usize = @intFromFloat(box.width / renderer.cell_w - 2);
-                    const label = fitTabLabel(title, len, &fit_buf);
-                    renderer.drawLabel(box.x + renderer.cell_w, box.y + renderer.cell_h / 2, label, fg.r, fg.g, fg.b);
+                    const label = fitUiLabel(renderer, title, false, @max(0, box.width - 2 * renderer.ui_cell_w), &fit_buf);
+                    renderer.drawUiLabel(box.x + renderer.ui_cell_w, box.y + renderer.ui_cell_h / 2, label, fg.r, fg.g, fg.b, false);
                     c.sgl_load_default_pipeline();
                 }
             }
@@ -1733,14 +2390,7 @@ fn drawLayoutDrag(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) 
             if (!reorder) drawRectOutline(marker.x, marker.y, marker.width, marker.height, 2 * scale, accent.r, accent.g, accent.b, 255);
             if (drop == .pane or drop == .tile) {
                 const label = if (drop == .pane) drop.pane.zone.label() else "Tile";
-                const w = renderer.cell_w * @as(f32, @floatFromInt(label.len + 2));
-                if (w < marker.width and renderer.cell_h < marker.height) {
-                    const x = marker.x + (marker.width - w) / 2;
-                    const y = marker.y + (marker.height - renderer.cell_h) / 2;
-                    drawRoundedRect(x, y, w, renderer.cell_h, 4 * scale, bg.r, bg.g, bg.b, 245);
-                    renderer.drawLabel(x + renderer.cell_w, y, label, fg.r, fg.g, fg.b);
-                    c.sgl_load_default_pipeline();
-                }
+                drawDropChip(renderer, centeredChip(renderer, marker, label), label, scale, bg, fg);
             }
         };
         // Draw last so the dragged item stays visible even over a drop preview.
@@ -1756,27 +2406,115 @@ fn drawLayoutDrag(app: *App, renderer: *FtRenderer, leaves: []const LayoutLeaf) 
     if (!g_mouse_over_window or tab.id != hover.tab or tab.maximized_pane != null) return;
     for (leaves) |leaf| {
         if (leaf.pane.id != hover.pane or leaf.header > 0 or leaf.bounds.width < 20) continue;
+        const location = mux.paneDock(leaf.pane) orelse break;
         if (!layout_drag.contains(layout_drag.handleReveal(leaf.bounds, scale), g_mouse_x, g_mouse_y)) break;
-        const h = if (leaf.pane.is_floating) layout_drag.floatingHandle(leaf.bounds, scale) else layout_drag.handle(leaf.bounds, scale);
+        const grip = paneControlGrip(controls, leaf.pane.id);
+        const h = grip orelse layout_drag.dockHandle(leaf.bounds, scale);
         if (layoutDragBlocked(h.x + h.width / 2, h.y + h.height / 2)) break;
-        drawRoundedRect(h.x + h.width / 4, h.y + 3 * scale, h.width / 2, 3 * scale, 1.5 * scale, fg.r, fg.g, fg.b, if (hover.hot) 220 else 145);
+        if (grip == null) drawRoundedRect(h.x + h.width / 4, h.y + 3 * scale, h.width / 2, 3 * scale, 1.5 * scale, fg.r, fg.g, fg.b, if (hover.hot) 220 else 145);
         // Name the dock so it does not read as another split.
-        if (mux.paneDock(leaf.pane)) |location| {
-            var text: [48]u8 = undefined;
-            const full = std.fmt.bufPrint(&text, "{s} dock · {s}", .{ dock_drop.label(location.edge), dock_drop.scopeLabel(location.scope) }) catch break;
-            const box = layout_drag.rect(leaf.bounds);
-            // Beside the handle when there is room, else below it; narrow
-            // docks fall back to the scope alone.
-            const spots = [_][2]f32{ .{ h.x + h.width + 4 * scale, box.y + 1 * scale }, .{ box.x + 2 * scale, h.y + h.height + 2 * scale } };
-            place: for (spots) |spot| for ([_][]const u8{ full, dock_drop.scopeLabel(location.scope) }) |label| {
-                const w = chipWidth(renderer, label);
-                if (spot[0] + w > box.x + box.width or spot[1] + renderer.cell_h > box.y + box.height) continue;
-                drawDropChip(renderer, .{ .x = spot[0], .y = spot[1], .width = w, .height = renderer.cell_h }, label, scale, bg, dockColor(app, location.scope, true));
-                break :place;
-            };
-        }
+        var text: [48]u8 = undefined;
+        const full = std.fmt.bufPrint(&text, "{s} dock · {s}", .{ dock_drop.label(location.edge), dock_drop.scopeLabel(location.scope) }) catch break;
+        const box = layout_drag.rect(leaf.bounds);
+        // Beside the handle when there is room, else below it; narrow
+        // docks fall back to the scope alone.
+        const spots = [_][2]f32{ .{ h.x + h.width + 4 * scale, box.y + 1 * scale }, .{ box.x + 2 * scale, h.y + h.height + 2 * scale } };
+        const first: usize = if (grip == null) 0 else 1;
+        place: for (spots[first..]) |spot| for ([_][]const u8{ full, dock_drop.scopeLabel(location.scope) }) |label| {
+            const w = chipWidth(renderer, label);
+            if (spot[0] + w > box.x + box.width or spot[1] + renderer.ui_cell_h > box.y + box.height) continue;
+            drawDropChip(renderer, .{ .x = spot[0], .y = spot[1], .width = w, .height = renderer.ui_cell_h }, label, scale, bg, dockColor(app, location.scope, true));
+            break :place;
+        };
         break;
     }
+}
+
+test "floating pills pack right to left and wrap upward" {
+    var tiling: PillTiling = .{};
+    const region: PaneBounds = .{ .x = 20, .y = 30, .width = 340, .height = 600 };
+    const first = tiling.place(region, 140, 36, null, .{}, 1);
+    const second = tiling.place(region, 120, 36, null, .{}, 1);
+    const third = tiling.place(region, 110, 36, null, .{}, 1);
+    try std.testing.expectEqual(ui_semantics.Bounds{ .x = 210, .y = 584, .width = 140, .height = 36 }, first);
+    try std.testing.expectEqual(ui_semantics.Bounds{ .x = 80, .y = 584, .width = 120, .height = 36 }, second);
+    try std.testing.expectEqual(ui_semantics.Bounds{ .x = 240, .y = 538, .width = 110, .height = 36 }, third);
+    tiling = .{};
+    const settings: Config.FloatingPane.Pills = .{ .anchor = .top_left, .flow = .vertical, .gap = 8 };
+    const top = tiling.place(region, 140, 36, null, settings, 1);
+    _ = tiling.place(region, 140, 36, .{ .x = 0.5, .y = 0.5 }, settings, 1);
+    const below = tiling.place(region, 120, 36, null, settings, 1);
+    try std.testing.expectEqual(ui_semantics.Bounds{ .x = 28, .y = 38, .width = 140, .height = 36 }, top);
+    try std.testing.expectEqual(ui_semantics.Bounds{ .x = 28, .y = 82, .width = 120, .height = 36 }, below);
+}
+
+test "pill navigation prefers the requested direction and wraps at the edge" {
+    const left: ui_semantics.Bounds = .{ .x = 20, .y = 80, .width = 110, .height = 36 };
+    const middle: ui_semantics.Bounds = .{ .x = 140, .y = 80, .width = 110, .height = 36 };
+    const right: ui_semantics.Bounds = .{ .x = 260, .y = 80, .width = 110, .height = 36 };
+    const above: ui_semantics.Bounds = .{ .x = 260, .y = 30, .width = 110, .height = 36 };
+    try std.testing.expect(pillScoreLess(pillDirectionScore(.left, right, middle), pillDirectionScore(.left, right, left)));
+    try std.testing.expect(pillScoreLess(pillDirectionScore(.left, left, right), pillDirectionScore(.left, left, middle)));
+    try std.testing.expect(pillScoreLess(pillDirectionScore(.right, right, left), pillDirectionScore(.right, right, middle)));
+    try std.testing.expect(pillScoreLess(pillDirectionScore(.up, above, right), pillDirectionScore(.up, above, left)));
+    try std.testing.expect(pillScoreLess(pillDirectionScore(.down, left, middle), pillDirectionScore(.down, left, right)));
+    try std.testing.expect(pillScoreLess(pillDirectionScore(.down, right, left), pillDirectionScore(.down, right, middle)));
+}
+
+test "focus can leave a pill for a visible pane before wrapping" {
+    const origin: ui_semantics.Bounds = .{ .x = 200, .y = 400, .width = 100, .height = 36 };
+    const other_pill: ui_semantics.Bounds = .{ .x = 80, .y = 400, .width = 100, .height = 36 };
+    var terminal = Pane.init(std.testing.allocator);
+    const leaves: []const LayoutLeaf = &.{.{ .pane = &terminal, .bounds = .{
+        .x = 0,
+        .y = 0,
+        .width = 500,
+        .height = 450,
+    } }};
+    try std.testing.expectEqual(&terminal, visiblePaneFromPill(.up, origin, leaves, pillDirectionScore(.up, origin, other_pill)).?);
+    try std.testing.expect(visiblePaneFromPill(.left, origin, leaves, pillDirectionScore(.left, origin, other_pill)) == null);
+}
+
+test "pill selection leaves directional bindings and Tab to normal key routing" {
+    var app = App.init(std.testing.allocator);
+    app.floating_pill_selection = .{ .tab_id = 1, .pane_id = 2 };
+    var event = std.mem.zeroes(c.sapp_event);
+    event.key_code = c.SAPP_KEYCODE_LEFT;
+    try std.testing.expect(!pillKeyDown(&app, event, .arrow_left));
+    try std.testing.expectEqual(@as(usize, 2), app.floating_pill_selection.?.pane_id);
+    event.key_code = c.SAPP_KEYCODE_TAB;
+    event.modifiers = c.SAPP_MODIFIER_SHIFT;
+    try std.testing.expect(!pillKeyDown(&app, event, .tab));
+    try std.testing.expect(app.floating_pill_selection == null);
+    try std.testing.expect(!g_pill_keys.isSet(c.SAPP_KEYCODE_TAB));
+}
+
+test "floating pills drag using their own height" {
+    const region: PaneBounds = .{ .x = 20, .y = 30, .width = 800, .height = 600 };
+    var tiling: PillTiling = .{};
+    const first = tiling.place(region, 140, 36, null, .{}, 1);
+    var pane = Pane.init(std.testing.allocator);
+    const pill: FloatingPill = .{ .pane = &pane, .rect = first, .region = region };
+    const drag: FloatingDrag = .{ .pane_id = 1, .grip = .move, .mouse_x = 0, .mouse_y = 0, .bounds = pill.normalizedBounds(), .pill = true };
+    const x, const y, _, _ = drag.movedBounds(0, 0.5);
+    const bottom = tiling.place(region, 140, 36, .{ .x = x, .y = y }, .{}, 1);
+    try std.testing.expectApproxEqAbs(@as(f32, 594), bottom.y, 0.001);
+    try std.testing.expect(layout_drag.contains(bottom, 700, 629));
+}
+
+test "a pill click stays below the drag threshold even at high DPI" {
+    var drag: FloatingDrag = .{
+        .pane_id = 1,
+        .grip = .move,
+        .mouse_x = 20,
+        .mouse_y = 40,
+        .bounds = .{ 0.25, 0.25, 0.5, 0.5 },
+        .pill = true,
+    };
+    try std.testing.expect(!drag.shouldMove(27, 42, 2));
+    try std.testing.expect(drag.shouldMove(28, 42, 2));
+    drag.moved = true;
+    try std.testing.expect(drag.shouldMove(20, 40, 2));
 }
 
 test "floating drag clamps movement and keeps opposite resize edges anchored" {
@@ -1798,6 +2536,7 @@ test "floating drag clamps movement and keeps opposite resize edges anchored" {
 }
 var g_drag_direction: SplitDirection = .vertical;
 var g_drag_bounds: PaneBounds = .{ .x = 0, .y = 0, .width = 1, .height = 1 };
+var g_drag_grab_offset: f32 = 0;
 var g_mouse_button_down: ?ghostty.MouseButton = null;
 var g_lua_pane_button: ?ghostty.MouseButton = null;
 var g_mouse_x: f32 = 0;
@@ -1835,6 +2574,14 @@ var g_phase_accum_child_alive_ms: f64 = 0;
 var g_phase_accum_encoder_sync_ms: f64 = 0;
 var g_phase_accum_terminal_write_bytes: u64 = 0;
 var g_phase_accum_terminal_write_chunks: u64 = 0;
+var g_phase_accum_kitty_uploads: u64 = 0;
+var g_logged_input_to_image_samples: u64 = 0;
+var g_phase_accum_kitty_upload_ms: f32 = 0;
+var g_phase_accum_kitty_upload_bytes: u64 = 0;
+var g_phase_accum_active_read_bytes: u64 = 0;
+var g_phase_accum_active_pending_bytes: u64 = 0;
+var g_phase_max_active_pending_bytes: usize = 0;
+var g_phase_accum_interactive_frames: usize = 0;
 var g_phase_accum_dirty_frames: usize = 0;
 var g_phase_accum_clean_frames: usize = 0;
 var g_phase_sample_frames: usize = 0;
@@ -1935,7 +2682,7 @@ var g_frame_pass2_decoration_ns: i128 = 0;
 // Per-pane render-to-texture caches.
 // Keyed by pane pointer (stable for the lifetime of the pane).
 // MAX_LAYOUT_LEAVES is the max concurrent panes we ever render.
-const MAX_PANE_CACHES = 32;
+const MAX_PANE_CACHES = MAX_LAYOUT_LEAVES;
 const MAX_CACHED_VISIBLE_PANES = 12;
 /// Open-addressing hash map capacity for per-row content caching.
 /// Keys are GhosttyRow raw values (u64); values are cell-content hashes (u64).
@@ -2162,11 +2909,17 @@ const BarSurface = enum {
     bottom,
 };
 
+const BarWindowAction = enum {
+    none,
+    maximize,
+};
+
 const BarHit = struct {
     surface: ?BarSurface = null,
     tab_index: ?usize = null,
     close_tab_index: ?usize = null,
     node_id: ?[]const u8 = null,
+    window_action: BarWindowAction = .none,
     bounds: ?ui_semantics.Bounds = null,
 
     fn inBar(self: BarHit) bool {
@@ -2287,6 +3040,7 @@ const CachedBarHitRegion = struct {
     has_close: bool = false,
     tab_index: ?usize = null,
     node_id: ?[]const u8 = null,
+    window_action: BarWindowAction = .none,
 };
 
 const BarBox = struct {
@@ -2329,6 +3083,7 @@ const BarLayout = struct {
 const BarSegmentView = struct {
     segment: bar.Segment = .{ .text = "" },
     style: BarStyle = .{},
+    window_action: BarWindowAction = .none,
     segments: [16]bar.Segment = @splat(.{ .text = "" }),
     segments_len: usize = 0,
     text_storage: [512]u8 = @splat(0),
@@ -2432,6 +3187,7 @@ threadlocal var g_bar_widget_scratch: BarWidgetScratch = .{};
 fn resetBarSegmentView(dst: *BarSegmentView) void {
     dst.segment = .{ .text = "" };
     dst.style = .{};
+    dst.window_action = .none;
     dst.segments_len = 0;
 }
 
@@ -2544,6 +3300,16 @@ fn copySegmentArray(parsed: []const bar.Segment, dst: []bar.Segment, text_storag
 fn fillBarSegmentView(dst: *BarSegmentView, api: Api, state: *State, item_idx: c_int, text_buf: []u8, scratch: *BarWidgetScratch) void {
     resetBarSegmentView(dst);
     dst.style = barStyleField(api, state, item_idx, "style");
+    api.get_field(state, item_idx, "window_action");
+    if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, -1)))) == .string) {
+        var action_len: usize = 0;
+        if (api.to_lstring(state, -1, &action_len)) |ptr| {
+            if (std.mem.eql(u8, ptr[0..action_len], "maximize")) {
+                dst.window_action = .maximize;
+            }
+        }
+    }
+    lua_mod.pop(api, state, 1);
     const parsed = topBarSegmentFromLuaItem(api, state, item_idx, text_buf);
     const text_len = @min(parsed.text.len, dst.text_storage.len);
     fastmem.copy(u8, dst.text_storage[0..text_len], parsed.text[0..text_len]);
@@ -2696,23 +3462,23 @@ fn drawSegmentArray(renderer: *FtRenderer, x: f32, y: f32, max_width: f32, segme
     var cursor_x = x;
     for (segments) |seg| {
         if (seg.text.len == 0) continue;
-        const seg_w = @as(f32, @floatFromInt(countCodepoints(seg.text))) * renderer.cell_w;
-        if (cursor_x + seg_w > x + max_width) break;
+        const seg_w = renderer.measureUiLabel(seg.text, seg.bold);
+        if (cursor_x + seg_w > x + max_width + 0.01) break;
         const fg = seg.fg orelse default_fg;
-        renderer.drawLabelFace(cursor_x, y, seg.text, fg.r, fg.g, fg.b, if (seg.bold) 1 else 0);
+        renderer.drawUiLabel(cursor_x, y, seg.text, fg.r, fg.g, fg.b, seg.bold);
         c.sgl_load_default_pipeline();
         cursor_x += seg_w;
     }
 }
 
-fn cacheBarSegmentArray(cache: *BarCache, renderer: *FtRenderer, x: f32, max_width: f32, segments: []const bar.Segment, tab_index: ?usize) void {
+fn cacheBarSegmentArray(cache: *BarCache, renderer: *FtRenderer, x: f32, max_width: f32, segments: []const bar.Segment, tab_index: ?usize, window_action: BarWindowAction) void {
     var cursor_x = x;
     for (segments) |seg| {
         if (seg.text.len == 0) continue;
-        const seg_w = @as(f32, @floatFromInt(countCodepoints(seg.text))) * renderer.cell_w;
-        if (cursor_x + seg_w > x + max_width) break;
-        if (seg.id != null or tab_index != null) {
-            cacheBarHitRegion(cache, cursor_x, seg_w, null, 0.0, tab_index, seg.id);
+        const seg_w = renderer.measureUiLabel(seg.text, seg.bold);
+        if (cursor_x + seg_w > x + max_width + 0.01) break;
+        if (seg.id != null or tab_index != null or window_action != .none) {
+            cacheBarHitRegion(cache, cursor_x, seg_w, null, 0.0, tab_index, seg.id, window_action);
         }
         cursor_x += seg_w;
     }
@@ -2947,7 +3713,7 @@ fn hitTestOverlayWheel(mouse_x: f32, mouse_y: f32) ?OverlayHit {
 }
 
 fn sessionNoticePanel(app: *App, line_count: usize) session_notice.Rect {
-    return session_notice.panel(app.activeLayoutBounds(), @floatFromInt(app.cell_width_px), @floatFromInt(app.cell_height_px), line_count);
+    return session_notice.panel(app.activeLayoutBounds(), @floatFromInt(app.ui_cell_width_px), @floatFromInt(app.ui_cell_height_px), line_count);
 }
 
 fn hitTestSessionNotice(app: *App, x: f32, y: f32) ?u64 {
@@ -2982,19 +3748,19 @@ fn drawSessionNotice(app: *App, renderer: *FtRenderer, value: session_notice.Not
         drawPressTint(panel.x, panel.y, panel.width, panel.height, 0, fg);
     }
     drawBorderRect(panel.x, panel.y, panel.width, 2, accent.r, accent.g, accent.b, 255);
-    const x = panel.x + renderer.cell_w;
-    var y = panel.y + renderer.cell_h * 0.5;
+    const x = panel.x + renderer.ui_cell_w;
+    var y = panel.y + renderer.ui_cell_h * 0.5;
     for (text.lines[0..text.count], 0..) |line, index| {
         const color = if (index == 0) accent else fg;
-        renderer.drawLabel(x, y, line, color.r, color.g, color.b);
-        y += renderer.cell_h;
+        renderer.drawUiLabel(x, y, line, color.r, color.g, color.b, false);
+        y += renderer.ui_cell_h;
     }
 }
 
 fn bannerLabel(renderer: *FtRenderer, rect: session_notice.Rect, text: []const u8, color: ghostty.ColorRgb) void {
     if (rect.width < 1 or rect.height < 1) return;
     c.sgl_scissor_rect(@intFromFloat(rect.x), @intFromFloat(rect.y), @intFromFloat(rect.width), @intFromFloat(rect.height), true);
-    renderer.drawLabel(rect.x + renderer.cell_w * 0.25, rect.y + (rect.height - renderer.cell_h) / 2, text, color.r, color.g, color.b);
+    renderer.drawUiLabel(rect.x + renderer.ui_cell_w * 0.25, rect.y + (rect.height - renderer.ui_cell_h) / 2, text, color.r, color.g, color.b, false);
     c.sgl_scissor_rect(0, 0, c.sapp_width(), c.sapp_height(), true);
 }
 
@@ -3008,12 +3774,12 @@ fn takenGlobalDock(app: *App, pane: *Pane) bool {
 }
 
 fn drawTakenDockBadge(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf) void {
-    const width = @min(@as(f32, @floatFromInt(leaf.bounds.width)), renderer.cell_w * 10);
+    const width = @min(@as(f32, @floatFromInt(leaf.bounds.width)), renderer.ui_cell_w * 10);
     const rect: session_notice.Rect = .{
         .x = @as(f32, @floatFromInt(leaf.bounds.x + leaf.bounds.width)) - width,
         .y = @floatFromInt(leaf.bounds.y),
         .width = width,
-        .height = renderer.cell_h * 1.25,
+        .height = renderer.ui_cell_h * 1.25,
     };
     const bg = app.config.terminal_theme.background;
     drawBorderRect(rect.x, rect.y, rect.width, rect.height, bg.r, bg.g, bg.b, 230);
@@ -3025,8 +3791,8 @@ fn drawDeadPaneFooter(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf, value:
     const x: f32 = @floatFromInt(leaf.bounds.x);
     const w: f32 = @floatFromInt(leaf.bounds.width);
     const h: f32 = @floatFromInt(leaf.bounds.height);
-    const row = renderer.cell_h * 1.25;
-    if (w <= renderer.cell_w * 2 or h < row) return;
+    const row = renderer.ui_cell_h * 1.25;
+    if (w <= renderer.ui_cell_w * 2 or h < row) return;
     const y = @as(f32, @floatFromInt(leaf.bounds.y)) + h - row;
     const theme = &app.config.terminal_theme;
     const fg = theme.foreground;
@@ -3040,7 +3806,7 @@ fn drawDeadPaneFooter(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf, value:
     drawBorderRect(x, y, w, row, bg.r, bg.g, bg.b, 255);
     drawBorderRect(x, y, w, 1, accent.r, accent.g, accent.b, 255);
     var buf: [dead_pane.max_text]u8 = undefined;
-    renderer.drawLabel(x + renderer.cell_w * 0.5, y + renderer.cell_h * 0.125, dead_pane.format(&buf, value), fg.r, fg.g, fg.b);
+    renderer.drawUiLabel(x + renderer.ui_cell_w * 0.5, y + renderer.ui_cell_h * 0.125, dead_pane.format(&buf, value), fg.r, fg.g, fg.b, false);
 }
 
 /// Topmost scrollbar under the pointer, unless a higher overlay's clickable
@@ -3126,13 +3892,17 @@ fn queueLuaPanePointer(app: *App, hit: LuaPaneHit, kind: @FieldType(LuaPanePoint
     } })) if (id) |value| app.allocator.free(value);
 }
 
-fn luaPanePointerBlocked(app: *App, x: f32, y: f32) bool {
+fn panePointerBlocked(app: *App, x: f32, y: f32) bool {
     return !g_mouse_over_window or g_block_all_mouse_until_up or g_block_left_mouse_until_up or
         g_drag_node != null or g_scrollbar_drag_pane != null or g_overlay_scrollbar_drag_id_len > 0 or
         g_selection_pointer_active or quick_select.inputActive(app) or sidebarContains(x, y) or
-        app.hitTestDividerAt(x, y, 6) != null or
         topBarHitTest(app, x, y, c.sapp_widthf()).inBar() or bottomBarHitTest(app, x, y, c.sapp_widthf()).inBar() or
-        hitTestOverlayWheel(x, y) != null or (g_clay_surface.active and g_clay_surface.owner_index == 0);
+        hitTestOverlayWheel(x, y) != null or (g_clay_surface.active and g_clay_surface.owner_index == 0) or
+        floatingPillAt(app, x, y) != null;
+}
+
+fn luaPanePointerBlocked(app: *App, x: f32, y: f32) bool {
+    return panePointerBlocked(app, x, y) or app.hitTestDividerAt(x, y, 6) != null;
 }
 
 /// Queue only pointer transitions. Re-probing after layout/overlay rendering
@@ -3463,6 +4233,58 @@ fn drawRoundedRectOutline(x: f32, y: f32, w: f32, h: f32, radius: f32, thickness
     c.sgl_load_default_pipeline();
 }
 
+fn drawFloatingShadow(b: ui_semantics.Bounds, radius: f32, size: f32, opacity: f32) void {
+    if (size <= 0 or opacity <= 0) return;
+    // Subdivide for the outermost curve. Nested contours create a fade
+    // without stacking translucent quads over each other.
+    const mesh = rounded_border.Border.init(b.width + 2 * size, b.height + 2 * size, radius + size, 0);
+    const spread = [3]f32{ 0, size * 0.5, size };
+    const alpha = [3]f32{ opacity, opacity * 0.25, 0 };
+    if (g_rect_pip.id != 0) c.sgl_load_pipeline(g_rect_pip);
+    c.sgl_begin_quads();
+    var previous = mesh.count() - 1;
+    for (0..mesh.count()) |current| {
+        for (0..2) |band| {
+            for ([4]usize{ previous, current, current, previous }, [4]usize{ band, band, band + 1, band + 1 }) |index, ring| {
+                const point = mesh.point(index, size - spread[ring]);
+                c.sgl_c4f(0, 0, 0, alpha[ring]);
+                c.sgl_v2f(b.x + point.x - size, b.y + point.y - size + spread[ring] * 0.25);
+            }
+        }
+        previous = current;
+    }
+    c.sgl_end();
+    c.sgl_load_default_pipeline();
+}
+
+fn drawFloatingPaneContent(app: *App, renderer: *FtRenderer, leaf: LayoutLeaf, width: f32, height: f32, radius: f32, dim: u8, bell_now: ?i128) void {
+    if (leaf.pane.asTerminalConst()) |term| if (!term.render_state_ready) return;
+    const b = layout_drag.rect(leaf.bounds);
+    if (b.width <= 0 or b.height <= 0) return;
+    const entry = getOrCreatePaneCacheEntry(leaf.pane, leaf.bounds.width, leaf.bounds.height) orelse return;
+    renderer.blitCache(&entry.cache, b.x, b.y, b.width, b.height, width, height, .{
+        .radius = radius,
+        .dim = dim,
+        .frame = if (leaf.floating_frame) |frame| frame.bounds else null,
+    });
+    c.sgl_load_default_pipeline();
+    if (bell_now) |now_ns| drawPaneBell(app, leaf, if (leaf.floating_frame == null) radius else 0, now_ns);
+    if (scroll.paneScrollbarMetrics(app, leaf.pane, leaf.bounds)) |metrics| drawScrollbar(app, metrics);
+}
+
+fn drawPaneBell(app: *App, leaf: LayoutLeaf, radius: f32, now_ns: i128) void {
+    if (!leaf.pane.bell_active) return;
+    const elapsed = now_ns - leaf.pane.bell_started_at_ns;
+    const duration_ns: i128 = @as(i128, @intCast(app.config.bell.visual_duration_ms)) * std.time.ns_per_ms;
+    if (elapsed < 0 or elapsed >= duration_ns) return;
+    const remaining = 1.0 - @as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(duration_ns));
+    const alpha: u8 = @intFromFloat(remaining * @as(f32, @floatFromInt(app.config.bell.visual_alpha)));
+    if (alpha == 0) return;
+    const color = leaf.pane.bell_flash_color orelse app.config.bell.visual_color;
+    const b = layout_drag.rect(leaf.bounds);
+    drawRoundedRect(b.x, b.y, b.width, b.height, radius, color.r, color.g, color.b, alpha);
+}
+
 fn drawBarBackground(x: f32, y: f32, w: f32, h: f32, style: BarStyle) void {
     drawBarBackgroundWithAlphaMode(x, y, w, h, style, false);
 }
@@ -3642,19 +4464,175 @@ test "tab segment fitting keeps styles and the clickable suffix" {
     try std.testing.expectEqualStrings("..", fitTabSegments(&wide, 2, &out, &buf)[0].text);
 }
 
+fn segmentArrayWidth(renderer: *FtRenderer, segments: []const bar.Segment) f32 {
+    var width: f32 = 0;
+    for (segments) |seg| {
+        if (seg.text.len == 0) continue;
+        width += renderer.measureUiLabel(seg.text, seg.bold);
+    }
+    return width;
+}
+
+fn segmentViewWidth(renderer: *FtRenderer, view: *const BarSegmentView) f32 {
+    if (view.segments_len > 0 and segmentViewShowsFullSegments(view, view.segment.text)) {
+        return segmentArrayWidth(renderer, view.segments[0..view.segments_len]);
+    }
+    return renderer.measureUiLabel(view.segment.text, view.segment.bold or view.style.bold);
+}
+
+fn tabViewWidth(renderer: *FtRenderer, view: *const BarTabView) f32 {
+    if (view.segments_len > 0 and tabViewTextLen(view) == view.segment.text.len) {
+        return segmentArrayWidth(renderer, view.segments[0..view.segments_len]);
+    }
+    return renderer.measureUiLabel(view.segment.text, view.segment.bold or view.style.bold);
+}
+
+fn fitUiLabel(renderer: *FtRenderer, text: []const u8, bold: bool, max_width: f32, out_buf: []u8) []const u8 {
+    if (max_width <= 0) return "";
+    if (!renderer.has_ui_font) {
+        const max_chars: usize = @max(1, @as(usize, @intFromFloat(max_width / renderer.cell_w)));
+        return fitTabLabel(text, max_chars, out_buf);
+    }
+    if (renderer.measureUiLabel(text, bold) <= max_width + 0.01) return text;
+    const ellipsis = "...";
+    const ellipsis_w = renderer.measureUiLabel(ellipsis, bold);
+    if (max_width < ellipsis_w) {
+        var dots: usize = 0;
+        while (dots < ellipsis.len) : (dots += 1) {
+            if (renderer.measureUiLabel(ellipsis[0 .. dots + 1], bold) > max_width + 0.01) break;
+        }
+        return ellipsis[0..dots];
+    }
+    const budget = max_width - ellipsis_w;
+    var end: usize = 0;
+    var offset: usize = 0;
+    while (offset < text.len) {
+        const cluster = text_width.next(text[offset..]) orelse break;
+        const candidate = offset + cluster.len;
+        if (candidate + ellipsis.len > out_buf.len) break;
+        if (renderer.measureUiLabel(text[0..candidate], bold) > budget + 0.01) break;
+        end = candidate;
+        offset = candidate;
+    }
+    fastmem.copy(u8, out_buf[0..end], text[0..end]);
+    fastmem.copy(u8, out_buf[end .. end + ellipsis.len], ellipsis);
+    return out_buf[0 .. end + ellipsis.len];
+}
+
+fn fitUiTrailing(renderer: *FtRenderer, text: []const u8, bold: bool, max_width: f32) []const u8 {
+    if (max_width <= 0) return "";
+    if (!renderer.has_ui_font) {
+        const max_chars: usize = @max(1, @as(usize, @intFromFloat(max_width / renderer.cell_w)));
+        return if (countCodepoints(text) > max_chars) takeTrailingCodepoints(text, max_chars) else text;
+    }
+    if (renderer.measureUiLabel(text, bold) <= max_width + 0.01) return text;
+    var offset: usize = 0;
+    while (offset < text.len) {
+        const cluster = text_width.next(text[offset..]) orelse break;
+        offset += cluster.len;
+        if (renderer.measureUiLabel(text[offset..], bold) <= max_width + 0.01) return text[offset..];
+    }
+    return "";
+}
+
+fn fitUiTabSegments(renderer: *FtRenderer, segments: []const bar.Segment, max_width: f32, out: []bar.Segment, buf: []u8) []const bar.Segment {
+    if (max_width <= 0) return out[0..0];
+    if (!renderer.has_ui_font) {
+        const max_cols: usize = @max(1, @as(usize, @intFromFloat(max_width / renderer.cell_w)));
+        return fitTabSegments(segments, max_cols, out, buf);
+    }
+    const ellipsis = "...";
+    var suffix_index: usize = segments.len;
+    var index = segments.len;
+    while (index > 0) {
+        index -= 1;
+        if (segments[index].id != null) {
+            suffix_index = index;
+            break;
+        }
+    }
+    var suffix_w = segmentArrayWidth(renderer, segments[suffix_index..]);
+    if (suffix_w > max_width + 0.01) {
+        suffix_index = segments.len;
+        suffix_w = 0;
+    }
+    const prefix = segments[0..suffix_index];
+    const budget = @max(@as(f32, 0), max_width - suffix_w);
+    var len: usize = 0;
+    var used: usize = 0;
+    if (segmentArrayWidth(renderer, prefix) <= budget + 0.01) {
+        for (prefix) |segment| {
+            if (len == out.len) break;
+            out[len] = segment;
+            len += 1;
+        }
+    } else if (prefix.len > 0) {
+        const ellipsis_w = renderer.measureUiLabel(ellipsis, prefix[0].bold);
+        if (budget < ellipsis_w) {
+            if (out.len > 0) {
+                var dots: usize = 0;
+                while (dots < ellipsis.len) : (dots += 1) {
+                    if (renderer.measureUiLabel(ellipsis[0 .. dots + 1], prefix[0].bold) > budget + 0.01) break;
+                }
+                if (dots > 0) {
+                    out[0] = prefix[0];
+                    out[0].text = ellipsis[0..dots];
+                    len = 1;
+                }
+            }
+        } else {
+            var remaining = budget - ellipsis_w;
+            for (prefix) |segment| {
+                if (len == out.len) break;
+                const seg_w = renderer.measureUiLabel(segment.text, segment.bold);
+                if (seg_w <= remaining + 0.01) {
+                    out[len] = segment;
+                    len += 1;
+                    remaining = @max(0, remaining - seg_w);
+                    continue;
+                }
+                var end: usize = 0;
+                var offset: usize = 0;
+                while (offset < segment.text.len) {
+                    const cluster = text_width.next(segment.text[offset..]) orelse break;
+                    const candidate = offset + cluster.len;
+                    if (used + candidate + ellipsis.len > buf.len) break;
+                    if (renderer.measureUiLabel(segment.text[0..candidate], segment.bold) > remaining + 0.01) break;
+                    end = candidate;
+                    offset = candidate;
+                }
+                if (used + end + ellipsis.len > buf.len) break;
+                fastmem.copy(u8, buf[used .. used + end], segment.text[0..end]);
+                fastmem.copy(u8, buf[used + end .. used + end + ellipsis.len], ellipsis);
+                out[len] = segment;
+                out[len].text = buf[used .. used + end + ellipsis.len];
+                used += end + ellipsis.len;
+                len += 1;
+                break;
+            }
+        }
+    }
+    for (segments[suffix_index..]) |segment| {
+        if (len == out.len) break;
+        out[len] = segment;
+        len += 1;
+    }
+    return out[0..len];
+}
+
 fn topbarButtonInk(renderer: *FtRenderer, view: *const BarSegmentView) ?FtRenderer.LabelInk {
     if (view.segment.id == null) return null;
     const text = view.segment.text;
     if (!segmentViewShowsFullSegments(view, text)) {
-        return renderer.labelInk(text, if (view.segment.bold or view.style.bold) 1 else 0);
+        return renderer.labelInkStyled(text, view.segment.bold or view.style.bold, false);
     }
     var bounds: ?FtRenderer.LabelInk = null;
     var pen: f32 = 0;
     for (view.segments[0..view.segments_len]) |seg| {
-        if (renderer.labelInk(seg.text, if (seg.bold) 1 else 0)) |ink| {
+        if (renderer.labelInkStyled(seg.text, seg.bold, false)) |ink| {
             FtRenderer.LabelInk.include(&bounds, .{ .left = pen + ink.left, .right = pen + ink.right, .top = ink.top, .bottom = ink.bottom });
         }
-        pen += @as(f32, @floatFromInt(countCodepoints(seg.text))) * renderer.cell_w;
+        pen += renderer.measureUiLabel(seg.text, seg.bold);
     }
     return bounds;
 }
@@ -3678,7 +4656,7 @@ test "bar button centers visible ink and reserves room for wide icons" {
 }
 
 fn tabViewFullWidth(renderer: *FtRenderer, view: *const BarTabView) f32 {
-    return view.style.margin.horizontal() + view.style.padding.horizontal() + @as(f32, @floatFromInt(tabViewCodepoints(view))) * renderer.cell_w;
+    return view.style.margin.horizontal() + view.style.padding.horizontal() + tabViewWidth(renderer, view);
 }
 
 fn debugRgb(value: ?ghostty.ColorRgb) ?clay_grid_debug.Rgb {
@@ -3700,7 +4678,7 @@ fn debugBarStyle(style: BarStyle, padding: BarBox) clay_grid_debug.Style {
 }
 
 fn barItemHeight(renderer: *FtRenderer, style: BarStyle) f32 {
-    return renderer.cell_h + style.padding.top + style.padding.bottom;
+    return renderer.ui_cell_h + style.padding.top + style.padding.bottom;
 }
 
 fn nativePadding(box: BarBox) clay.Clay_Padding {
@@ -3734,7 +4712,7 @@ fn layoutNativeBar(layout: *native_surface.Surface, renderer: *FtRenderer, width
             },
             .segment => {
                 const view = &item.segment;
-                const cell_width = @as(f32, @floatFromInt(segmentViewCodepoints(view))) * renderer.cell_w;
+                const cell_width = segmentViewWidth(renderer, view);
                 const text_width_px = barLabelWidth(cell_width, if (i < ink.len) ink[i] else null);
                 const desired = view.style.margin.horizontal() + view.style.padding.horizontal() + text_width_px;
                 Surface.preferred(id, .{ .sizing = .{
@@ -3745,7 +4723,7 @@ fn layoutNativeBar(layout: *native_surface.Surface, renderer: *FtRenderer, width
             .tabs => {
                 var cap: f32 = 0;
                 if (item.tabs.max_width > 0) for (item.tabs.tabs[0..item.tabs.len]) |*tab| {
-                    cap += tab.style.margin.horizontal() + tab.style.padding.horizontal() + item.tabs.max_width * renderer.cell_w;
+                    cap += tab.style.margin.horizontal() + tab.style.padding.horizontal() + item.tabs.max_width * renderer.ui_cell_w;
                 };
                 Surface.open(id, .{
                     .sizing = .{ .width = if (item.tabs.fit_content or cap > 0) native_surface.fit() else grow(0), .height = grow(0) },
@@ -3753,7 +4731,7 @@ fn layoutNativeBar(layout: *native_surface.Surface, renderer: *FtRenderer, width
                     .childAlignment = .{ .y = clay.CLAY_ALIGN_Y_CENTER },
                 });
                 for (item.tabs.tabs[0..item.tabs.len], 0..) |*tab, ti| {
-                    const max_w = if (item.tabs.max_width > 0) tab.style.margin.horizontal() + tab.style.padding.horizontal() + item.tabs.max_width * renderer.cell_w else 0;
+                    const max_w = if (item.tabs.max_width > 0) tab.style.margin.horizontal() + tab.style.padding.horizontal() + item.tabs.max_width * renderer.ui_cell_w else 0;
                     var axis = if (item.tabs.fit_content or max_w > 0) native_surface.fit() else grow(0);
                     axis.size.minMax.max = max_w;
                     Surface.preferred(id + 1 + @as(u32, @intCast(ti)), .{ .sizing = .{
@@ -3774,6 +4752,9 @@ test "native bars reserve right items and grow tabs before the spacer" {
     var renderer: FtRenderer = undefined;
     renderer.cell_w = 10;
     renderer.cell_h = 20;
+    renderer.ui_cell_w = 10;
+    renderer.ui_cell_h = 20;
+    renderer.has_ui_font = false;
     const widget = try std.testing.allocator.create(BarWidgetView);
     defer std.testing.allocator.destroy(widget);
     widget.* = .{};
@@ -3866,24 +4847,18 @@ fn renderBarWidgetSurface(surface: BarSurface, renderer: *FtRenderer, app: *App,
                 const cursor_x = item_box.x;
                 const available_w = item_box.width;
                 const available_text_w = @max(@as(f32, 0.0), available_w - view.style.margin.horizontal() - view.style.padding.horizontal());
-                const max_chars: usize = if (available_text_w > 0)
-                    @max(1, @as(usize, @intFromFloat(available_text_w / renderer.cell_w)))
-                else
-                    0;
-                const nominal_width = @as(f32, @floatFromInt(segmentViewCodepoints(view))) * renderer.cell_w;
+                const seg_bold = view.segment.bold or view.style.bold;
+                const nominal_width = segmentViewWidth(renderer, view);
                 const preferred_width = barLabelWidth(nominal_width, ink[item_index]);
                 const centered = ink[item_index] != null and preferred_width <= available_text_w + 0.01;
                 const display = if (centered)
                     view.segment.text
-                else if (max_chars > 0 and segmentViewCodepoints(view) > max_chars)
-                    takeTrailingCodepoints(view.segment.text, max_chars)
-                else if (max_chars == 0)
-                    ""
                 else
-                    view.segment.text;
+                    fitUiTrailing(renderer, view.segment.text, seg_bold, available_text_w);
                 if (display.len == 0) continue;
 
-                const text_w = @as(f32, @floatFromInt(countCodepoints(display))) * renderer.cell_w;
+                const spans = if (segmentViewShowsFullSegments(view, display)) view.segments[0..view.segments_len] else &.{};
+                const text_w = if (spans.len > 0) segmentArrayWidth(renderer, spans) else renderer.measureUiLabel(display, seg_bold);
                 const bg_h = barItemHeight(renderer, view.style);
                 const bg_x = cursor_x + view.style.margin.left;
                 const bg_y = bar_y + item_box.y + view.style.margin.top;
@@ -3891,11 +4866,13 @@ fn renderBarWidgetSurface(surface: BarSurface, renderer: *FtRenderer, app: *App,
                 var bg_style = view.style;
                 if (bg_style.bg == null) bg_style.bg = view.segment.bg;
                 if (bg_style.fg == null) bg_style.fg = view.segment.fg;
-                if (view.segment.id) |id| cacheBarHitRegion(cache, cursor_x, view.style.margin.horizontal() + bg_w, null, 0.0, null, id);
+                if (view.segment.id != null or view.window_action != .none) {
+                    cacheBarHitRegion(cache, cursor_x, view.style.margin.horizontal() + bg_w, null, 0.0, null, view.segment.id, view.window_action);
+                }
                 if (debug_record) |record| {
                     var paint = debugBarStyle(bg_style, view.style.padding);
                     paint.fg = debugRgb(bg_style.fg orelse default_fg);
-                    paint.bold = view.segment.bold or view.style.bold;
+                    paint.bold = seg_bold;
                     record.add(.segment, item_index, cursor_x, view.style.margin.horizontal() + bg_w, .{ .x = bg_x, .y = bg_y, .width = bg_w, .height = bg_h }, paint, false, display);
                 }
                 if (bg_style.bg != null or bg_style.border != null) {
@@ -3903,7 +4880,6 @@ fn renderBarWidgetSurface(surface: BarSurface, renderer: *FtRenderer, app: *App,
                 }
                 const segment_press = bar_press and g_button_press.target.?.bar.tab_id == null and
                     g_mouse_x >= cursor_x and g_mouse_x < cursor_x + view.style.margin.horizontal() + bg_w;
-                const spans = if (segmentViewShowsFullSegments(view, display)) view.segments[0..view.segments_len] else &.{};
                 const paint_press = segment_press and barItemOwnsPress(view.segment.id, spans, pressed_id);
                 if (paint_press) drawPressTint(bg_x, bg_y, bg_w, bg_h, bg_style.radius, press_ink);
 
@@ -3912,10 +4888,10 @@ fn renderBarWidgetSurface(surface: BarSurface, renderer: *FtRenderer, app: *App,
                 const text_y = bg_y + view.style.padding.top;
                 const fg = bg_style.fg orelse default_fg;
                 if (spans.len > 0) {
-                    cacheBarSegmentArray(cache, renderer, text_x, text_w, spans, null);
+                    cacheBarSegmentArray(cache, renderer, text_x, text_w, spans, null, view.window_action);
                     drawSegmentArray(renderer, draw_x, text_y, text_w, spans, fg);
                 } else {
-                    renderer.drawLabelFace(draw_x, text_y, display, fg.r, fg.g, fg.b, if (view.segment.bold or view.style.bold) 1 else 0);
+                    renderer.drawUiLabel(draw_x, text_y, display, fg.r, fg.g, fg.b, seg_bold);
                     c.sgl_load_default_pipeline();
                 }
             },
@@ -3932,7 +4908,7 @@ fn renderBarWidgetSurface(surface: BarSurface, renderer: *FtRenderer, app: *App,
 
                     const bg_style = resolvedTabPaint(tab, ti == active_idx);
 
-                    cacheBarHitRegion(cache, tx, tab_w, null, 0.0, ti, tab.segment.id);
+                    cacheBarHitRegion(cache, tx, tab_w, null, 0.0, ti, tab.segment.id, .none);
                     if (debug_record) |record| {
                         var paint = debugBarStyle(bg_style, tab.style.padding);
                         paint.fg = debugRgb(bg_style.fg orelse default_fg);
@@ -3959,25 +4935,31 @@ fn renderBarWidgetSurface(surface: BarSurface, renderer: *FtRenderer, app: *App,
 
                     const label_x = bg_x + tab.style.padding.left;
                     const label_space = @max(@as(f32, 0.0), bg_x + bg_w - tab.style.padding.right - label_x);
-                    const max_label_chars: usize = if (label_space > 0)
-                        @max(1, @as(usize, @intFromFloat(label_space / renderer.cell_w)))
-                    else
-                        0;
+                    const tab_bold = tab.segment.bold or tab.style.bold;
                     var display_buf: [256]u8 = undefined;
-                    const display_title = if (max_label_chars == 0) "" else fitTabLabel(tab.segment.text, max_label_chars, display_buf[0..]);
+                    const display_title = fitUiLabel(renderer, tab.segment.text, tab_bold, label_space, display_buf[0..]);
                     const text_y = bg_y + tab.style.padding.top;
                     const fg = bg_style.fg orelse default_fg;
-                    if (tab.segments_len > 0 and tabViewCodepoints(tab) > max_label_chars and tabViewTextLen(tab) == tab.segment.text.len) {
+                    const needs_tab_fit = if (renderer.has_ui_font)
+                        tabViewWidth(renderer, tab) > label_space + 0.01
+                    else blk: {
+                        const max_label_chars: usize = if (label_space > 0)
+                            @max(1, @as(usize, @intFromFloat(label_space / renderer.cell_w)))
+                        else
+                            0;
+                        break :blk tabViewCodepoints(tab) > max_label_chars;
+                    };
+                    if (tab.segments_len > 0 and needs_tab_fit and tabViewTextLen(tab) == tab.segment.text.len) {
                         var fitted_buf: [16]bar.Segment = undefined;
                         var fitted_text: [1024]u8 = undefined;
-                        const fitted = fitTabSegments(tab.segments[0..tab.segments_len], max_label_chars, &fitted_buf, &fitted_text);
-                        cacheBarSegmentArray(cache, renderer, label_x, label_space, fitted, ti);
+                        const fitted = fitUiTabSegments(renderer, tab.segments[0..tab.segments_len], label_space, &fitted_buf, &fitted_text);
+                        cacheBarSegmentArray(cache, renderer, label_x, label_space, fitted, ti, .none);
                         drawSegmentArray(renderer, label_x, text_y, label_space, fitted, fg);
                     } else if (tabViewShowsFullSegments(tab, display_title)) {
-                        cacheBarSegmentArray(cache, renderer, label_x, label_space, tab.segments[0..tab.segments_len], ti);
+                        cacheBarSegmentArray(cache, renderer, label_x, label_space, tab.segments[0..tab.segments_len], ti, .none);
                         drawSegmentArray(renderer, label_x, text_y, label_space, tab.segments[0..tab.segments_len], fg);
                     } else if (display_title.len > 0) {
-                        renderer.drawLabelFace(label_x, text_y, display_title, fg.r, fg.g, fg.b, if (tab.segment.bold or tab.style.bold) 1 else 0);
+                        renderer.drawUiLabel(label_x, text_y, display_title, fg.r, fg.g, fg.b, tab_bold);
                         c.sgl_load_default_pipeline();
                     }
                 }
@@ -4051,6 +5033,68 @@ fn pushBarCachedTable(api: Api, state: *State, ui_idx: c_int, dirty_field: [:0]c
     return false;
 }
 
+const ButtonTooltipPlacement = struct {
+    viewport: [2]f32,
+    anchor: ui_semantics.Bounds,
+    allow_above: bool = false,
+};
+
+fn tooltipField(api: Api, state: *State, idx: c_int, name: [:0]const u8) ?[]const u8 {
+    api.get_field(state, idx, name);
+    defer pop(api, state, 1);
+    var len: usize = 0;
+    const ptr = api.to_lstring(state, -1, &len) orelse return null;
+    if (len == 0 or len > 512) return null;
+    return ptr[0..len];
+}
+
+fn renderButtonTooltip(api: Api, state: *State, tooltip_idx: c_int, renderer: *FtRenderer, placement: ?ButtonTooltipPlacement) void {
+    const label = tooltipField(api, state, tooltip_idx, "text") orelse return;
+    const shortcut = tooltipField(api, state, tooltip_idx, "shortcut");
+    const position = placement orelse {
+        renderer.preRasterizeUiLabel(label, false);
+        if (shortcut) |text| renderer.preRasterizeUiLabel(text, true);
+        return;
+    };
+    const bg = parseHexColor(tooltipField(api, state, tooltip_idx, "bg") orelse "") orelse ghostty.ColorRgb{ .r = 35, .g = 39, .b = 47 };
+    const fg = parseHexColor(tooltipField(api, state, tooltip_idx, "fg") orelse "") orelse ghostty.ColorRgb{ .r = 235, .g = 235, .b = 235 };
+    const shortcut_fg = parseHexColor(tooltipField(api, state, tooltip_idx, "shortcut_fg") orelse "") orelse fg;
+    const shortcut_bg = parseHexColor(tooltipField(api, state, tooltip_idx, "shortcut_bg") orelse "");
+    const shortcut_border = parseHexColor(tooltipField(api, state, tooltip_idx, "shortcut_border") orelse "");
+    const padding = 7.0;
+    const gap = 4.0;
+    const shortcut_gap = 8.0;
+    const chip_padding = 4.0;
+    const label_width = renderer.measureUiLabel(label, false);
+    var width = label_width + 2 * padding;
+    var show_shortcut = false;
+    var shortcut_width: f32 = 0;
+    if (shortcut) |text| {
+        shortcut_width = renderer.measureUiLabel(text, true) + 2 * chip_padding;
+        const extra = shortcut_gap + shortcut_width;
+        if (width + extra + 2 * gap <= position.viewport[0]) {
+            show_shortcut = true;
+            width += extra;
+        }
+    }
+    const height = renderer.ui_cell_h + 8;
+    const below = position.anchor.y + position.anchor.height + gap;
+    const y = if (position.allow_above and below + height > position.viewport[1]) position.anchor.y - height - gap else below;
+    if (width + 2 * gap > position.viewport[0] or y < 0 or y + height > position.viewport[1]) return;
+    const x = @round(std.math.clamp(position.anchor.x + (position.anchor.width - width) / 2, gap, position.viewport[0] - width - gap));
+    drawRoundedRect(x, y, width, height, 6, bg.r, bg.g, bg.b, 255);
+    drawRoundedRectOutline(x, y, width, height, 6, 1, fg.r, fg.g, fg.b, 64);
+    renderer.drawUiLabel(x + padding, y + 4, label, fg.r, fg.g, fg.b, false);
+    c.sgl_load_default_pipeline();
+    if (show_shortcut) {
+        const chip_x = x + padding + label_width + shortcut_gap;
+        if (shortcut_bg) |chip| drawRoundedRect(chip_x, y + 3, shortcut_width, height - 6, 3, chip.r, chip.g, chip.b, 255);
+        if (shortcut_border) |line| drawRoundedRectOutline(chip_x, y + 3, shortcut_width, height - 6, 3, 1, line.r, line.g, line.b, 255);
+        renderer.drawUiLabel(chip_x + chip_padding, y + 4, shortcut.?, shortcut_fg.r, shortcut_fg.g, shortcut_fg.b, true);
+        c.sgl_load_default_pipeline();
+    }
+}
+
 fn renderTopbarTooltip(api: Api, state: *State, ui_idx: c_int, renderer: *FtRenderer, viewport: ?[2]f32) void {
     const saved_top = api.get_top(state);
     defer api.set_top(state, saved_top);
@@ -4058,56 +5102,16 @@ fn renderTopbarTooltip(api: Api, state: *State, ui_idx: c_int, renderer: *FtRend
     if (api.value_type(state, -1) != @backingInt(LuaType.function) or
         api.pcall(state, 0, 1, 0) != 0 or api.value_type(state, -1) != @backingInt(LuaType.table)) return;
     const tooltip_idx = absoluteIndex(api, state, -1);
-    const field = struct {
-        fn text(a: Api, s: *State, idx: c_int, name: [:0]const u8) ?[]const u8 {
-            a.get_field(s, idx, name);
-            defer pop(a, s, 1);
-            var len: usize = 0;
-            const ptr = a.to_lstring(s, -1, &len) orelse return null;
-            if (len == 0 or len > 512) return null;
-            return ptr[0..len];
-        }
-    }.text;
-    const label = field(api, state, tooltip_idx, "text") orelse return;
-    const shortcut = field(api, state, tooltip_idx, "shortcut");
-    if (viewport == null) {
-        renderer.preRasterizeLabelFace(label, 0);
-        if (shortcut) |text| renderer.preRasterizeLabelFace(text, 1);
-        return;
-    }
-    const id = field(api, state, tooltip_idx, "id") orelse return;
+    const size = viewport orelse return renderButtonTooltip(api, state, tooltip_idx, renderer, null);
+    const id = tooltipField(api, state, tooltip_idx, "id") orelse return;
     if (!g_top_bar_cache.enabled) return;
     const hit = for (g_top_bar_cache.hits[0..g_top_bar_cache.hit_count]) |region| {
         if (region.node_id) |node_id| if (std.mem.eql(u8, id, node_id)) break region;
     } else return;
-    const bg = parseHexColor(field(api, state, tooltip_idx, "bg") orelse "") orelse ghostty.ColorRgb{ .r = 35, .g = 39, .b = 47 };
-    const fg = parseHexColor(field(api, state, tooltip_idx, "fg") orelse "") orelse ghostty.ColorRgb{ .r = 235, .g = 235, .b = 235 };
-    const shortcut_fg = parseHexColor(field(api, state, tooltip_idx, "shortcut_fg") orelse "") orelse fg;
-    const padding = 7.0;
-    const gap = 4.0;
-    const shortcut_gap = 8.0;
-    const label_width = @as(f32, @floatFromInt(countCodepoints(label))) * renderer.cell_w;
-    var width = label_width + 2 * padding;
-    var show_shortcut = false;
-    if (shortcut) |text| {
-        const extra = shortcut_gap + @as(f32, @floatFromInt(countCodepoints(text))) * renderer.cell_w;
-        if (width + extra + 2 * gap <= viewport.?[0]) {
-            show_shortcut = true;
-            width += extra;
-        }
-    }
-    const height = renderer.cell_h + 8;
-    const y = g_top_bar_cache.y + g_top_bar_cache.height + gap;
-    if (width + 2 * gap > viewport.?[0] or y + height > viewport.?[1]) return;
-    const x = @round(std.math.clamp(hit.x + (hit.width - width) / 2, gap, viewport.?[0] - width - gap));
-    drawRoundedRect(x, y, width, height, 6, bg.r, bg.g, bg.b, 255);
-    drawRoundedRectOutline(x, y, width, height, 6, 1, fg.r, fg.g, fg.b, 64);
-    renderer.drawLabelFace(x + padding, y + 4, label, fg.r, fg.g, fg.b, 0);
-    c.sgl_load_default_pipeline();
-    if (show_shortcut) {
-        renderer.drawLabelFace(x + padding + label_width + shortcut_gap, y + 4, shortcut.?, shortcut_fg.r, shortcut_fg.g, shortcut_fg.b, 1);
-        c.sgl_load_default_pipeline();
-    }
+    renderButtonTooltip(api, state, tooltip_idx, renderer, .{
+        .viewport = size,
+        .anchor = .{ .x = hit.x, .y = g_top_bar_cache.y, .width = hit.width, .height = g_top_bar_cache.height },
+    });
 }
 
 fn renderLuaWidgets(runtime: *lua_mod.Runtime) void {
@@ -4178,7 +5182,7 @@ fn renderLuaWidgets(runtime: *lua_mod.Runtime) void {
         api.get_field(state, sidebar_idx, "width");
         const sidebar_cols = if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(state, -1)))) == .number) @as(usize, @intFromFloat(api.to_number(state, -1))) else 24;
         pop(api, state, 1);
-        const sidebar_width = @as(f32, @floatFromInt(sidebar_cols)) * ctx.renderer.cell_w + ctx.renderer.cell_w;
+        const sidebar_width = @as(f32, @floatFromInt(sidebar_cols)) * ctx.renderer.ui_cell_w + ctx.renderer.ui_cell_w;
 
         api.get_field(state, sidebar_idx, "reserve");
         const reserve = api.to_boolean(state, -1) != 0;
@@ -4318,7 +5322,7 @@ fn preRasterizeLuaBarWidgets(runtime: *lua_mod.Runtime) void {
         fn preRasterizeSegments(renderer_: *FtRenderer, segments: []const bar.Segment) void {
             for (segments) |seg| {
                 if (seg.text.len == 0) continue;
-                renderer_.preRasterizeLabelFace(seg.text, if (seg.bold) 1 else 0);
+                renderer_.preRasterizeUiLabel(seg.text, seg.bold);
             }
         }
 
@@ -4333,7 +5337,7 @@ fn preRasterizeLuaBarWidgets(runtime: *lua_mod.Runtime) void {
                             if (item.segment.segments_len > 0) {
                                 preRasterizeSegments(renderer_, item.segment.segments[0..item.segment.segments_len]);
                             } else if (item.segment.segment.text.len > 0) {
-                                renderer_.preRasterizeLabelFace(item.segment.segment.text, if (item.segment.segment.bold or item.segment.style.bold) 1 else 0);
+                                renderer_.preRasterizeUiLabel(item.segment.segment.text, item.segment.segment.bold or item.segment.style.bold);
                             }
                         },
                         .tabs => {
@@ -4341,7 +5345,7 @@ fn preRasterizeLuaBarWidgets(runtime: *lua_mod.Runtime) void {
                                 if (tab.segments_len > 0) {
                                     preRasterizeSegments(renderer_, tab.segments[0..tab.segments_len]);
                                 } else if (tab.segment.text.len > 0) {
-                                    renderer_.preRasterizeLabelFace(tab.segment.text, if (tab.segment.bold or tab.style.bold) 1 else 0);
+                                    renderer_.preRasterizeUiLabel(tab.segment.text, tab.segment.bold or tab.style.bold);
                                 }
                             }
                         },
@@ -4369,7 +5373,7 @@ fn resetBarCache(cache: *BarCache, window_width: f32, y: f32, bar_h: f32) void {
     };
 }
 
-fn cacheBarHitRegion(cache: *BarCache, x: f32, width: f32, close_x: ?f32, close_w: f32, tab_index: ?usize, node_id: ?[]const u8) void {
+fn cacheBarHitRegion(cache: *BarCache, x: f32, width: f32, close_x: ?f32, close_w: f32, tab_index: ?usize, node_id: ?[]const u8, window_action: BarWindowAction) void {
     if (cache.hit_count >= cache.hits.len or width <= 0) return;
     cache.hits[cache.hit_count] = .{
         .x = x,
@@ -4379,6 +5383,7 @@ fn cacheBarHitRegion(cache: *BarCache, x: f32, width: f32, close_x: ?f32, close_
         .has_close = close_x != null,
         .tab_index = tab_index,
         .node_id = node_id,
+        .window_action = window_action,
     };
     cache.hit_count += 1;
     if (node_id) |id| {
@@ -4408,6 +5413,7 @@ fn hitTestBar(cache: *const BarCache, surface: BarSurface, mouse_x: f32, mouse_y
 
         hit.tab_index = region.tab_index;
         hit.node_id = region.node_id;
+        hit.window_action = region.window_action;
         hit.bounds = .{ .x = region.x, .y = cache.y, .width = region.width, .height = cache.height };
         if (region.has_close and mouse_x >= region.close_x and mouse_x < region.close_x + region.close_w) {
             hit.close_tab_index = region.tab_index;
@@ -4577,6 +5583,17 @@ fn rebuildFtRenderer(app: *App) void {
         .italic_path = app.config.fonts.italic,
         .bold_italic_path = app.config.fonts.bold_italic,
         .fallback_paths = app.config.fonts.fallback_paths.items,
+        .ui = .{
+            .font_size = app.config.fonts.ui.size,
+            .line_height = app.config.fonts.ui.line_height,
+            .embolden = app.config.fonts.ui.embolden,
+            .regular_embolden = app.config.fonts.ui.regular_embolden,
+            .bold_embolden = app.config.fonts.ui.bold_embolden,
+            .family = app.config.fonts.ui.family,
+            .regular_path = app.config.fonts.ui.regular,
+            .bold_path = app.config.fonts.ui.bold,
+            .fallback_paths = app.config.fonts.ui.fallback_paths.items,
+        },
     }, swapchain_color_format) catch |err| blk: {
         std.log.err("ft_renderer init failed: {}", .{err});
         break :blk null;
@@ -4589,7 +5606,9 @@ fn rebuildFtRenderer(app: *App) void {
         renderer.warmupAtlas();
         const cw: u32 = @max(1, @as(u32, @intFromFloat(renderer.cell_w)));
         const ch: u32 = @max(1, @as(u32, @intFromFloat(renderer.cell_h)));
-        app.setCellSize(cw, ch);
+        const ui_cw: u32 = @max(1, @as(u32, @intFromFloat(renderer.ui_cell_w)));
+        const ui_ch: u32 = @max(1, @as(u32, @intFromFloat(renderer.ui_cell_h)));
+        app.setCellSizes(cw, ch, ui_cw, ui_ch);
         const pixel_size = windowSizeToPixels(c.sapp_widthf(), c.sapp_heightf());
         app.requestResize(pixel_size.width, pixel_size.height);
     }
@@ -4634,6 +5653,8 @@ fn shouldUseIdleFrameCap(app: *App, visually_active: bool, now_ns: i128) bool {
 }
 
 pub fn run(app: *App) !void {
+    app.focus_floating_pill = focusFloatingPill;
+    defer app.focus_floating_pill = null;
     g_renderer_ready = false;
     g_logged_first_frame = false;
     g_frame_index = 0;
@@ -4699,10 +5720,16 @@ pub fn run(app: *App) !void {
     g_last_frame_swapchain_submit_ms = 0;
     g_drag_node = null;
     g_floating_drag = null;
+    g_pill_keys = .empty;
     g_layout_drag = null;
     g_layout_drag_escape_up = false;
     g_pane_drag_hover = null;
     g_dock_header_hover = null;
+    g_pane_control_hover = null;
+    g_pane_control_press = null;
+    g_pane_controls_hidden = null;
+    g_pane_controls_shift = false;
+    g_pane_control_tooltip_at = null;
     g_mouse_button_down = null;
     g_lua_pane_button = null;
     g_transparent_surface = app.config.background.opacity < 1.0;
@@ -4827,7 +5854,8 @@ fn initCb(user_data: ?*anyopaque) callconv(.c) void {
     // sokol_gl is required by sokol_fontstash for glyph rendering.
     var sgl_desc = std.mem.zeroes(c.sgl_desc_t);
     sgl_desc.logger.func = c.slog_func;
-    sgl_desc.max_vertices = 1 << 16;
+    // Floating layouts can queue several rounded contours per pane.
+    sgl_desc.max_vertices = 1 << 18;
     sgl_desc.max_commands = 1 << 14;
     // Each pane cache owns its own sokol_gl context, plus the default context
     // used for swapchain/UI rendering. The sokol_gl default context pool size is
@@ -4856,6 +5884,7 @@ fn initCb(user_data: ?*anyopaque) callconv(.c) void {
     if (builtin.os.tag == .windows and app.config.restore_window_placement) {
         if (c.sapp_win32_get_hwnd()) |hwnd| window_placement.restore(@ptrCast(@constCast(hwnd)));
     }
+    app.setWindowMaximized(c.hollow_is_window_maximized());
     rebuildFtRenderer(app);
 
     _ = app.enqueueMouse(.{ .focus = true });
@@ -4996,6 +6025,13 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     // mux has already removed dead panes from its lists.
     if (app.mux != null) evictStalePaneCaches(app);
     const after_tick_ns = io.nanoTimestamp();
+    expirePaneControlPress(app, after_tick_ns);
+    if (g_pane_control_tooltip_at) |deadline| {
+        if (after_tick_ns >= deadline) {
+            g_pane_control_tooltip_at = null;
+            app.requestRedraw();
+        }
+    }
     if (g_button_press.expire(after_tick_ns)) app.requestRedraw();
     const quick_press = g_button_press.target != null and !g_button_press.held;
 
@@ -5009,6 +6045,9 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         return;
     }
 
+    if (builtin.os.tag == .windows) {
+        if (g_subclassed_hwnd) |hwnd| taskbar_badge.update(hwnd, app);
+    }
     if (app.pending_window_minimize) {
         app.pending_window_minimize = false;
         c.hollow_minimize_window();
@@ -5040,6 +6079,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         const fps_deadline_ns = frame_start_ns + idle_frame_ns;
         const timed_wake_ns = app.nextIdleWakeNs();
         var idle_deadline_ns = if (timed_wake_ns != 0 and timed_wake_ns < fps_deadline_ns) timed_wake_ns else fps_deadline_ns;
+        if (g_pane_control_tooltip_at) |deadline| idle_deadline_ns = @min(idle_deadline_ns, deadline);
         if (g_post_chain.backgroundDeadline(current_shader_bg)) |shader_deadline_ns| {
             idle_deadline_ns = @min(idle_deadline_ns, shader_deadline_ns);
         }
@@ -5124,6 +6164,13 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     // Compute layout once (used in both phases).
     var layout_buf: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
     const leaves = app.computeActiveLayout(&layout_buf);
+    const maximized = if (app.mux) |*mux| if (mux.activeTab()) |tab| tab.maximized_pane else null else null;
+    // Layout appends floats in paint order, after docks and tiled/maximized panes.
+    const first_float = for (leaves, 0..) |leaf, index| {
+        if (leaf.pane.is_floating and leaf.pane != maximized) break index;
+    } else leaves.len;
+    const base_leaves = leaves[0..first_float];
+    const floating_leaves = leaves[first_float..];
     var offscreen_terminal_ns: i128 = 0;
     var offscreen_bar_preraster_ns: i128 = 0;
 
@@ -5132,20 +6179,38 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     if (notice_value) |value| {
         notice_text.format(value);
         if (g_ft_renderer) |*renderer| {
-            for (notice_text.lines[0..notice_text.count]) |line| renderer.preRasterizeLabel(line);
+            for (notice_text.lines[0..notice_text.count]) |line| renderer.preRasterizeUiLabel(line, false);
         }
     }
+    const pane_controls = if (g_mouse_button_down == null and g_ft_renderer != null)
+        paneControls(app, &g_ft_renderer.?, leaves)
+    else
+        null;
+    // Layout changes can put a different pane under a stationary pointer.
+    _ = setPaneControlHover(if (pane_controls) |controls| controls.hover(app) else null, after_tick_ns);
     if (g_ft_renderer) |*renderer| {
+        renderFloatingPills(app, renderer, false);
         for (leaves) |leaf| if (leaf.header > 0) renderDockHeader(app, renderer, leaf, false);
         renderDockHeaderTooltip(app, renderer, leaves, false);
+        if (pane_controls) |controls| {
+            if (controls.revision == app.config.pane_controls.revision) {
+                for (controls.buttonIndices()) |index| {
+                    const button = &controls.buttons[index];
+                    renderer.preRasterizeUiLabel(paneControlIcon(button, paneControlValue(app, controls.pane, button.*)), false);
+                }
+                renderer.preRasterizeUiLabel(pane_control_grip_icon, false);
+                renderer.preRasterizeUiLabel("…", false);
+                renderPaneControlTooltip(app, renderer, controls, null);
+            }
+        }
     }
     if (g_ft_renderer) |*renderer| if (app.ghostty) |*runtime| {
         if (leaves.len > 0) {
             for (leaves) |leaf| {
-                if (leaf.pane.asTerminal()) |term| renderer.prepareKittyTextures(runtime, term.terminal, term.render_state);
+                if (leaf.pane.asTerminal()) |term| renderer.prepareKittyTextures(runtime, term.terminal, term.render_state, collect_perf);
             }
         } else if (app.activePane()) |pane| {
-            if (pane.asTerminal()) |term| renderer.prepareKittyTextures(runtime, term.terminal, term.render_state);
+            if (pane.asTerminal()) |term| renderer.prepareKittyTextures(runtime, term.terminal, term.render_state, collect_perf);
         }
     };
 
@@ -5166,9 +6231,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     // Direct rendering batches backgrounds and glyphs separately, so it
     // cannot reliably stack overlapping panes. Prefer composited surfaces
     // for floats whenever they fit in the cache table.
-    const composite_floats = leaves.len <= MAX_PANE_CACHES and for (leaves) |leaf| {
-        if (leaf.pane.is_floating) break true;
-    } else false;
+    const composite_floats = floating_leaves.len > 0;
     // A synchronized split needs retained per-pane surfaces so unrelated
     // panes can continue presenting. Fall back to the old whole-frame hold
     // only when the visible pane count exceeds the cache table.
@@ -5921,7 +6984,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                 // before the swapchain pass so we can upload glyph verts outside
                 // the pass. Nothing to blit here.
             } else if (do_leaves) {
-                for (leaves) |leaf| {
+                for (base_leaves) |leaf| {
                     if (leaf.pane.asTerminalConst()) |term| if (!term.render_state_ready) continue;
                     const ox: f32 = @floatFromInt(leaf.bounds.x);
                     const oy: f32 = @floatFromInt(leaf.bounds.y);
@@ -5930,7 +6993,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                     const pw_u: u32 = @max(1, @as(u32, @intFromFloat(pw)));
                     const ph_u: u32 = @max(1, @as(u32, @intFromFloat(ph)));
                     if (getOrCreatePaneCacheEntry(leaf.pane, pw_u, ph_u)) |entry| {
-                        renderer.blitCache(&entry.cache, ox, oy, pw, ph, width, height);
+                        renderer.blitCache(&entry.cache, ox, oy, pw, ph, width, height, .{});
                     }
                 }
             } else if (app.activePane()) |pane| {
@@ -5977,7 +7040,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                         const pw_u: u32 = @max(1, @as(u32, @intFromFloat(width)));
                         const ph_u: u32 = @max(1, @as(u32, @intFromFloat(height)));
                         if (getOrCreatePaneCacheEntry(pane, pw_u, ph_u)) |entry| {
-                            renderer.blitCache(&entry.cache, 0, 0, width, height, width, height);
+                            renderer.blitCache(&entry.cache, 0, 0, width, height, width, height, .{});
                         }
                     }
                 }
@@ -5986,10 +7049,10 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     }
     if (app.config.debug_overlay) swapchain_panes_ns += io.nanoTimestamp() - swapchain_panes_start_ns;
 
-    // Draw the inactive-pane dim overlay and split borders after pane content.
-    // Floating panes are modal overlays, so any seam covered by a floating pane
-    // is skipped here and the floating pane gets its own explicit outline below.
+    // Draw the tiled decorations beneath the floating stack, so seams remain
+    // visible through the rounded corners and under the shadow.
     const dim_alpha = app.config.unfocused_pane.dimAlpha();
+    const active = app.activePane();
     if (leaves.len > 1 or dim_alpha > 0) {
         const fw: i32 = @intFromFloat(width);
         const fh: i32 = @intFromFloat(height);
@@ -6009,10 +7072,9 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         c.sgl_load_identity();
         c.sgl_ortho(0.0, width, height, 0.0, -1.0, 1.0);
 
-        const active = app.activePane();
         if (dim_alpha > 0) {
             if (active) |active_pane| {
-                for (leaves) |leaf| {
+                for (base_leaves) |leaf| {
                     if (leaf.pane == active_pane) continue;
                     drawBorderRect(
                         @floatFromInt(leaf.bounds.x),
@@ -6029,7 +7091,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         }
 
         if (leaves.len > 1) {
-            for (leaves) |leaf| {
+            for (base_leaves) |leaf| {
                 const is_active = leaf.pane == active;
                 const x0: f32 = @floatFromInt(leaf.bounds.x);
                 const y0: f32 = @floatFromInt(leaf.bounds.y);
@@ -6048,36 +7110,20 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                 // Right seam — only draw if the right edge does not touch the
                 // framebuffer boundary (i.e. there is a neighbour to the right).
                 if (@as(i32, @intFromFloat(x1)) < fw) {
-                    const seam = PaneBounds{
-                        .x = @as(u32, @intFromFloat(x1)),
-                        .y = leaf.bounds.y,
-                        .width = 1,
-                        .height = leaf.bounds.height,
-                    };
-                    if (!seamCoveredByFloating(leaves, seam)) {
-                        drawBorderRect(x1, y0, split_border_px, lh, br, bg, bb, ba);
-                    }
+                    drawBorderRect(x1, y0, split_border_px, lh, br, bg, bb, ba);
                 }
                 // Bottom seam — same logic vertically.
                 if (@as(i32, @intFromFloat(y1)) < fh) {
-                    const seam = PaneBounds{
-                        .x = leaf.bounds.x,
-                        .y = @as(u32, @intFromFloat(y1)),
-                        .width = leaf.bounds.width,
-                        .height = 1,
-                    };
-                    if (!seamCoveredByFloating(leaves, seam)) {
-                        drawBorderRect(x0, y1, lw, split_border_px, br, bg, bb, ba);
-                    }
+                    drawBorderRect(x0, y1, lw, split_border_px, br, bg, bb, ba);
                 }
             }
 
             // Docks belong to the window frame: tint them and color the seam
             // facing the tab region so they do not read as another split.
-            if (app.mux) |*mux| for (leaves) |leaf| {
+            if (app.mux) |*mux| for (base_leaves) |leaf| {
                 const location = mux.paneDock(leaf.pane) orelse continue;
                 const color = dockColor(app, location.scope, leaf.pane == active);
-                if (app.config.dock_tint > 0 and !seamCoveredByFloating(leaves, leaf.bounds)) {
+                if (app.config.dock_tint > 0) {
                     const b = layout_drag.rect(leaf.bounds);
                     drawBorderRect(b.x, b.y, b.width, b.height, color.r, color.g, color.b, app.config.dock_tint);
                 }
@@ -6094,28 +7140,8 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
                     .bottom => .{ x0, y0 - 1, lw, split_border_px },
                 };
                 if (seam[0] < 0 or seam[1] < 0 or seam[0] >= width or seam[1] >= height) continue;
-                const bounds: PaneBounds = .{ .x = @intFromFloat(seam[0]), .y = @intFromFloat(seam[1]), .width = @max(1, @as(u32, @intFromFloat(seam[2]))), .height = @max(1, @as(u32, @intFromFloat(seam[3]))) };
-                if (!seamCoveredByFloating(leaves, bounds)) drawBorderRect(seam[0], seam[1], seam[2], seam[3], color.r, color.g, color.b, 255);
+                drawBorderRect(seam[0], seam[1], seam[2], seam[3], color.r, color.g, color.b, 255);
             };
-
-            for (leaves) |leaf| {
-                if (!leaf.pane.is_floating) continue;
-
-                const is_active = leaf.pane == active;
-                const x0: f32 = @floatFromInt(leaf.bounds.x);
-                const y0: f32 = @floatFromInt(leaf.bounds.y);
-                const lw: f32 = @floatFromInt(leaf.bounds.width);
-                const lh: f32 = @floatFromInt(leaf.bounds.height);
-                const br = if (is_active) app.config.floating_active_color.r else app.config.floating_inactive_color.r;
-                const bg = if (is_active) app.config.floating_active_color.g else app.config.floating_inactive_color.g;
-                const bb = if (is_active) app.config.floating_active_color.b else app.config.floating_inactive_color.b;
-                const ba: u8 = 255;
-
-                drawBorderRect(x0, y0, lw, border_px, br, bg, bb, ba);
-                drawBorderRect(x0, y0 + lh - border_px, lw, border_px, br, bg, bb, ba);
-                drawBorderRect(x0, y0, border_px, lh, br, bg, bb, ba);
-                drawBorderRect(x0 + lw - border_px, y0, border_px, lh, br, bg, bb, ba);
-            }
         }
     }
 
@@ -6123,14 +7149,10 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     // bell_active flag is set, fading from `bell.visual_alpha` to 0 over
     // `bell.visual_duration_ms`. Skipped when no pane is flashing so the
     // hot path stays at zero overhead.
-    var any_bell_active = false;
-    for (leaves) |leaf| {
-        if (leaf.pane.bell_active) {
-            any_bell_active = true;
-            break;
-        }
-    }
-    if (any_bell_active and app.config.bell.visual) {
+    const bell_now = if (app.config.bell.visual and for (leaves) |leaf| {
+        if (leaf.pane.bell_active) break true;
+    } else false) io.nanoTimestamp() else null;
+    if (bell_now) |now_ns| {
         const fw: i32 = @intFromFloat(width);
         const fh: i32 = @intFromFloat(height);
         c.sgl_defaults();
@@ -6141,28 +7163,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         c.sgl_load_identity();
         c.sgl_ortho(0.0, width, height, 0.0, -1.0, 1.0);
 
-        const now_ns = io.nanoTimestamp();
-        const duration_ns: i128 = @as(i128, @intCast(app.config.bell.visual_duration_ms)) * std.time.ns_per_ms;
-        for (leaves) |leaf| {
-            if (!leaf.pane.bell_active) continue;
-            const elapsed = now_ns - leaf.pane.bell_started_at_ns;
-            if (elapsed < 0 or elapsed >= duration_ns) continue;
-            // Linear fade from full alpha to 0 over the configured duration.
-            const remaining_f: f32 = 1.0 - (@as(f32, @floatFromInt(elapsed)) / @as(f32, @floatFromInt(duration_ns)));
-            const peak: f32 = @floatFromInt(app.config.bell.visual_alpha);
-            const alpha_u: u8 = @intFromFloat(@max(0.0, @min(255.0, peak * remaining_f)));
-            if (alpha_u == 0) continue;
-            drawBorderRect(
-                @floatFromInt(leaf.bounds.x),
-                @floatFromInt(leaf.bounds.y),
-                @floatFromInt(leaf.bounds.width),
-                @floatFromInt(leaf.bounds.height),
-                (leaf.pane.bell_flash_color orelse app.config.bell.visual_color).r,
-                (leaf.pane.bell_flash_color orelse app.config.bell.visual_color).g,
-                (leaf.pane.bell_flash_color orelse app.config.bell.visual_color).b,
-                alpha_u,
-            );
-        }
+        for (base_leaves) |leaf| drawPaneBell(app, leaf, 0, now_ns);
     }
 
     // Draw top bar background; Lua widgets render the contents.
@@ -6183,16 +7184,44 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         c.sgl_load_identity();
         c.sgl_ortho(0.0, width, height, 0.0, -1.0, 1.0);
 
-        if (app.config.debug_overlay) {
-            drawDebugOverlay(app, renderer, width, height);
-        }
-
-        var layout_buf_scrollbar: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
-        const scrollbar_leaves = app.computeActiveLayout(&layout_buf_scrollbar);
-        for (scrollbar_leaves) |leaf| {
-            if (scroll.scrollbarMetricsForPane(app, leaf.pane)) |metrics| {
+        for (base_leaves) |leaf| {
+            if (scroll.paneScrollbarMetrics(app, leaf.pane, leaf.bounds)) |metrics| {
                 drawScrollbar(app, metrics);
             }
+        }
+        const style = app.config.floating_pane;
+        var frame_has_focus = false;
+        for (floating_leaves, 0..) |leaf, i| {
+            if (leaf.floating_frame) |frame| {
+                const previous = if (i > 0) floating_leaves[i - 1].floating_frame else null;
+                const next = if (i + 1 < floating_leaves.len) floating_leaves[i + 1].floating_frame else null;
+                const outer = layout_drag.rect(frame.bounds);
+                const radius = style.radius(outer.width, outer.height);
+                if (previous == null or previous.?.root != frame.root) {
+                    frame_has_focus = false;
+                    drawFloatingShadow(outer, radius, style.shadow_size, style.shadow_opacity);
+                    const seam = app.config.split_inactive_color;
+                    drawRoundedRect(outer.x, outer.y, outer.width, outer.height, radius, seam.r, seam.g, seam.b, 255);
+                }
+                frame_has_focus = frame_has_focus or leaf.pane == active;
+                drawFloatingPaneContent(app, renderer, leaf, width, height, radius, if (active != null and leaf.pane != active) dim_alpha else 0, bell_now);
+                if (next == null or next.?.root != frame.root) {
+                    const border = if (frame_has_focus) app.config.floating_active_color else app.config.floating_inactive_color;
+                    drawRoundedRectOutline(outer.x, outer.y, outer.width, outer.height, radius, app.config.split_width, border.r, border.g, border.b, 255);
+                }
+            } else {
+                const b = layout_drag.rect(leaf.bounds);
+                if (b.width <= 0 or b.height <= 0) continue;
+                const radius = style.radius(b.width, b.height);
+                const border = if (leaf.pane == active) app.config.floating_active_color else app.config.floating_inactive_color;
+                drawFloatingShadow(b, radius, style.shadow_size, style.shadow_opacity);
+                drawFloatingPaneContent(app, renderer, leaf, width, height, radius, if (active != null and leaf.pane != active) dim_alpha else 0, bell_now);
+                drawRoundedRectOutline(b.x, b.y, b.width, b.height, radius, app.config.split_width, border.r, border.g, border.b, 255);
+            }
+        }
+        renderFloatingPills(app, renderer, true);
+        if (app.config.debug_overlay) {
+            drawDebugOverlay(app, renderer, width, height);
         }
     }
 
@@ -6217,12 +7246,12 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         const any_header = for (leaves) |leaf| {
             if (leaf.header > 0) break true;
         } else false;
-        const widget_base_layer: c_int = if (notice_value != null or any_dead or any_header) 1 else 0;
+        const widget_base_layer: c_int = if (notice_value != null or any_dead or any_header or pane_controls != null) 1 else 0;
         c.sgl_layer(widget_base_layer);
         defer c.sgl_layer(0);
         if (any_header) {
             for (leaves) |leaf| {
-                if (leaf.header > 0 and !seamCoveredByFloating(leaves, @import("../mux.zig").dockHeaderBounds(leaf).?)) renderDockHeader(app, renderer, leaf, true);
+                if (leaf.header > 0 and !boundsCoveredByFloat(floating_leaves, @import("../mux.zig").dockHeaderBounds(leaf).?)) renderDockHeader(app, renderer, leaf, true);
             }
             renderDockHeaderTooltip(app, renderer, leaves, true);
         }
@@ -6230,6 +7259,12 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
             if (dead_pane.state(leaf.pane)) |value| drawDeadPaneFooter(app, renderer, leaf, value);
             if (takenGlobalDock(app, leaf.pane)) drawTakenDockBadge(app, renderer, leaf);
         };
+        if (pane_controls) |controls| {
+            if (controls.revision == app.config.pane_controls.revision) {
+                renderPaneControls(app, renderer, controls);
+                renderPaneControlTooltip(app, renderer, controls, .{ width, height });
+            }
+        }
         if (notice_value) |value| drawSessionNotice(app, renderer, value, &notice_text);
 
         if (app.lua) |*lua| {
@@ -6243,7 +7278,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
             g_overlay_has_modal = false;
         }
         c.sgl_layer(1);
-        drawLayoutDrag(app, renderer, leaves);
+        drawLayoutDrag(app, renderer, leaves, pane_controls);
         c.sgl_layer(0);
         if (g_clay_surface.owner_index == 0) {
             const pressed = pressedClayNode(&g_clay_surface, .{ .clay = g_clay_surface.surface_id }, .clickable_root);
@@ -6302,6 +7337,9 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         destination.action.colors[0].load_action = c.SG_LOADACTION_DONTCARE;
         c.sg_begin_pass(&destination);
         c.sgl_draw_layer(2);
+        // The blur layer ends with a panel scissor. Native UI on layer 1
+        // can start drawing before the overlay sets its own clip.
+        c.sg_apply_scissor_rect(0, 0, @intFromFloat(width), @intFromFloat(height), true);
     }
     c.sgl_draw_layer(1);
     c.sg_end_pass();
@@ -6360,7 +7398,19 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     sleepForFrameCap(app, frame_wake_generation, frame_start_ns, after_commit_ns, frame_cap_fps);
 
     if (collect_perf) {
+        debug_timing.finishFrame();
+        if (debug_timing.input_to_image_samples != g_logged_input_to_image_samples) {
+            g_logged_input_to_image_samples = debug_timing.input_to_image_samples;
+            std.log.info("kitty input->image {d:.1}ms", .{debug_timing.last_input_to_image_ms});
+        }
         // ── Phase timing accumulation (logged every ~2 s) ─────────────────
+        g_phase_accum_kitty_uploads += debug_timing.last_frame_kitty_uploads;
+        g_phase_accum_kitty_upload_ms += debug_timing.last_frame_kitty_upload_ms;
+        g_phase_accum_kitty_upload_bytes += debug_timing.last_frame_kitty_upload_bytes;
+        g_phase_accum_active_read_bytes += debug_timing.active_read_bytes;
+        g_phase_accum_active_pending_bytes += debug_timing.active_pending_bytes;
+        g_phase_max_active_pending_bytes = @max(g_phase_max_active_pending_bytes, debug_timing.active_pending_bytes);
+        if (debug_timing.active_interactive) g_phase_accum_interactive_frames += 1;
         g_phase_accum_tick_ns += after_tick_ns - frame_start_ns;
         g_phase_accum_offscreen_ns += after_offscreen_ns - offscreen_start_ns;
         g_phase_accum_swapchain_ns += after_commit_ns - after_offscreen_ns;
@@ -6466,8 +7516,30 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
             g_phase_accum_sanitize_ms = 0;
             g_phase_accum_child_alive_ms = 0;
             g_phase_accum_encoder_sync_ms = 0;
+            std.log.info(
+                "active pty (2s): read={d:.2}MiB/s pending avg={d:.0}KiB max={d}KiB interactive_frames={d}/{d}  kitty uploads={d} upload={d:.2}ms total ({d:.2}ms each) data={d:.2}MiB  input->image last={d:.1}ms",
+                .{
+                    @as(f64, @floatFromInt(g_phase_accum_active_read_bytes)) / 2.0 / (1024.0 * 1024.0),
+                    @as(f64, @floatFromInt(g_phase_accum_active_pending_bytes)) / @as(f64, n) / 1024.0,
+                    g_phase_max_active_pending_bytes / 1024,
+                    g_phase_accum_interactive_frames,
+                    g_phase_sample_frames,
+                    g_phase_accum_kitty_uploads,
+                    g_phase_accum_kitty_upload_ms,
+                    g_phase_accum_kitty_upload_ms / @as(f32, @floatFromInt(@max(1, g_phase_accum_kitty_uploads))),
+                    @as(f64, @floatFromInt(g_phase_accum_kitty_upload_bytes)) / (1024.0 * 1024.0),
+                    debug_timing.last_input_to_image_ms,
+                },
+            );
             g_phase_accum_terminal_write_bytes = 0;
             g_phase_accum_terminal_write_chunks = 0;
+            g_phase_accum_kitty_uploads = 0;
+            g_phase_accum_kitty_upload_ms = 0;
+            g_phase_accum_kitty_upload_bytes = 0;
+            g_phase_accum_active_read_bytes = 0;
+            g_phase_accum_active_pending_bytes = 0;
+            g_phase_max_active_pending_bytes = 0;
+            g_phase_accum_interactive_frames = 0;
             g_phase_accum_queue_ns = 0;
             g_phase_accum_gpu_ns = 0;
             g_phase_accum_pass1_ns = 0;
@@ -6559,7 +7631,7 @@ fn drawDebugOverlay(app: *App, renderer: *FtRenderer, width: f32, height: f32) v
     const dirty_count = g_phase_accum_dirty_frames;
     const clean_count = g_phase_accum_clean_frames;
 
-    var lines: [21][128]u8 = undefined;
+    var lines: [23][128]u8 = undefined;
     const text0 = std.fmt.bufPrint(&lines[0], "fps {d:.1}  max {d:.2}ms", .{ g_perf_fps, g_perf_max_frame_ms }) catch "fps ?";
     const text1 = std.fmt.bufPrint(&lines[1], "avg {d:.2}ms", .{g_perf_frame_ms}) catch "frame ?";
     const text2 = std.fmt.bufPrint(&lines[2], "grid {d}x{d}", .{ cols, rows }) catch "grid ?";
@@ -6594,7 +7666,20 @@ fn drawDebugOverlay(app: *App, renderer: *FtRenderer, width: f32, height: f32) v
     const text18 = std.fmt.bufPrint(&lines[18], "tp ti={d:.2} cwd={d:.2} sb={d:.2} st={d:.2}", .{ debug_timing.last_frame_title_ms, debug_timing.last_frame_cwd_ms, debug_timing.last_frame_scrollbar_ms, debug_timing.last_frame_startup_ms }) catch "app detail 3 ?";
     const text19 = std.fmt.bufPrint(&lines[19], "wt bytes={d} chunks={d}", .{ debug_timing.last_frame_terminal_write_bytes, debug_timing.last_frame_terminal_write_chunks }) catch "wt shape ?";
     const text20 = std.fmt.bufPrint(&lines[20], "pty hp={d:.2} san={d:.2} ch={d:.2} enc={d:.2}", .{ debug_timing.last_frame_has_pending_ms, debug_timing.last_frame_sanitize_ms, debug_timing.last_frame_child_alive_ms, debug_timing.last_frame_encoder_sync_ms }) catch "pty detail ?";
-    const overlay_lines = [_][]const u8{ text0, text1, text2, text3, text4, text5, text6, text7, text8, text9, text10, text11, text12, text13, text14, text15, text16, text17, text18, text19, text20 };
+    const text21 = std.fmt.bufPrint(&lines[21], "act pend={d}K rd={d}K bud={d:.2} poll={d:.2}{s}", .{
+        debug_timing.active_pending_bytes / 1024,
+        debug_timing.active_read_bytes / 1024,
+        debug_timing.active_budget_ms,
+        debug_timing.active_poll_ms,
+        if (debug_timing.active_interactive) " int" else "",
+    }) catch "act pty ?";
+    const text22 = std.fmt.bufPrint(&lines[22], "kitty up={d} {d:.2}ms {d}K in->img={d:.1}ms", .{
+        debug_timing.last_frame_kitty_uploads,
+        debug_timing.last_frame_kitty_upload_ms,
+        debug_timing.last_frame_kitty_upload_bytes / 1024,
+        debug_timing.last_input_to_image_ms,
+    }) catch "kitty ?";
+    const overlay_lines = [_][]const u8{ text0, text1, text2, text3, text4, text5, text6, text7, text8, text9, text10, text11, text12, text13, text14, text15, text16, text17, text18, text19, text20, text21, text22 };
 
     const pad_x = renderer.cell_w * 0.75;
     const pad_y = renderer.cell_h * 0.5;
@@ -6643,10 +7728,9 @@ fn rectsOverlap(a: PaneBounds, b: PaneBounds) bool {
     return a.x < b_right and a_right > b.x and a.y < b_bottom and a_bottom > b.y;
 }
 
-fn seamCoveredByFloating(leaves: []const LayoutLeaf, seam: PaneBounds) bool {
+fn boundsCoveredByFloat(leaves: []const LayoutLeaf, bounds: PaneBounds) bool {
     for (leaves) |leaf| {
-        if (!leaf.pane.is_floating) continue;
-        if (rectsOverlap(leaf.bounds, seam)) return true;
+        if (rectsOverlap(leaf.bounds, bounds)) return true;
     }
     return false;
 }
@@ -6772,6 +7856,7 @@ fn beforeShowCb(hwnd_raw: ?*const anyopaque, user_data: ?*anyopaque) callconv(.c
 fn applyWin32WindowChrome(hwnd: win32.HWND, app: *App) bool {
     applyWindowBackdrop(hwnd, app);
     if (g_subclassed_hwnd == null) {
+        taskbar_badge.init();
         const new_proc: win32.WNDPROC = &windowProc;
         const new_proc_raw: WinLongPtr = @bitCast(@intFromPtr(new_proc));
         const prev_proc_raw = win32.SetWindowLongPtrW(hwnd, win32.GWLP_WNDPROC, new_proc_raw);
@@ -6781,9 +7866,11 @@ fn applyWin32WindowChrome(hwnd: win32.HWND, app: *App) bool {
     }
     if (app.config.window_titlebar_show) return true;
     g_custom_chrome = true;
+    // Keep WS_CAPTION + WS_MAXIMIZEBOX so Windows 11 Snap Layouts (HTMAXBUTTON),
+    // native Aero Snap, and the system menu stay active while WM_NCCALCSIZE removes
+    // the non-client title bar.
     var style = win32.GetWindowLongPtrW(hwnd, win32.GWL_STYLE);
-    style &= ~@as(WinLongPtr, @intCast(win32.WS_CAPTION));
-    style |= @as(WinLongPtr, @intCast(win32.WS_THICKFRAME));
+    style |= @as(WinLongPtr, @intCast(win32.WS_CAPTION | win32.WS_SYSMENU | win32.WS_THICKFRAME | win32.WS_MINIMIZEBOX | win32.WS_MAXIMIZEBOX));
     _ = win32.SetWindowLongPtrW(hwnd, win32.GWL_STYLE, style);
     _ = win32.SetWindowPos(
         hwnd,
@@ -6928,7 +8015,76 @@ fn getYLParam(lparam: isize) i32 {
     return @as(i32, @as(i16, @bitCast(value)));
 }
 
-fn adjustMaximizedClientRect(mmi: *win32.MINMAXINFO, hwnd: win32.HWND) void {
+const ChromeRect = struct {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+};
+
+fn clampMaximizedClientRect(rect: ChromeRect, work: ChromeRect) ChromeRect {
+    if (work.right <= work.left or work.bottom <= work.top) return rect;
+    return .{
+        .left = @max(rect.left, work.left),
+        .top = @max(rect.top, work.top),
+        .right = @min(rect.right, work.right),
+        .bottom = @min(rect.bottom, work.bottom),
+    };
+}
+
+fn resolveCustomChromeHit(
+    bar_hit: BarHit,
+    border_hit: usize,
+    zoomed: bool,
+    overlay_open: bool,
+    dragging: bool,
+) usize {
+    const ht_client: usize = 1;
+    const ht_caption: usize = 2;
+    const ht_max_button: usize = 9;
+    if (!overlay_open and !dragging) {
+        if (bar_hit.window_action == .maximize) return ht_max_button;
+        if (bar_hit.node_id != null or bar_hit.tab_index != null) return ht_client;
+    }
+    if (!zoomed and border_hit != ht_client) return border_hit;
+    if (!overlay_open and !dragging and bar_hit.inBar()) return ht_caption;
+    return ht_client;
+}
+
+test "custom chrome hit test exposes HTMAXBUTTON, HTCAPTION, and border precedence" {
+    const ht_client: usize = 1;
+    const ht_caption: usize = 2;
+    const ht_max_button: usize = 9;
+    const ht_top: usize = 12;
+    const ht_top_right: usize = 14;
+
+    const max_hit: BarHit = .{ .surface = .top, .node_id = "window-maximize-button", .window_action = .maximize };
+    const close_hit: BarHit = .{ .surface = .top, .node_id = "window-close-button" };
+    const empty_bar_hit: BarHit = .{ .surface = .top };
+    const body_hit: BarHit = .{};
+
+    // Maximize button reports HTMAXBUTTON even along the top resize edge or when maximized.
+    try std.testing.expectEqual(ht_max_button, resolveCustomChromeHit(max_hit, ht_top, false, false, false));
+    try std.testing.expectEqual(ht_max_button, resolveCustomChromeHit(max_hit, ht_top_right, true, false, false));
+    // Other buttons take precedence over top resize border as HTCLIENT.
+    try std.testing.expectEqual(ht_client, resolveCustomChromeHit(close_hit, ht_top_right, false, false, false));
+    // Empty top-bar edge stays resizable while restored, and becomes HTCAPTION inside or when maximized.
+    try std.testing.expectEqual(ht_top, resolveCustomChromeHit(empty_bar_hit, ht_top, false, false, false));
+    try std.testing.expectEqual(ht_caption, resolveCustomChromeHit(empty_bar_hit, ht_client, false, false, false));
+    try std.testing.expectEqual(ht_caption, resolveCustomChromeHit(empty_bar_hit, ht_top, true, false, false));
+    // Overlays and drags keep hit-testing in client space (except outer resize edges while restored).
+    try std.testing.expectEqual(ht_client, resolveCustomChromeHit(max_hit, ht_client, false, true, false));
+    try std.testing.expectEqual(ht_client, resolveCustomChromeHit(empty_bar_hit, ht_client, false, true, false));
+    try std.testing.expectEqual(ht_client, resolveCustomChromeHit(body_hit, ht_client, false, false, false));
+}
+
+test "clampMaximizedClientRect trims hidden Windows frame overhang to monitor work area" {
+    const raw: ChromeRect = .{ .left = 1908, .top = -12, .right = 3852, .bottom = 1052 };
+    const work: ChromeRect = .{ .left = 1920, .top = 0, .right = 3840, .bottom = 1040 };
+    try std.testing.expectEqual(work, clampMaximizedClientRect(raw, work));
+}
+
+fn adjustMaximizedNcCalcSize(rect: *win32.RECT, hwnd: win32.HWND) void {
     if (builtin.os.tag != .windows) return;
 
     const monitor = win32.MonitorFromWindow(hwnd, win32.MONITOR_DEFAULTTONEAREST) orelse return;
@@ -6936,29 +8092,66 @@ fn adjustMaximizedClientRect(mmi: *win32.MINMAXINFO, hwnd: win32.HWND) void {
     mi.cbSize = @sizeOf(win32.MONITORINFO);
     if (win32.GetMonitorInfoW(monitor, &mi) == 0) return;
 
-    const work = mi.rcWork;
-    const monitor_rect = mi.rcMonitor;
-    mmi.ptMaxPosition.x = work.left - monitor_rect.left;
-    mmi.ptMaxPosition.y = work.top - monitor_rect.top;
-    mmi.ptMaxSize.x = work.right - work.left;
-    mmi.ptMaxSize.y = work.bottom - work.top;
+    const clamped = clampMaximizedClientRect(
+        .{ .left = rect.left, .top = rect.top, .right = rect.right, .bottom = rect.bottom },
+        .{ .left = mi.rcWork.left, .top = mi.rcWork.top, .right = mi.rcWork.right, .bottom = mi.rcWork.bottom },
+    );
+    rect.left = clamped.left;
+    rect.top = clamped.top;
+    rect.right = clamped.right;
+    rect.bottom = clamped.bottom;
 }
 
+fn clearNcMaximizeHover(app: *App) void {
+    const had_hover = g_nc_hover_max;
+    const had_press = g_nc_max_pressed;
+    g_nc_hover_max = false;
+    g_nc_max_pressed = false;
+    if (had_press and g_button_press.target != null) {
+        g_button_press.target = null;
+        app.requestRedraw();
+    }
+    if (had_hover) {
+        app.emitLuaBuiltInEvent("topbar:leave", .none);
+    }
+}
+
+const taskbar_badge = @import("taskbar_badge_windows.zig");
+
 fn windowProc(hWnd: win32.HWND, Msg: u32, wParam: usize, lParam: isize) callconv(.winapi) win32.LRESULT {
-    if (Msg == 0x0215) clearMenuGestures(); // WM_CAPTURECHANGED
-    // Also subclassed with the native title bar, only to observe capture loss.
+    taskbar_badge.handleMessage(Msg);
+    if (Msg == 0x0215) {
+        clearMenuGestures(); // WM_CAPTURECHANGED
+        g_nc_max_pressed = false;
+    }
+    if (Msg == win32.WM_SIZE and (wParam == win32.SIZE_RESTORED or wParam == win32.SIZE_MAXIMIZED)) {
+        if (g_gui_ready_fired) {
+            if (appFromUserData(c.sapp_userdata())) |app| {
+                app.setWindowMaximized(wParam == win32.SIZE_MAXIMIZED);
+            }
+        }
+    }
+    // With the native title bar, observe messages without changing the chrome.
     if (!g_custom_chrome and g_prev_wnd_proc != 0) {
         const prev: win32.WNDPROC = @ptrFromInt(@as(usize, @intCast(g_prev_wnd_proc)));
         return win32.CallWindowProcW(prev, hWnd, Msg, wParam, lParam);
     }
     switch (Msg) {
         win32.WM_NCCALCSIZE => {
-            if (wParam != 0) return 0;
+            if (wParam != 0) {
+                if (win32.IsZoomed(hWnd) != 0) {
+                    const params: *win32.NCCALCSIZE_PARAMS = @ptrFromInt(@as(usize, @intCast(lParam)));
+                    adjustMaximizedNcCalcSize(&params.rgrc[0], hWnd);
+                }
+                return 0;
+            }
         },
-        win32.WM_GETMINMAXINFO => {
-            const mmi: *win32.MINMAXINFO = @ptrFromInt(@as(usize, @intCast(lParam)));
-            adjustMaximizedClientRect(mmi, hWnd);
-            return 0;
+        win32.WM_NCACTIVATE => {
+            if (win32.IsIconic(hWnd) == 0) {
+                // lParam = -1 updates activation state without DefWindowProc painting
+                // a classic title bar over the custom chrome.
+                return win32.DefWindowProcW(hWnd, Msg, wParam, -1);
+            }
         },
         win32.WM_DWMCOMPOSITIONCHANGED => {
             extendDwmFrame(hWnd);
@@ -6966,27 +8159,138 @@ fn windowProc(hWnd: win32.HWND, Msg: u32, wParam: usize, lParam: isize) callconv
         win32.WM_NCHITTEST => {
             const screen_x = getXLParam(lParam);
             const screen_y = getYLParam(lParam);
-            // Borderless chrome extends the client area into the resize border.
-            // Use the same client coordinates as Sokol's mouse events so that
-            // controls take precedence there, but leave empty edges resizable.
+            const zoomed = win32.IsZoomed(hWnd) != 0;
+            var bar_hit: BarHit = .{};
+            var custom_top_bar = false;
             if (g_gui_ready_fired) {
                 if (appFromUserData(c.sapp_userdata())) |app| {
                     var point = win32.POINT{ .x = screen_x, .y = screen_y };
                     if (!app.config.window_titlebar_show and win32.ScreenToClient(hWnd, &point) != 0) {
-                        const hit = topBarHitTest(app, @floatFromInt(point.x), @floatFromInt(point.y), c.sapp_widthf());
-                        if (hit.node_id != null or hit.tab_index != null) return win32.HTCLIENT;
+                        custom_top_bar = true;
+                        bar_hit = topBarHitTest(app, @floatFromInt(point.x), @floatFromInt(point.y), c.sapp_widthf());
                     }
                 }
             }
-            var rect: win32.RECT = undefined;
-            if (win32.GetWindowRect(hWnd, &rect) != 0) {
-                const local_x = screen_x - rect.left;
-                const local_y = screen_y - rect.top;
-                const width = rect.right - rect.left;
-                const height = rect.bottom - rect.top;
-                const hit = borderHitTest(local_x, local_y, width, height);
-                if (hit != win32.HTCLIENT) return @as(win32.LRESULT, @intCast(hit));
+            var border_hit: usize = win32.HTCLIENT;
+            if (!zoomed) {
+                var rect: win32.RECT = undefined;
+                if (win32.GetWindowRect(hWnd, &rect) != 0) {
+                    const local_x = screen_x - rect.left;
+                    const local_y = screen_y - rect.top;
+                    const width = rect.right - rect.left;
+                    const height = rect.bottom - rect.top;
+                    border_hit = borderHitTest(local_x, local_y, width, height);
+                }
             }
+            const resolved = resolveCustomChromeHit(
+                bar_hit,
+                border_hit,
+                zoomed,
+                g_overlay_surface_count > 0 or !custom_top_bar,
+                g_drag_node != null or g_layout_drag != null,
+            );
+            if (resolved != win32.HTCLIENT) return @as(win32.LRESULT, @intCast(resolved));
+            if (custom_top_bar and (bar_hit.node_id != null or bar_hit.tab_index != null)) {
+                return @as(win32.LRESULT, @intCast(win32.HTCLIENT));
+            }
+        },
+        win32.WM_NCMOUSEMOVE => {
+            if (g_gui_ready_fired) {
+                if (appFromUserData(c.sapp_userdata())) |app| {
+                    if (wParam == win32.HTMAXBUTTON) {
+                        var point = win32.POINT{ .x = getXLParam(lParam), .y = getYLParam(lParam) };
+                        if (win32.ScreenToClient(hWnd, &point) != 0) {
+                            g_mouse_over_window = true;
+                            g_mouse_x = @floatFromInt(point.x);
+                            g_mouse_y = @floatFromInt(point.y);
+                            if (!g_nc_tracking) {
+                                var tme = win32.TRACKMOUSEEVENT{
+                                    .cbSize = @sizeOf(win32.TRACKMOUSEEVENT),
+                                    .dwFlags = win32.TME_NONCLIENT | win32.TME_LEAVE,
+                                    .hwndTrack = hWnd,
+                                    .dwHoverTime = 0,
+                                };
+                                _ = win32.TrackMouseEvent(&tme);
+                                g_nc_tracking = true;
+                            }
+                            g_nc_hover_max = true;
+                            _ = updateBarHover(app, g_mouse_x, g_mouse_y, c.sapp_widthf(), 0);
+                        }
+                    } else {
+                        clearNcMaximizeHover(app);
+                    }
+                }
+            }
+        },
+        win32.WM_NCMOUSELEAVE => {
+            g_nc_tracking = false;
+            if (g_gui_ready_fired) {
+                if (appFromUserData(c.sapp_userdata())) |app| {
+                    clearNcMaximizeHover(app);
+                }
+            }
+        },
+        win32.WM_MOUSEMOVE, win32.WM_LBUTTONUP => {
+            if (g_nc_hover_max or g_nc_max_pressed) {
+                g_nc_hover_max = false;
+                g_nc_max_pressed = false;
+            }
+        },
+        win32.WM_NCLBUTTONDOWN => {
+            if (wParam == win32.HTMAXBUTTON) {
+                // Consume instead of passing to DefWindowProcW so Windows does not paint
+                // a legacy classic maximize button over the D3D11 top bar.
+                g_nc_max_pressed = true;
+                if (g_gui_ready_fired) {
+                    if (appFromUserData(c.sapp_userdata())) |app| {
+                        var point = win32.POINT{ .x = getXLParam(lParam), .y = getYLParam(lParam) };
+                        if (win32.ScreenToClient(hWnd, &point) != 0) {
+                            g_mouse_x = @floatFromInt(point.x);
+                            g_mouse_y = @floatFromInt(point.y);
+                            const hit = topBarHitTest(app, g_mouse_x, g_mouse_y, c.sapp_widthf());
+                            if (hit.node_id) |id| {
+                                beginButtonPress(app, .{ .bar = .{ .surface = .top, .tab_id = null } }, id);
+                            }
+                        }
+                    }
+                }
+                return 0;
+            }
+        },
+        win32.WM_NCLBUTTONUP => {
+            if (wParam == win32.HTMAXBUTTON) {
+                const was_pressed = g_nc_max_pressed;
+                g_nc_max_pressed = false;
+                if (g_gui_ready_fired) {
+                    if (appFromUserData(c.sapp_userdata())) |app| {
+                        if (g_button_press.target != null) {
+                            g_button_press.held = false;
+                            _ = g_button_press.expire(io.nanoTimestamp());
+                            app.requestRedraw();
+                        }
+                        if (was_pressed) {
+                            var point = win32.POINT{ .x = getXLParam(lParam), .y = getYLParam(lParam) };
+                            if (win32.ScreenToClient(hWnd, &point) != 0) {
+                                const hit = topBarHitTest(app, @floatFromInt(point.x), @floatFromInt(point.y), c.sapp_widthf());
+                                if (hit.window_action == .maximize) {
+                                    if (hit.node_id) |id| {
+                                        app.emitLuaBuiltInEvent("topbar:click", .{ .topbar_node = .{
+                                            .id = id,
+                                            .bounds = hit.bounds,
+                                        } });
+                                    } else {
+                                        app.pending_window_toggle_maximize = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                return 0;
+            }
+        },
+        win32.WM_NCLBUTTONDBLCLK => {
+            if (wParam == win32.HTMAXBUTTON) return 0;
         },
         else => {},
     }
@@ -7129,20 +8433,37 @@ fn eventCb(ev: [*c]const c.sapp_event, user_data: ?*anyopaque) callconv(.c) void
     const app = appFromUserData(user_data) orelse return;
     const event = ev.*;
 
+    switch (event.type) {
+        c.SAPP_EVENTTYPE_MOUSE_DOWN => cancelPillSelection(app),
+        c.SAPP_EVENTTYPE_UNFOCUSED, c.SAPP_EVENTTYPE_ICONIFIED => {
+            cancelPillSelection(app);
+            setFloatingPillHover(app, null);
+            g_pill_keys = .empty;
+        },
+        else => {},
+    }
     if (layoutDragEvent(app, event)) return;
-    if (g_floating_drag) |drag| {
+    if (g_floating_drag) |*drag| {
         switch (event.type) {
             c.SAPP_EVENTTYPE_MOUSE_MOVE => {
                 g_mouse_x = event.mouse_x;
                 g_mouse_y = event.mouse_y;
-                updateFloatingDrag(app, drag, event.mouse_x, event.mouse_y);
+                if (drag.shouldMove(event.mouse_x, event.mouse_y, @max(1, c.sapp_dpi_scale()))) {
+                    drag.moved = true;
+                    updateFloatingDrag(app, drag.*, event.mouse_x, event.mouse_y);
+                    setMouseCursor(drag.grip.cursor());
+                }
                 c.sapp_consume_event();
                 return;
             },
             c.SAPP_EVENTTYPE_MOUSE_UP => if (event.mouse_button == c.SAPP_MOUSEBUTTON_LEFT) {
                 g_mouse_x = event.mouse_x;
                 g_mouse_y = event.mouse_y;
-                updateFloatingDrag(app, drag, event.mouse_x, event.mouse_y);
+                if (drag.shouldMove(event.mouse_x, event.mouse_y, @max(1, c.sapp_dpi_scale()))) {
+                    updateFloatingDrag(app, drag.*, event.mouse_x, event.mouse_y);
+                } else if (floatingPillAt(app, event.mouse_x, event.mouse_y)) |pill| {
+                    if (pill.pane.id == drag.pane_id) mux_ops.setFloatingMinimizedById(app, pill.pane.id, false);
+                }
                 stopFloatingDrag();
                 setMouseCursor(c.SAPP_MOUSECURSOR_ARROW);
                 c.sapp_consume_event();
@@ -7171,16 +8492,47 @@ fn eventCb(ev: [*c]const c.sapp_event, user_data: ?*anyopaque) callconv(.c) void
             app.requestRedraw();
         }
     }
-    if (event.type == c.SAPP_EVENTTYPE_UNFOCUSED or event.type == c.SAPP_EVENTTYPE_ICONIFIED or event.type == c.SAPP_EVENTTYPE_MOUSE_LEAVE) {
+    const nc_max_leave = builtin.os.tag == .windows and event.type == c.SAPP_EVENTTYPE_MOUSE_LEAVE and g_nc_hover_max;
+    if (!nc_max_leave and (event.type == c.SAPP_EVENTTYPE_UNFOCUSED or event.type == c.SAPP_EVENTTYPE_ICONIFIED or event.type == c.SAPP_EVENTTYPE_MOUSE_LEAVE)) {
+        if (g_pane_control_press) |*press| press.canceled = true;
         if (g_button_press.target != null) {
             g_button_press.target = null;
             app.requestRedraw();
         }
     }
     if (event.type == c.SAPP_EVENTTYPE_UNFOCUSED or event.type == c.SAPP_EVENTTYPE_ICONIFIED) {
+        g_nc_hover_max = false;
+        g_nc_max_pressed = false;
+        g_nc_tracking = false;
+        g_pane_controls_shift = false;
+        g_pane_controls_hidden = null;
         if (g_menu_gesture.held != 0 or g_app_right_pane != null) g_pending_mouse_move = null;
         clearMenuGestures();
         app.emitLuaBuiltInEvent("overlay:invalidate_menu", .none);
+    }
+    if (event.mouse_button == c.SAPP_MOUSEBUTTON_LEFT and event.type == c.SAPP_EVENTTYPE_MOUSE_UP and g_pane_control_press != null) {
+        expirePaneControlPress(app, io.nanoTimestamp());
+        const press = g_pane_control_press.?;
+        g_pane_control_press = null;
+        g_pane_controls_shift = ghosttyMods(event.modifiers) & ghostty.Mods.shift != 0;
+        updatePaneControlHover(app);
+        const lua_generation = if (app.lua) |runtime| runtime.generation else null;
+        if (!press.canceled and press.layout_generation == app.currentLayoutGeneration() and
+            press.revision == app.config.pane_controls.revision and press.lua_generation == lua_generation)
+        {
+            if (g_pane_control_hover) |hover| {
+                if (std.meta.eql(hover.target, @as(?PaneControlTarget, press.target))) {
+                    const target = press.target;
+                    switch (app.config.pane_controls.items()[target.button].action) {
+                        .builtin => |builtin_action| _ = pane_actions.enqueue(app, target.pane, builtin_action, target.value, null),
+                        .callback => |index| if (app.lua) |*runtime| runtime.clickPaneControl(index, target.pane),
+                    }
+                }
+            }
+        }
+        app.requestRedraw();
+        c.sapp_consume_event();
+        return;
     }
     if ((g_lua_pane_button != null or g_menu_gesture.held != 0 or g_app_right_pane != null) and event.type == c.SAPP_EVENTTYPE_MOUSE_UP) flushPendingMouseMove(app);
     if (event.type == c.SAPP_EVENTTYPE_MOUSE_UP and finishMenuGesture(app, event)) {
@@ -7189,6 +8541,7 @@ fn eventCb(ev: [*c]const c.sapp_event, user_data: ?*anyopaque) callconv(.c) void
     }
     if (event.type == c.SAPP_EVENTTYPE_MOUSE_DOWN) {
         const mask = menuButtonMask(event.mouse_button);
+        if (mask == c.SAPP_MODIFIER_LMB) g_pane_control_press = null;
         g_menu_gesture.newPress(mask);
         if (mask == c.SAPP_MODIFIER_RMB) g_app_right_pane = null;
     }
@@ -7216,8 +8569,12 @@ fn eventCb(ev: [*c]const c.sapp_event, user_data: ?*anyopaque) callconv(.c) void
         return;
     }
     if (event.type == c.SAPP_EVENTTYPE_MOUSE_LEAVE) {
+        if (builtin.os.tag == .windows and g_nc_hover_max) return;
         g_mouse_over_window = false;
+        setFloatingPillHover(app, null);
+        updatePaneControlHover(app);
         if (g_overlay_surface_count != 0) app.requestRedraw();
+        if (menuSurfaces(app) != null) app.emitLuaBuiltInEvent("overlay:leave", .none);
         setPaneDragHover(app, null);
         setDockHeaderHover(app, null);
         app.emitLuaBuiltInEvent("topbar:leave", .none);
@@ -7362,7 +8719,10 @@ fn handleKeyDown(app: *App, event: c.sapp_event) void {
     app.keyboard_navigation = true;
     const key = mapKey(event.key_code);
     const modifier = modifierBitForKey(key);
-    if (modifier == 0 and !g_selection_pointer_active and app.config.hide_mouse_cursor_when_typing and g_mouse_over_window) setMouseCursorHidden(true);
+    if (modifier == 0 and !g_selection_pointer_active and app.config.hide_mouse_cursor_when_typing and g_mouse_over_window) {
+        setMouseCursorHidden(true);
+        updatePaneControlHover(app);
+    }
     if (key == .alt_right) g_right_alt_down = true;
     // Physical key-down: this modifier is genuinely held, clear any stale
     // "released" flag so its OS bit is trusted again.
@@ -7376,11 +8736,19 @@ fn handleKeyDown(app: *App, event: c.sapp_event) void {
         updateTerminalPointerCursor(app);
     }
     if ((key == .shift_left or key == .shift_right) and g_mouse_over_window) {
+        g_pane_controls_shift = true;
+        if (g_pane_control_hover != null and g_pane_control_hover.?.target != null) setTextSelectionCursor(.arrow);
+        updatePaneControlHover(app);
         _ = updateBarHover(app, g_mouse_x, g_mouse_y, c.sapp_widthf(), event.modifiers);
     }
 
     // Windows closes the window on Alt+F4; the pane must not also get F4.
     if (builtin.os.tag == .windows and isWindowCloseChord(key, mods)) return;
+
+    if (pillKeyDown(app, event, key)) {
+        c.sapp_consume_event();
+        return;
+    }
 
     if (quick_select.inputActive(app)) {
         if (key == .escape) {
@@ -7520,6 +8888,9 @@ fn handleKeyUp(app: *App, event: c.sapp_event) void {
         updateTerminalPointerCursor(app);
     }
     if ((key == .shift_left or key == .shift_right) and g_mouse_over_window) {
+        g_pane_controls_shift = physicalShiftHeld() or ghosttyMods(event.modifiers) & ghostty.Mods.shift != 0;
+        updatePaneControlHover(app);
+        if (g_pane_control_hover != null and g_pane_control_hover.?.target != null) setTextSelectionCursor(.hand);
         var modifiers = event.modifiers;
         if (physicalShiftHeld()) {
             modifiers |= c.SAPP_MODIFIER_SHIFT;
@@ -7529,6 +8900,12 @@ fn handleKeyUp(app: *App, event: c.sapp_event) void {
         _ = updateBarHover(app, g_mouse_x, g_mouse_y, c.sapp_widthf(), modifiers);
     }
     if (quick_select.inputActive(app)) {
+        c.sapp_consume_event();
+        return;
+    }
+    const index = event.key_code;
+    if (index < g_pill_keys.capacity() and g_pill_keys.isSet(index)) {
+        g_pill_keys.unset(index);
         c.sapp_consume_event();
         return;
     }
@@ -7744,6 +9121,8 @@ test "right click routes on tracking and shift, independent of terminal selectio
 
 fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction) void {
     if (action == .press) app.keyboard_navigation = false;
+    g_pane_controls_shift = ghosttyMods(event.modifiers) & ghostty.Mods.shift != 0;
+    defer updatePaneControlHover(app);
     const button = switch (event.mouse_button) {
         c.SAPP_MOUSEBUTTON_LEFT => ghostty.MouseButton.left,
         c.SAPP_MOUSEBUTTON_RIGHT => ghostty.MouseButton.right,
@@ -7852,8 +9231,8 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
             if (g_mouse_over_window) g_pending_mouse_move = event;
             return;
         }
-        if (g_drag_node != null) {
-            _ = app.enqueueMouse(.divider_commit);
+        if (g_drag_node) |node| {
+            queueDividerRatio(app, node, event.mouse_x, event.mouse_y, true);
             // Reset all pane cache entries so they do force-full CLEAR renders
             // for the next few frames after the drag ends.  During the drag,
             // force_full_frames may have been decremented to 0 and
@@ -7887,9 +9266,23 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
 
     const bar_hit = updateBarHover(app, event.mouse_x, event.mouse_y, c.sapp_widthf(), event.modifiers);
     if (bar_hit.inBar()) {
-        if (action == .press and mask == c.SAPP_MODIFIER_RMB and app.config.terminal_menu) {
-            g_menu_gesture.held |= mask;
-            g_mouse_button_down = previous_button;
+        if (action == .press and mask == c.SAPP_MODIFIER_RMB) {
+            if (bar_hit.surface == .top) {
+                const tab_id = if (bar_hit.tab_index) |index| barTabId(app, index) else null;
+                if (tab_id != null or bar_hit.node_id != null) {
+                    app.emitLuaBuiltInEvent("topbar:context_menu", .{ .topbar_node = .{
+                        .id = bar_hit.node_id orelse "",
+                        .bounds = bar_hit.bounds,
+                        .tab_id = tab_id,
+                    } });
+                }
+            }
+            if (app.config.terminal_menu or menuSurfaces(app) != null) {
+                g_menu_gesture.held |= mask;
+                g_mouse_button_down = previous_button;
+                c.sapp_consume_event();
+            }
+            return;
         }
         if (action == .press and event.mouse_button == c.SAPP_MOUSEBUTTON_LEFT) {
             if (bar_hit.surface == .top and bar_hit.close_tab_index == null and !layoutDragBlocked(event.mouse_x, event.mouse_y) and ghosttyMods(event.modifiers) == 0) {
@@ -8022,6 +9415,29 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
         return;
     }
 
+    if (action == .press and hitTestOverlayWheel(event.mouse_x, event.mouse_y) == null) {
+        if (floatingPillAt(app, event.mouse_x, event.mouse_y)) |pill| {
+            if (event.mouse_button == c.SAPP_MOUSEBUTTON_LEFT) {
+                if (g_floating_pill_hover) |hover| {
+                    if (hover.pane_id == pill.pane.id and layout_drag.contains(pill.closeBounds(@max(1, c.sapp_dpi_scale())), event.mouse_x, event.mouse_y)) {
+                        if (app.enqueueMouse(.{ .close_minimized_frame = pill.pane.id })) setFloatingPillHover(app, null);
+                        g_block_left_mouse_until_up = true;
+                        g_mouse_button_down = null;
+                        c.sapp_consume_event();
+                        return;
+                    }
+                }
+                setFloatingPillHover(app, null);
+                beginFloatingDrag(event, pill.pane, .move, pill.normalizedBounds());
+            } else {
+                g_menu_gesture.held |= mask;
+                g_mouse_button_down = previous_button;
+                c.sapp_consume_event();
+            }
+            return;
+        }
+    }
+
     if (action == .press and event.mouse_button != c.SAPP_MOUSEBUTTON_LEFT) {
         if (hitTestLuaPane(app, event.mouse_x, event.mouse_y)) |target| {
             if (button) |b| {
@@ -8093,6 +9509,28 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
 
     // On left-button press, check for a divider hit before forwarding to the terminal.
     if (action == .press and event.mouse_button == c.SAPP_MOUSEBUTTON_LEFT) {
+        if (previous_button == null) {
+            if (g_pane_control_hover) |hover| controls: {
+                const controls = probePaneControls(app) orelse break :controls;
+                if (controls.pane != hover.pane or controls.revision != hover.revision) break :controls;
+                if (controls.buttonAt() == null) break :controls;
+                if (controls.targetAt(app)) |target| {
+                    g_pane_control_press = .{
+                        .target = target,
+                        .started = io.nanoTimestamp(),
+                        .layout_generation = app.currentLayoutGeneration(),
+                        .revision = controls.revision,
+                        .lua_generation = if (app.lua) |runtime| runtime.generation else null,
+                    };
+                } else {
+                    g_block_left_mouse_until_up = true;
+                }
+                g_mouse_button_down = null;
+                app.requestRedraw();
+                c.sapp_consume_event();
+                return;
+            }
+        }
         if (ghosttyMods(event.modifiers) == 0) {
             if (paneDragHoverAt(app, event.mouse_x, event.mouse_y)) |hit| {
                 if (hit.hot) {
@@ -8102,22 +9540,7 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
             }
         }
         if (floatingGrip(app, event.mouse_x, event.mouse_y)) |hit| {
-            const pane = hit.pane;
-            g_floating_drag = .{
-                .pane_id = pane.id,
-                .grip = hit.grip,
-                .mouse_x = event.mouse_x,
-                .mouse_y = event.mouse_y,
-                .bounds = .{ pane.floating_x, pane.floating_y, pane.floating_width, pane.floating_height },
-            };
-            g_mouse_button_down = null;
-            g_scrollbar_hover_pane = null;
-            g_terminal_pointer_mods = null;
-            setMouseCursor(hit.grip.cursor());
-            if (builtin.os.tag == .windows) {
-                if (c.sapp_win32_get_hwnd()) |hwnd| _ = win32.SetCapture(@ptrCast(@constCast(hwnd)));
-            }
-            c.sapp_consume_event();
+            beginFloatingDrag(event, hit.pane, hit.grip, null);
             return;
         }
         if (dockHeaderAt(app, event.mouse_x, event.mouse_y)) |header| {
@@ -8182,11 +9605,15 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
             return;
         }
 
-        // 6-pixel hit radius on each side of the 2px seam.
+        // Give the rendered seam a 6-pixel grab radius.
         if (app.hitTestDividerAt(event.mouse_x, event.mouse_y, 6.0)) |hit| {
             g_drag_node = hit.node;
             g_drag_direction = hit.node.direction;
             g_drag_bounds = hit.bounds;
+            g_drag_grab_offset = switch (g_drag_direction) {
+                .vertical => event.mouse_x - hit.seam,
+                .horizontal => event.mouse_y - hit.seam,
+            };
             if (builtin.os.tag == .windows) {
                 const hwnd_raw = c.sapp_win32_get_hwnd() orelse null;
                 if (hwnd_raw) |raw| {
@@ -8281,9 +9708,24 @@ fn handleMouseButton(app: *App, event: c.sapp_event, action: ghostty.MouseAction
     }
 }
 
+fn queueDividerRatio(app: *App, node: *SplitNode, x: f32, y: f32, commit: bool) void {
+    const cursor, const start, const span, const cell_px = switch (g_drag_direction) {
+        .vertical => .{ x, g_drag_bounds.x, g_drag_bounds.width, app.cell_width_px },
+        .horizontal => .{ y, g_drag_bounds.y, g_drag_bounds.height, app.cell_height_px },
+    };
+    const cell = @max(1, cell_px);
+    const total = (span -| 1) / cell;
+    if (total <= 1) return;
+    const seam = cursor - g_drag_grab_offset - @as(f32, @floatFromInt(start)) - 0.5;
+    const first = std.math.clamp(@round(seam / @as(f32, @floatFromInt(cell))), 1, @as(f32, @floatFromInt(total - 1)));
+    _ = app.enqueueMouse(.{ .divider_ratio = .{ .node = node, .ratio = first / @as(f32, @floatFromInt(total)), .commit = commit } });
+}
+
 fn handleMouseMove(app: *App, event: c.sapp_event) void {
     var pane_hover: ?PaneDragHover = null;
     defer setPaneDragHover(app, pane_hover);
+    var pill_hover: ?FloatingPillHover = null;
+    defer setFloatingPillHover(app, pill_hover);
     g_mouse_over_window = true;
     g_mouse_x = event.mouse_x;
     g_mouse_y = event.mouse_y;
@@ -8291,6 +9733,12 @@ fn handleMouseMove(app: *App, event: c.sapp_event) void {
     g_terminal_pointer_mods = null;
     defer updateLuaPaneHover(app);
     setMouseCursorHidden(false);
+    g_pane_controls_shift = ghosttyMods(event.modifiers) & ghostty.Mods.shift != 0;
+    updatePaneControlHover(app);
+    if (g_pane_control_press != null) {
+        setTextSelectionCursor(if (g_pane_control_hover != null and g_pane_control_hover.?.target != null) .hand else .arrow);
+        return;
+    }
     if (g_linux_window_resize_active) {
         c.hollow_linux_update_window_resize();
         return;
@@ -8356,9 +9804,25 @@ fn handleMouseMove(app: *App, event: c.sapp_event) void {
         } });
         return;
     }
-    if ((g_menu_gesture.held != 0 and g_mouse_button_down == null) or menuSurfaces(app) != null) {
+    if (menuSurfaces(app)) |menus| {
+        if (findMenuSurface(menus.root)) |root| {
+            const hit = if (menus.at(event.mouse_x, event.mouse_y) == root)
+                overlayHit(root, .clickable, event.mouse_x, event.mouse_y)
+            else
+                null;
+            app.emitLuaBuiltInEvent("overlay:menu_hover", .{ .overlay_node = .{
+                .id = if (hit) |row| row.id else "",
+                .index = root.owner_index,
+            } });
+        }
         // Clay paints the hovered row during layout. Menu motion never
         // reaches the terminal, so wake the renderer even when the PTY is idle.
+        app.requestRedraw();
+        updateOverlayHover(app, event.mouse_x, event.mouse_y);
+        setTextSelectionCursor(.arrow);
+        return;
+    }
+    if (g_menu_gesture.held != 0 and g_mouse_button_down == null) {
         app.requestRedraw();
         updateOverlayHover(app, event.mouse_x, event.mouse_y);
         setTextSelectionCursor(.arrow);
@@ -8410,32 +9874,7 @@ fn handleMouseMove(app: *App, event: c.sapp_event) void {
             std.log.info("divider drag cancelled: node={x} no longer in tree", .{@intFromPtr(node)});
             g_drag_node = null;
         } else {
-            const bw: f32 = @floatFromInt(@max(1, g_drag_bounds.width));
-            const bh: f32 = @floatFromInt(@max(1, g_drag_bounds.height));
-            const bx: f32 = @floatFromInt(g_drag_bounds.x);
-            const by: f32 = @floatFromInt(g_drag_bounds.y);
-            const new_ratio = switch (g_drag_direction) {
-                .vertical => blk: {
-                    const raw = (event.mouse_x - bx) / bw;
-                    const cell_w = @max(@as(u32, 1), app.cell_width_px);
-                    const usable = if (g_drag_bounds.width > 1) g_drag_bounds.width - 1 else g_drag_bounds.width;
-                    const total: u32 = @max(1, usable / cell_w);
-                    const first = @max(1, @min(total - 1, @as(u32, @intFromFloat(@round(raw * @as(f32, @floatFromInt(total)))))));
-                    break :blk @as(f32, @floatFromInt(first)) / @as(f32, @floatFromInt(total));
-                },
-                .horizontal => blk: {
-                    const raw = (event.mouse_y - by) / bh;
-                    const cell_h = @max(@as(u32, 1), app.cell_height_px);
-                    const usable = if (g_drag_bounds.height > 1) g_drag_bounds.height - 1 else g_drag_bounds.height;
-                    const total: u32 = @max(1, usable / cell_h);
-                    const first = @max(1, @min(total - 1, @as(u32, @intFromFloat(@round(raw * @as(f32, @floatFromInt(total)))))));
-                    break :blk @as(f32, @floatFromInt(first)) / @as(f32, @floatFromInt(total));
-                },
-            };
-            _ = app.enqueueMouse(.{ .divider_ratio = .{
-                .node = node,
-                .ratio = new_ratio,
-            } });
+            queueDividerRatio(app, node, event.mouse_x, event.mouse_y, false);
             // Keep the resize cursor active while dragging.
             setMouseCursor(switch (g_drag_direction) {
                 .vertical => c.SAPP_MOUSECURSOR_RESIZE_EW,
@@ -8472,6 +9911,14 @@ fn handleMouseMove(app: *App, event: c.sapp_event) void {
     }
 
     if (g_mouse_button_down == null) {
+        if (floatingPillAt(app, event.mouse_x, event.mouse_y)) |pill| {
+            const close = pill.closeBounds(@max(1, c.sapp_dpi_scale()));
+            pill_hover = .{ .pane_id = pill.pane.id, .close = layout_drag.contains(close, event.mouse_x, event.mouse_y) };
+            g_scrollbar_hover_pane = null;
+            setDockHeaderHover(app, null);
+            setTextSelectionCursor(.hand);
+            return;
+        }
         if (ghosttyMods(event.modifiers) == 0) {
             pane_hover = paneDragHoverAt(app, event.mouse_x, event.mouse_y);
             if (pane_hover) |hover| if (hover.hot) {
@@ -8480,6 +9927,12 @@ fn handleMouseMove(app: *App, event: c.sapp_event) void {
                 setMouseCursor(pane_drag_cursor);
                 return;
             };
+        }
+        if (g_pane_control_hover != null and g_pane_control_hover.?.button != null) {
+            g_scrollbar_hover_pane = null;
+            setDockHeaderHover(app, null);
+            setTextSelectionCursor(if (g_pane_control_hover.?.target != null) .hand else .arrow);
+            return;
         }
         if (floatingGrip(app, event.mouse_x, event.mouse_y)) |hit| {
             g_scrollbar_hover_pane = null;
@@ -8596,6 +10049,10 @@ fn handleScroll(app: *App, event: c.sapp_event) void {
     }
 
     if (g_scrollbar_drag_pane != null) return;
+    if (floatingPillAt(app, event.mouse_x, event.mouse_y) != null) {
+        c.sapp_consume_event();
+        return;
+    }
     if (hitTestLuaPane(app, event.mouse_x, event.mouse_y)) |target| {
         if (event.scroll_y == 0 or target.surface.ref < 0) return;
         var hit = target;
@@ -8651,6 +10108,7 @@ fn handleResize(app: *App, event: c.sapp_event) void {
     }
 
     if (fb_width <= 0 or fb_height <= 0) return;
+    app.setWindowMaximized(c.hollow_is_window_maximized());
     const pixel_size = windowSizeToPixels(@floatFromInt(fb_width), @floatFromInt(fb_height));
     app.requestResize(pixel_size.width, pixel_size.height);
 }
@@ -8694,6 +10152,7 @@ fn mapKey(key_code: c.sapp_keycode) ghostty.Key {
         c.SAPP_KEYCODE_8 => .digit_8,
         c.SAPP_KEYCODE_9 => .digit_9,
         c.SAPP_KEYCODE_ENTER => .enter,
+        c.SAPP_KEYCODE_KP_ENTER => .numpad_enter,
         c.SAPP_KEYCODE_TAB => .tab,
         c.SAPP_KEYCODE_BACKSPACE => .backspace,
         c.SAPP_KEYCODE_DELETE => .delete,

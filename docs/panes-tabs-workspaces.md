@@ -128,6 +128,51 @@ hollow.term.split_pane({
 A _floating_ pane is a child of the tab but does not participate in the
 tiled split tree.
 Bounds are normalized from 0 to 1 within the tab area, excluding docks.
+Split Right and Split Down add a divider inside the current floating frame.
+Drag the top edge to move the whole frame, another outer edge to resize it, or the divider to resize the panes inside.
+Press **Leader → Shift+M** (`Ctrl+Space`, then `Shift+M` by default) to minimize the active floating frame.
+Press the same shortcut again to restore and focus the most recently minimized frame in the current tab.
+The shortcut also restores the most recently minimized frame when no floating frame is focused.
+You can also choose **Minimize** in the floating pane's hover controls or right-click menu.
+The frame collapses into a named pill at the bottom-right of the tab area.
+Pills tile right to left and wrap upward when a row fills.
+Click an untouched pill to restore its original frame position, or drag the pill
+to a new location before restoring.
+The restored frame keeps its size and splits and stays inside the tab area.
+The terminals keep running while minimized.
+Hover a minimized pill and click **×** to close its frame and all panes inside it.
+Use `hollow.term.set_pane_minimized(pane_id, minimized)` from Lua or
+`hollow-cli pane minimize|unminimize --id ID` from the CLI.
+To run the shortcut's toggle from Lua, call `hollow.action.invoke("toggle_pane_minimized")`.
+From the CLI, run `hollow-cli pane toggle-minimized`.
+
+Change automatic pill placement in Lua:
+
+```lua
+hollow.config.set({
+  floating_pane = {
+    pills = { anchor = "bottom_right", flow = "horizontal", gap = 10 },
+  },
+})
+```
+
+Use any corner (`bottom_right`, `bottom_left`, `top_right`, `top_left`) and
+either `horizontal` or `vertical` flow.
+Pills you drag by hand keep their position.
+
+Press **Leader → m** (`Ctrl+Space`, then `m` by default) to highlight the
+most recently minimized pill in the current tab.
+Use your normal pane-focus shortcuts (**Ctrl+Shift+Arrow** by default) to move
+between pills and back to visible panes.
+If nothing is in that direction while a pill is selected, navigation wraps
+to a pill at the opposite edge.
+The same shortcuts can select a pill directly when no visible pane is in
+the requested direction.
+**Tab** and **Shift+Tab** leave pill selection and keep their usual behavior.
+Press **Enter** to restore and focus the highlighted frame or **Esc** to cancel.
+The action is also available in the command palette as **Select Minimized Pane**.
+Use `floating = true` to open a separate floating pane without resizing the source.
+Press Ctrl+Shift+F to float the active pane or return it to the tiled layout.
 Drag the top edge to move the pane, or drag a side, the bottom edge, or a corner to resize it.
 Dragging inside the frame still selects text or goes to the running app.
 With the default bindings, Ctrl+Alt+H/J/K/L moves the focused float and Ctrl+Alt+arrow keys resizes it.
@@ -139,6 +184,27 @@ hollow.term.split_pane({
 })
 hollow.term.set_floating_pane_bounds(pane_id, { x = 0.05, y = 0.1, width = 0.5, height = 0.6 })
 ```
+
+Floating terminal and Lua panes have rounded borders and a soft drop shadow.
+Set `floating_pane` in `hollow.config.set()` to customize them:
+
+```lua
+hollow.config.set({
+  floating_pane = {
+    border_radius = 8,
+    shadow_size = 16,
+    shadow_opacity = 0.45,
+  },
+})
+```
+
+The example shows the defaults.
+`border_radius` and `shadow_size` are in pixels and are clamped to 0–64.
+Set `border_radius = 0` for square corners.
+Set either shadow option to `0` to disable the shadow.
+`shadow_opacity` ranges from `0` to `1`.
+Border width follows `split_width`.
+Border colors follow the theme's `floating_active` and `floating_inactive`.
 
 A _maximized_ pane covers the tiled area; other tiled panes are hidden
 unless `show_background = true` is passed to `toggle_pane_maximized`.

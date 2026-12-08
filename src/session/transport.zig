@@ -234,11 +234,15 @@ pub const Connection = struct {
         self.changed.broadcast(self.io);
     }
 
-    pub fn resize(self: *Connection, generation: u64, pane: u32, cols: u16, rows: u16) !void {
+    pub fn resize(self: *Connection, generation: u64, pane: u32, size: p.Resize) !void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         if (self.closing or generation != self.client.generation) return error.Detached;
-        try self.client.send(.resize, pane, &p.encodeResize(cols, rows));
+        if (self.client.cell_size_supported and size.cell_size != null) {
+            try self.client.send(.resize, pane, &p.encodePixelResize(size.cols, size.rows, size.cell_size.?));
+        } else {
+            try self.client.send(.resize, pane, &p.encodeResize(size.cols, size.rows));
+        }
         self.changed.broadcast(self.io);
     }
 

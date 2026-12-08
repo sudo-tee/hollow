@@ -44,6 +44,7 @@ in the shipped base config.
 | `hyperlinks`                                                                      | table                          | OSC 8 hyperlink config                                          |
 | `cursor`                                                                          | table                          | Cursor style, blink                                             |
 | `unfocused_pane`                                                                  | table                          | Cursor and dim style for unfocused panes                        |
+| `floating_pane`                                                                   | table                          | Rounded border and drop shadow; see [Floating panes][floats]    |
 | `dock_header`                                                                     | table or boolean               | Dock title strip; see [Drag panes](../../pane-drag-and-drop.md) |
 | `shell`                                                                           | string or string[]             | Default shell (when no domain is set)                           |
 | `default_domain`                                                                  | string                         | Domain used for new tabs / panes                                |
@@ -58,11 +59,14 @@ in the shipped base config.
 | `paste_protection`                                                                | boolean                        | Confirm pastes that could run commands (default `true`)         |
 | `terminal_menu`                                                                   | boolean                        | Right-click terminal menu (default `true`)                      |
 | `terminal_menu_items`                                                             | table                          | Ordered terminal menu item IDs and callbacks                    |
+| `pane_controls`                                                                   | boolean or table              | [Top-edge pane buttons](../../pane-controls.md#customize-the-buttons) |
 | `backend`                                                                         | string                         | Primary renderer backend (`"sokol"`)                            |
 | `command_timing`                                                                  | boolean                        | On-screen command timing overlay                                |
 | `load_default_keymaps`                                                            | boolean                        | Register shipped keymaps (default `true`)                       |
 | `debug_overlay`, `debug_terminal_trace`                                           | boolean                        | Debug overlays                                                  |
-| `bell`                                                                            | table                          | Visual bell config                                              |
+| `bell`                                                                            | table                          | Visual and audible bell config                                  |
+
+[floats]: ../../panes-tabs-workspaces.md#floating-and-maximized
 
 ### Fonts
 
@@ -81,6 +85,17 @@ hollow.config.set({
     italic_embolden = 0.5,
     bold_italic_embolden = 0.0,
     fallbacks = { "Segoe UI Symbol", "Noto Sans Symbols 2" },
+    ui = {                     -- or a family string, or false to inherit terminal font
+      family = "Segoe UI",
+      size = 13,               -- fixed across terminal zoom; omit to track fonts.size
+      line_height = 1.0,
+      regular = nil,           -- optional path or family override
+      bold = nil,
+      embolden = 0.0,
+      regular_embolden = nil,
+      bold_embolden = nil,
+      fallbacks = {},
+    },
   },
 })
 ```
@@ -216,13 +231,16 @@ hollow.config.set({ hide_mouse_cursor_when_typing = true })
 hollow.config.set({
   bell = {
     visual = true,
-    audible = false,         -- reserved, currently a no-op
+    audible = false,         -- Windows terminal BEL sound
+    sound_path = false,      -- WAV path, or false for the bundled sound
     visual_duration_ms = 150,
     visual_color = "#ffcc88",
     visual_alpha = 80,       -- 0..255
   },
 })
 ```
+
+See [Windows sound cues](../../taskbar-status.md#sounds) for Activity Center sounds.
 
 ## Domains
 

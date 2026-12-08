@@ -108,10 +108,21 @@ pub const Pty = union(enum) {
             inline else => |*p| p.writeAllUntil(bytes, deadline_ns),
         };
     }
-    pub fn resize(self: *Pty, cols: u16, rows: u16) void {
+    pub fn resize(self: *Pty, cols: u16, rows: u16, cell_size: ?@import("../agent/session_protocol.zig").CellSize) void {
         switch (self.*) {
-            inline else => |*p| p.resize(cols, rows),
+            .session => |*p| p.resize(.{ .cols = cols, .rows = rows, .cell_size = cell_size }),
+            .agent => |*p| p.resize(cols, rows, cell_size),
+            .native => |*p| p.resize(cols, rows),
         }
+    }
+
+    /// True when the PTY forwards pixel sizes and last sent a different one.
+    pub fn cellSizeChanged(self: *Pty, cell_size: ?@import("../agent/session_protocol.zig").CellSize) bool {
+        return switch (self.*) {
+            .session => |*p| !std.meta.eql(p.cell_size, cell_size),
+            .agent => |*p| cell_size != null and !std.meta.eql(p.cellSize(), cell_size),
+            .native => false,
+        };
     }
 
     /// Session reads do not grant credit until terminal parsing caught up.

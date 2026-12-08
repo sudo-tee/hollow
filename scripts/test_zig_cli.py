@@ -88,6 +88,23 @@ class CliTests(unittest.TestCase):
             self.assertEqual(seen[0]["ratio"], 0.3)
             self.assertEqual(seen[0]["ctx"]["pane_id"], 7)
 
+    def test_minimize_and_restore_target_explicit_pane_ids(self):
+        for name, kind in (("minimize", "pane_minimize"),
+                           ("unminimize", "pane_unminimize"),
+                           ("restore", "pane_unminimize")):
+            process, seen = self.socket_call(("pane", name, "--id", "42"), result())
+            self.assertEqual(process.returncode, 0, process.stderr)
+            self.assertEqual(seen[0]["kind"], kind)
+            self.assertEqual(seen[0]["id"], 42)
+        self.assertEqual(self.run_cli("pane", "unminimize").returncode, 2)
+
+    def test_toggle_minimized_uses_the_active_tab(self):
+        process, seen = self.socket_call(("pane", "toggle-minimized"), result())
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(seen[0]["kind"], "pane_toggle_minimized")
+        self.assertNotIn("id", seen[0])
+        self.assertEqual(self.run_cli("pane", "toggle-minimized", "--id", "42").returncode, 2)
+
     def test_unix_socket_and_query_output(self):
         process, seen = self.socket_call(("--transport", "socket", "get", "revision"), result({"revision": 5}), unix=True)
         self.assertEqual(process.returncode, 0, process.stderr)

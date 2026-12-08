@@ -6,6 +6,7 @@ local state = require("hollow.state").get()
 local util = require("hollow.util")
 local M = {}
 local active
+local SUBMENU_HOVER_MS = 200
 
 local function clamp(value, high)
   return math.max(0, math.min(value, high))
@@ -74,7 +75,7 @@ function M.close(reason)
   end
 end
 
-local function open_level(spec, parent)
+local function open_level(spec, parent, from_hover)
   local stack = state.ui.overlay_stack
   for _, widget in ipairs(stack) do
     if widget._exclusive then
@@ -92,7 +93,8 @@ local function open_level(spec, parent)
   end
 
   local menu, first, visible, selected = {}, 1, 1, nil
-  local widget, surface, close_reason, child
+  local widget, surface, close_reason, child, child_index
+  local hover_index, hover_deadline, hover_pending
   local anchors = {}
   local has_icons = false
   local has_submenus = false
@@ -103,21 +105,28 @@ local function open_level(spec, parent)
   local function valid()
     return ui._menu_anchor_bounds ~= false and (not spec.valid or spec.valid())
   end
+  local function submenu(i)
+    local item = spec.items[i]
+    return not parent and item and item.submenu and #item.submenu > 0 and item.submenu
+  end
   local function enabled(i)
     local item = spec.items[i]
     return item
       and not item.separator
       and not item.disabled
-      and ((not parent and item.submenu and #item.submenu > 0) or type(item.action) == "function")
+      and (submenu(i) or type(item.action) == "function")
+  end
+  local function close_child()
+    if child then
+      child.close()
+      child, child_index = nil, nil
+    end
   end
   function menu.close(reason)
     if surface.destroyed then
       return
     end
-    if child then
-      child.close()
-      child = nil
-    end
+    close_child()
     close_reason = valid() and reason or "invalidated"
     ui.overlay.remove(widget)
   end
@@ -127,17 +136,15 @@ local function open_level(spec, parent)
       state.host_api.request_redraw()
     end
   end
-  local function activate(i)
+  local function activate(i, hovered)
+    menu.cancel_hover()
     if not valid() then
       M.close()
     elseif enabled(i) then
       local item = spec.items[i]
-      if not parent and item.submenu and #item.submenu > 0 then
-        if child then
-          child.close()
-          child = nil
-        end
-        if anchors[i] then
+      if submenu(i) then
+        if anchors[i] and i ~= child_index then
+          close_child()
           selected = i
           child = open_level({
             items = item.submenu,
@@ -146,13 +153,34 @@ local function open_level(spec, parent)
               return anchors[i]
             end,
             valid = valid,
-          }, menu)
+          }, menu, hovered)
+          child_index = child and i or nil
           redraw()
         end
       else
         M.close("selection")
         item.action()
       end
+    end
+  end
+  local function apply_hover()
+    hover_pending = false
+    if surface.destroyed or not hover_deadline or not valid() then
+      return
+    end
+    local remaining = hover_deadline - util.host_now_ms(state.host_api)
+    if remaining > 0 then
+      hover_pending = true
+      state.host_api.defer(apply_hover, remaining)
+      return
+    end
+    hover_deadline = nil
+    if submenu(hover_index) and enabled(hover_index) then
+      activate(hover_index, true)
+    elseif child then
+      close_child()
+      selected = nil
+      redraw()
     end
   end
   local function move(direction)
@@ -167,13 +195,14 @@ local function open_level(spec, parent)
       end
     end
   end
-  if parent then
+  if parent and not from_hover then
     move(1)
   end
   widget = ui.overlay.new({
     render = function() end,
     on_unmount = function()
       if parent then
+        parent.child_closed()
         ui._submenu_surface_id = nil
         sync()
         if state.host_api.request_redraw then
@@ -191,6 +220,10 @@ local function open_level(spec, parent)
       end
     end,
     on_key = function(key)
+      menu.cancel_hover()
+      if parent then
+        parent.cancel_hover()
+      end
       if not valid() then
         M.close()
       elseif key == "escape" then
@@ -218,20 +251,39 @@ local function open_level(spec, parent)
         M.close()
       elseif name == "overlay:outside" then
         M.close("outside")
-      elseif name == "overlay:menu_background" and child then
-        child.close()
-        child = nil
-      elseif name == "overlay:scroll" then
-        if child then
-          child.close()
-          child = nil
+      elseif name == "overlay:menu_hover" and has_submenus then
+        local id = surface:local_id(payload.id)
+        local index = tonumber(id and id:match("^row%-(%d+)$"))
+        if index ~= hover_index then
+          hover_index, hover_deadline = index, nil
+          if index and index ~= child_index and (child or submenu(index)) then
+            hover_deadline = util.host_now_ms(state.host_api) + SUBMENU_HOVER_MS
+            if not hover_pending then
+              hover_pending = true
+              state.host_api.defer(apply_hover, SUBMENU_HOVER_MS)
+            end
+          end
         end
+      elseif name == "overlay:leave" then
+        menu.cancel_hover()
+      elseif name == "overlay:menu_background" then
+        menu.cancel_hover()
+        close_child()
+      elseif name == "overlay:scroll" then
+        menu.cancel_hover()
+        close_child()
         first = 1 + clamp(first - 1 + (payload.delta > 0 and -3 or 3), #spec.items - visible)
         selected = nil
         redraw()
       end
     end,
   })
+  function menu.cancel_hover()
+    hover_index, hover_deadline = nil, nil
+  end
+  function menu.child_closed()
+    child, child_index = nil, nil
+  end
   local frame = { align_x = 0, align_y = 0, pixels = true }
   surface = ui.layout.new({
     frame = frame,
@@ -260,6 +312,7 @@ local function open_level(spec, parent)
       local x, y = place(anchor, area, width, height)
       frame.width, frame.height, frame.margin = width, height, { left = x, top = y }
       local palette = shared.palette("select")
+      local highlight_bg = fade(palette.fg, palette.panel_bg, 0.26)
       local disabled_fg = fade(palette.fg, palette.panel_bg, 0.52)
       local divider = fade(palette.panel_border, palette.panel_bg, 0.45)
       local c, rows = ui.components, {}
@@ -289,8 +342,7 @@ local function open_level(spec, parent)
           anchors[i] = { x = area.x + x, y = area.y + row_y - inset, width = width }
           row_y = row_y + row
           local enabled_row = enabled(i)
-          local fg = enabled_row and (selected == i and palette.selection_fg or palette.fg)
-            or disabled_fg
+          local fg = enabled_row and palette.fg or disabled_fg
           local children = {}
           if has_icons then
             children[1] = c.column({
@@ -318,8 +370,8 @@ local function open_level(spec, parent)
             padding = { left = row_pad, right = row_pad },
             style = {
               radius = 4,
-              bg = selected == i and palette.selection_bg or nil,
-              hover = enabled_row and { bg = palette.hover_bg, fg = palette.hover_fg } or nil,
+              bg = selected == i and highlight_bg or nil,
+              hover = enabled_row and { bg = highlight_bg } or nil,
             },
             disabled = not enabled_row,
             on_click = function()

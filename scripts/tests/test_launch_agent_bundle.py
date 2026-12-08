@@ -32,7 +32,7 @@ class LaunchAgentBundleTests(unittest.TestCase):
         (self.root / "conf").mkdir()
         (self.root / "conf/init.lua").write_text("-- fixture\n")
         (self.root / "zig-out/bin").mkdir(parents=True)
-        for name in ("hollow.exe", "hollow-native.exe", "hollow-cli.exe"):
+        for name in ("hollow.exe", "hollow-native.exe", "hollow-cli.exe", "lua.dll"):
             (self.root / "zig-out/bin" / name).write_bytes(b"fixture exe")
         self.bundle = self.root / "zig-out/agents"
         for name in FILES:
@@ -81,6 +81,7 @@ class LaunchAgentBundleTests(unittest.TestCase):
             self.assertEqual((self.install / "cli" / name).read_bytes(), name.encode())
         self.assertTrue((self.install / "hollow-cli.exe").is_file())
         self.assertTrue((self.install / "hollow-native.exe").is_file())
+        self.assertTrue((self.install / "lua.dll").is_file())
         self.assertFalse((self.install / "hollow-gui.exe").exists())
         self.assertTrue((self.install / "src/lua/core.lua").is_file())
 

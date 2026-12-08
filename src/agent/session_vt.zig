@@ -3,6 +3,7 @@
 //! snapshots from it.
 const std = @import("std");
 const g = @import("ghostty_c");
+const p = @import("session_protocol.zig");
 
 pub const reply_limit = 4 * 1024 * 1024;
 pub const snapshot_limit = 64 * 1024 * 1024;
@@ -27,8 +28,7 @@ pub const Vt = struct {
         errdefer g.ghostty_terminal_free(self.terminal);
         try self.setValue(g.GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES, usize, continuation_max);
         try self.setValue(g.GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, usize, scrollback_bytes);
-        try check(g.ghostty_terminal_set(self.terminal, opt(g.GHOSTTY_TERMINAL_OPT_USERDATA), self));
-        try check(g.ghostty_terminal_set(self.terminal, opt(g.GHOSTTY_TERMINAL_OPT_WRITE_PTY), @ptrCast(&writePty)));
+        try self.installCallbacks();
         return self;
     }
 
@@ -47,9 +47,14 @@ pub const Vt = struct {
         self.* = .{ .allocator = allocator, .terminal = try restore(bytes, scrollback_bytes) };
         errdefer g.ghostty_terminal_free(self.terminal);
         try self.setValue(g.GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES, usize, continuation_max);
+        try self.installCallbacks();
+        return self;
+    }
+
+    fn installCallbacks(self: *Vt) !void {
         try check(g.ghostty_terminal_set(self.terminal, opt(g.GHOSTTY_TERMINAL_OPT_USERDATA), self));
         try check(g.ghostty_terminal_set(self.terminal, opt(g.GHOSTTY_TERMINAL_OPT_WRITE_PTY), @ptrCast(&writePty)));
-        return self;
+        try check(g.ghostty_terminal_set(self.terminal, opt(g.GHOSTTY_TERMINAL_OPT_SIZE), @ptrCast(&reportSize)));
     }
 
     pub fn destroy(self: *Vt) void {
@@ -74,13 +79,31 @@ pub const Vt = struct {
         };
     }
 
+    fn reportSize(_: g.GhosttyTerminal, userdata: ?*anyopaque, out: [*c]g.GhosttySizeReportSize) callconv(.c) bool {
+        const self: *Vt = @ptrCast(@alignCast(userdata orelse return false));
+        const grid = self.size() catch return false;
+        var width: u32 = 0;
+        var height: u32 = 0;
+        check(g.ghostty_terminal_get(self.terminal, dataKey(g.GHOSTTY_TERMINAL_DATA_WIDTH_PX), &width)) catch return false;
+        check(g.ghostty_terminal_get(self.terminal, dataKey(g.GHOSTTY_TERMINAL_DATA_HEIGHT_PX), &height)) catch return false;
+        if (width == 0 or height == 0) return false;
+        out.* = .{
+            .rows = grid.rows,
+            .columns = grid.cols,
+            .cell_width = width / grid.cols,
+            .cell_height = height / grid.rows,
+        };
+        return true;
+    }
+
     pub fn write(self: *Vt, bytes: []const u8) void {
         self.shell_command.feed(self.allocator, bytes);
         g.ghostty_terminal_vt_write(self.terminal, bytes.ptr, bytes.len);
     }
 
-    pub fn resize(self: *Vt, cols: u16, rows: u16) !void {
-        try check(g.ghostty_terminal_resize(self.terminal, cols, rows, 0, 0));
+    pub fn resize(self: *Vt, value: p.Resize) !void {
+        const cell_size = value.cell_size orelse p.CellSize{ .width = 0, .height = 0 };
+        try check(g.ghostty_terminal_resize(self.terminal, value.cols, value.rows, cell_size.width, cell_size.height));
     }
 
     /// Takes the pending query responses; the caller writes them to the PTY.
@@ -179,6 +202,25 @@ const Sink = struct {
         return true;
     }
 };
+
+test "Leaf's Kitty probe and cell size query get replies from the session owner" {
+    const a = std.testing.allocator;
+    const vt = try Vt.create(a, 80, 24, 4096);
+    defer vt.destroy();
+    const probe = "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[16t";
+    vt.write(probe);
+    try std.testing.expectEqualStrings("\x1b_Gi=31;OK\x1b\\", vt.replies.items);
+    vt.replies.clearRetainingCapacity();
+
+    try vt.resize(.{ .cols = 80, .rows = 24, .cell_size = .{ .width = 9, .height = 18 } });
+    vt.write(probe);
+    try std.testing.expectEqualStrings("\x1b_Gi=31;OK\x1b\\\x1b[6;18;9t", vt.replies.items);
+    vt.replies.clearRetainingCapacity();
+
+    try vt.resize(.{ .cols = 80, .rows = 24, .cell_size = .{ .width = 10, .height = 20 } });
+    vt.write("\x1b[16t");
+    try std.testing.expectEqualStrings("\x1b[6;20;10t", vt.replies.items);
+}
 
 test "query replies and encoded snapshot sink reject overflow before append" {
     const a = std.testing.allocator;

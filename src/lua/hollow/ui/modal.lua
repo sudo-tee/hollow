@@ -130,7 +130,9 @@ function M.modal(spec)
       end
 
       local consumed = spec.on_event and spec.on_event(name, payload)
-      if surface and (consumed or name == "overlay:click") then
+      if consumed then
+        invalidate()
+      elseif surface and name == "overlay:click" then
         surface:invalidate()
       end
       local scroll_delta = payload and payload.delta or 0

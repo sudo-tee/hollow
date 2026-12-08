@@ -64,6 +64,9 @@ pub const Session = struct {
     // Spawn request; cols/rows track the latest resize.
     cols: u16,
     rows: u16,
+    cell_size: ?wire.CellSize = null,
+    /// The agent accepts pixel sizes in resize frames.
+    agent_cell_size: bool = false,
     cwd: ?[]const u8,
     env: []const wire.EnvVar,
     shell_argv: []const []const u8,
@@ -273,6 +276,12 @@ pub const AgentPty = struct {
         return bytes;
     }
 
+    pub fn cellSize(self: *AgentPty) ?wire.CellSize {
+        self.session.mutex.lock();
+        defer self.session.mutex.unlock();
+        return self.session.cell_size;
+    }
+
     pub fn size(self: *AgentPty) struct { cols: u16, rows: u16 } {
         self.session.mutex.lock();
         defer self.session.mutex.unlock();
@@ -375,7 +384,7 @@ pub const AgentPty = struct {
         return bytes.len;
     }
 
-    pub fn resize(self: *AgentPty, cols: u16, rows: u16) void {
+    pub fn resize(self: *AgentPty, cols: u16, rows: u16, cell_size: ?wire.CellSize) void {
         if (self.closed or cols == 0 or rows == 0) return;
         const s = self.session;
         defer mux.notify(s);
@@ -383,6 +392,7 @@ pub const AgentPty = struct {
         defer s.mutex.unlock();
         s.cols = cols;
         s.rows = rows;
+        if (cell_size != null) s.cell_size = cell_size;
         if (s.phase == .running) {
             s.resize_pending = true;
             s.changed.broadcast();
@@ -594,6 +604,7 @@ fn sendLoop(s: *Session, stdin: std.Io.File) !void {
         const spawn: wire.Spawn = .{
             .cols = s.cols,
             .rows = s.rows,
+            .cell_size = s.cell_size,
             .cwd = s.cwd,
             .argv = s.shell_argv,
             .env = s.env,
@@ -633,7 +644,8 @@ fn sendLoop(s: *Session, stdin: std.Io.File) !void {
         }
         var kind: wire.Kind = undefined;
         var count: usize = 0;
-        var resize_payload: [4]u8 = undefined;
+        var resize_payload: [8]u8 = undefined;
+        var resize_len: usize = 4;
         if (s.closing) {
             // Pending input is moot; ask the agent to hang up the shell. The
             // watchdog bounds this write if the host stopped reading stdin.
@@ -644,7 +656,13 @@ fn sendLoop(s: *Session, stdin: std.Io.File) !void {
             return;
         } else if (s.resize_pending) {
             s.resize_pending = false;
-            resize_payload = wire.encodeResize(s.cols, s.rows);
+            if (s.agent_cell_size and s.cell_size != null) {
+                resize_payload = wire.encodePixelResize(s.cols, s.rows, s.cell_size.?);
+                resize_len = 8;
+            } else {
+                resize_payload[0..4].* = wire.encodeResize(s.cols, s.rows);
+                resize_len = 4;
+            }
             kind = .resize;
         } else if (s.input_start < s.input.items.len) {
             count = @min(chunk.len, s.input.items.len - s.input_start);
@@ -653,7 +671,7 @@ fn sendLoop(s: *Session, stdin: std.Io.File) !void {
         } else unreachable;
         s.writing = true;
         s.mutex.unlock();
-        const result = writeFrame(runtime, stdin, kind, if (kind == .resize) &resize_payload else chunk[0..count]);
+        const result = writeFrame(runtime, stdin, kind, if (kind == .resize) resize_payload[0..resize_len] else chunk[0..count]);
         s.mutex.lock();
         s.writing = false;
         if (kind == .input) {
@@ -721,7 +739,7 @@ fn acceptFrame(s: *Session, kind: wire.Kind, payload: []const u8) bool {
     defer s.mutex.unlock();
     if (!s.hello) {
         if (kind != .hello) return false;
-        const parsed = std.json.parseFromSlice(struct { version: u32, one_shot: bool = false, user_shell: bool = false }, gpa, payload, .{ .ignore_unknown_fields = true }) catch return false;
+        const parsed = std.json.parseFromSlice(struct { version: u32, one_shot: bool = false, user_shell: bool = false, cell_size: bool = false }, gpa, payload, .{ .ignore_unknown_fields = true }) catch return false;
         defer parsed.deinit();
         if (parsed.value.version != wire.version) return false;
         if (s.user_shell and !parsed.value.user_shell) {
@@ -733,6 +751,7 @@ fn acceptFrame(s: *Session, kind: wire.Kind, payload: []const u8) bool {
             return false;
         }
         s.hello = true;
+        s.agent_cell_size = parsed.value.cell_size;
         s.changed.broadcast();
         return true;
     }

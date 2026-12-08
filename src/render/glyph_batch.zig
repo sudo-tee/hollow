@@ -510,13 +510,29 @@ pub fn batchGlyphsSgl(self: *FtRenderer, px: f32, py: f32, utf8: []const u8, fac
     var x_offset: f32 = 0;
     for (result.glyphs) |glyph_inst| {
         const glyph = self.getOrRasterize(glyph_inst.glyph_id, result.raster_face_index, raster_mode) orelse continue;
-        emitSglGlyph(self, px, py, &x_offset, glyph_inst, glyph, fg);
+        emitSglGlyph(self, px, py, self.ascender, &x_offset, glyph_inst, glyph, fg);
     }
 }
 
-fn emitSglGlyph(self: *FtRenderer, px: f32, py: f32, x_offset: *f32, glyph_inst: GlyphInstance, glyph: Glyph, fg: ghostty.ColorRgb) void {
+/// Shapes a proportional UI run with the given baseline ascender and returns
+/// the accumulated horizontal advance in pixels.
+pub fn batchUiRunSgl(self: *FtRenderer, px: f32, py: f32, utf8: []const u8, raster_face_index: u8, ascender: f32, fg: ghostty.ColorRgb) f32 {
+    const result = self.getOrShape(utf8, raster_face_index) orelse return 0;
+
+    var x_offset: f32 = 0;
+    for (result.glyphs) |glyph_inst| {
+        const glyph = self.getOrRasterize(glyph_inst.glyph_id, result.raster_face_index, .ui) orelse {
+            x_offset += glyph_inst.x_advance;
+            continue;
+        };
+        emitSglGlyph(self, px, py, ascender, &x_offset, glyph_inst, glyph, fg);
+    }
+    return x_offset;
+}
+
+fn emitSglGlyph(self: *FtRenderer, px: f32, py: f32, ascender: f32, x_offset: *f32, glyph_inst: GlyphInstance, glyph: Glyph, fg: ghostty.ColorRgb) void {
     const gx = @round(px + x_offset.* + glyph_inst.x_offset + @as(f32, @floatFromInt(glyph.bear_x)));
-    const gy = @round(py + self.ascender - glyph_inst.y_offset - @as(f32, @floatFromInt(glyph.bear_y)));
+    const gy = @round(py + ascender - glyph_inst.y_offset - @as(f32, @floatFromInt(glyph.bear_y)));
     const w = @as(f32, @floatFromInt(glyph.bw));
     const h = @as(f32, @floatFromInt(glyph.bh));
     if (w > 0 and h > 0) {

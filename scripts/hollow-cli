@@ -302,6 +302,16 @@ class HollowCli:
         self.add_pane_filter(p)
         p.set_defaults(handler=lambda args: self.emit_to_matching_panes("set_pane_visible", {"visible": True}, args.id, args.tag))
 
+        for name in ("minimize", "unminimize"):
+            p = pane_sub.add_parser(name, aliases=["restore"] if name == "unminimize" else [], parents=[self.common_parser])
+            p.add_argument("--id", type=int)
+            p.add_argument("--tag")
+            self.add_pane_filter(p)
+            p.set_defaults(handler=self.handle_pane_minimized, minimized=name == "minimize")
+
+        p = pane_sub.add_parser("toggle-minimized", parents=[self.common_parser])
+        p.set_defaults(handler=lambda args: self.native_query({"kind": "pane_toggle_minimized"}))
+
         p = pane_sub.add_parser("dock", parents=[self.common_parser])
         p.add_argument("edge", choices=["left", "right", "top", "bottom"])
         p.add_argument("--scope", choices=["global", "workspace"], default="global")
@@ -510,6 +520,11 @@ class HollowCli:
 
     def handle_pane_move(self, args):
         return self.emit_to_matching_panes("move_pane", {"direction": args.direction, "amount": args.amount}, args.id, args.tag)
+
+    def handle_pane_minimized(self, args):
+        if not args.minimized and args.id is None and args.tag is None:
+            raise CliError("pane unminimize requires --id or --tag", code="invalid_args", status=2)
+        return self.emit_to_matching_panes("set_pane_minimized", {"minimized": args.minimized}, args.id, args.tag)
 
     def handle_pane_resize(self, args):
         return self.emit_to_matching_panes("resize_pane", {"direction": args.direction, "delta": self.resize_delta(args.direction, args.amount)}, args.id, args.tag)

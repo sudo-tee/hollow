@@ -3,6 +3,7 @@ const ft = @import("ft_c");
 const fastmem = @import("../fastmem.zig");
 const ghostty = @import("../term/ghostty.zig");
 const fonts = @import("fonts");
+const io = @import("../io.zig");
 
 const ft_types = @import("ft_types.zig");
 const FtRenderer = @import("ft_renderer.zig").FtRenderer;
@@ -266,7 +267,8 @@ pub fn getOrRasterize(self: *FtRenderer, glyph_id: u32, raster_face_index: u8, r
 
     const use_subpixel = self.smoothing == .subpixel and raster_mode == .terminal;
     const load_flags = self.loadFlagsForRasterMode(use_subpixel);
-    const is_emoji = self.face_emoji != null and raster_face_index == self.emoji_face_index;
+    const is_emoji = (self.face_emoji != null and raster_face_index == self.emoji_face_index) or
+        (self.ui_face_emoji != null and raster_face_index == self.ui_emoji_face_index);
     const load_flags_actual: ft.FT_Int32 = if (is_emoji) @intCast(load_flags | ft.FT_LOAD_COLOR) else @intCast(load_flags);
     if (ft.FT_Load_Glyph(primary_face, glyph_id, load_flags_actual) != 0 or glyph_id == 0) {
         const miss = Glyph{ .s0 = 0, .t0 = 0, .s1 = 0, .t1 = 0, .bw = 0, .bh = 0, .bear_x = 0, .bear_y = 0, .advance_x = 0, .atlas_id = 0, .color_emoji = false };
@@ -421,7 +423,108 @@ pub fn loadFlagsForRasterMode(self: *const FtRenderer, use_subpixel: bool) c_int
     return flags;
 }
 
+const UI_FACE_BASE = ft_types.UI_FACE_BASE;
+const UI_FACE_REGULAR = ft_types.UI_FACE_REGULAR;
+const UI_FACE_BOLD = ft_types.UI_FACE_BOLD;
+const UI_FALLBACK_BASE = ft_types.UI_FALLBACK_BASE;
+
+fn isCodiconWindowChrome(utf8: []const u8) bool {
+    const view = std.unicode.Utf8View.init(utf8) catch return false;
+    var it = view.iterator();
+    const cp = it.nextCodepoint() orelse return false;
+    if (it.nextCodepoint() != null) return false;
+    return cp >= 0xEAB8 and cp <= 0xEABB;
+}
+
 pub fn selectShapeFont(self: *FtRenderer, utf8: []const u8, face_idx: u8) SelectedShapeFont {
+    const prefer_bundled_nerd = isCodiconWindowChrome(utf8);
+    if (face_idx >= UI_FACE_BASE) {
+        const primary_face = self.faceForRasterIndex(face_idx) orelse (self.ui_face_regular orelse self.face_regular);
+        const primary_hb = self.hbFontForRasterIndex(face_idx) orelse (self.ui_hb_regular orelse self.hb_regular);
+        if (fontLikelySupportsText(primary_face, utf8)) {
+            return .{ .hb_font = primary_hb, .raster_face_index = face_idx };
+        }
+        if (face_idx != UI_FACE_REGULAR and face_idx != UI_FACE_BOLD) {
+            return .{ .hb_font = primary_hb, .raster_face_index = face_idx };
+        }
+
+        for (self.ui_fallback_faces, 0..) |fallback, i| {
+            if (fontLikelySupportsText(fallback, utf8)) {
+                return .{ .hb_font = self.ui_fallback_hb_fonts[i], .raster_face_index = @intCast(UI_FALLBACK_BASE + i) };
+            }
+        }
+
+        if (self.ui_bundled_owned) {
+            const ui_bundled_base: usize = UI_FALLBACK_BASE + self.ui_fallback_faces.len;
+            if (ensureUiCjkFace(self)) |cjk| {
+                if (fontLikelySupportsText(cjk, utf8)) {
+                    return .{ .hb_font = self.ui_hb_cjk, .raster_face_index = @intCast(ui_bundled_base) };
+                }
+            }
+            if (self.ui_face_emoji) |emoji_face| {
+                if (fontLikelySupportsText(emoji_face, utf8)) {
+                    return .{ .hb_font = self.ui_hb_emoji, .raster_face_index = self.ui_emoji_face_index };
+                }
+            }
+            // SymbolsNerdFontMono stretches Codicon chrome icons to a full 1.0em square;
+            // JetBrainsMonoNerdFont keeps Codicon's ~0.63-0.69em caption proportions.
+            if (prefer_bundled_nerd) {
+                if (self.ui_face_nerd) |nerd| {
+                    if (fontLikelySupportsText(nerd, utf8)) {
+                        return .{ .hb_font = self.ui_hb_nerd, .raster_face_index = @intCast(ui_bundled_base + 4) };
+                    }
+                }
+            }
+            if (self.ui_face_symbols_nerd) |sym_nerd| {
+                if (fontLikelySupportsText(sym_nerd, utf8)) {
+                    return .{ .hb_font = self.ui_hb_symbols_nerd, .raster_face_index = @intCast(ui_bundled_base + 2) };
+                }
+            }
+            if (self.ui_face_symbols) |sym| {
+                if (fontLikelySupportsText(sym, utf8)) {
+                    return .{ .hb_font = self.ui_hb_symbols, .raster_face_index = @intCast(ui_bundled_base + 3) };
+                }
+            }
+            if (self.ui_face_nerd) |nerd| {
+                if (fontLikelySupportsText(nerd, utf8)) {
+                    return .{ .hb_font = self.ui_hb_nerd, .raster_face_index = @intCast(ui_bundled_base + 4) };
+                }
+            }
+            return .{ .hb_font = primary_hb, .raster_face_index = face_idx };
+        }
+
+        // Same pixel size as terminal: reuse terminal user & bundled fallbacks.
+        for (self.fallback_faces, 0..) |fallback, i| {
+            if (fontLikelySupportsText(fallback, utf8)) {
+                return .{ .hb_font = self.fallback_hb_fonts[i], .raster_face_index = @intCast(4 + i) };
+            }
+        }
+        const bundled_base = 4 + self.fallback_faces.len;
+        if (ensureCjkFace(self)) |cjk| {
+            if (fontLikelySupportsText(cjk, utf8)) {
+                return .{ .hb_font = self.hb_cjk, .raster_face_index = @intCast(bundled_base) };
+            }
+        }
+        if (self.face_emoji) |emoji_face| {
+            if (fontLikelySupportsText(emoji_face, utf8)) {
+                return .{ .hb_font = self.hb_emoji, .raster_face_index = self.emoji_face_index };
+            }
+        }
+        if (prefer_bundled_nerd and fontLikelySupportsText(self.face_nerd, utf8)) {
+            return .{ .hb_font = self.hb_nerd, .raster_face_index = @intCast(bundled_base + 4) };
+        }
+        if (fontLikelySupportsText(self.face_symbols_nerd, utf8)) {
+            return .{ .hb_font = self.hb_symbols_nerd, .raster_face_index = @intCast(bundled_base + 2) };
+        }
+        if (fontLikelySupportsText(self.face_symbols, utf8)) {
+            return .{ .hb_font = self.hb_symbols, .raster_face_index = @intCast(bundled_base + 3) };
+        }
+        if (fontLikelySupportsText(self.face_nerd, utf8)) {
+            return .{ .hb_font = self.hb_nerd, .raster_face_index = @intCast(bundled_base + 4) };
+        }
+        return .{ .hb_font = primary_hb, .raster_face_index = face_idx };
+    }
+
     const primary_face = self.faceForRasterIndex(face_idx) orelse self.face_regular;
     const primary_hb = self.hbFontForRasterIndex(face_idx) orelse self.hb_regular;
     if (fontLikelySupportsText(primary_face, utf8)) {
@@ -446,6 +549,9 @@ pub fn selectShapeFont(self: *FtRenderer, utf8: []const u8, face_idx: u8) Select
             return .{ .hb_font = self.hb_emoji, .raster_face_index = self.emoji_face_index };
         }
     }
+    if (prefer_bundled_nerd and fontLikelySupportsText(self.face_nerd, utf8)) {
+        return .{ .hb_font = self.hb_nerd, .raster_face_index = @intCast(bundled_base + 4) };
+    }
     if (fontLikelySupportsText(self.face_symbols_nerd, utf8)) {
         return .{ .hb_font = self.hb_symbols_nerd, .raster_face_index = @intCast(bundled_base + 2) };
     }
@@ -461,13 +567,58 @@ pub fn selectShapeFont(self: *FtRenderer, utf8: []const u8, face_idx: u8) Select
 
 fn ensureCjkFace(self: *FtRenderer) ft.FT_Face {
     if (self.face_cjk) |face| return face;
-    const face = font_discovery.loadFace(self.ft_lib, fonts.cjk, self.font_size_px) catch return null;
+    const face = loadBundledCjkFace(self, self.font_size_px) orelse return null;
     self.face_cjk = face;
     self.hb_cjk = ft.hb_ft_font_create_referenced(face);
     return face;
 }
 
+fn ensureUiCjkFace(self: *FtRenderer) ft.FT_Face {
+    if (self.ui_face_cjk) |face| return face;
+    const face = loadBundledCjkFace(self, self.ui_font_size_px) orelse return null;
+    self.ui_face_cjk = face;
+    self.ui_hb_cjk = ft.hb_ft_font_create_referenced(face);
+    return face;
+}
+
+/// Loads `fonts/<cjk_file>` beside the executable. A missing file is logged
+/// once and remembered so shaping never retries it per glyph.
+fn loadBundledCjkFace(self: *FtRenderer, size_px: f32) ft.FT_Face {
+    if (self.cjk_font_missing) return null;
+    const exe_path = std.process.executablePathAlloc(io.get(), self.allocator) catch {
+        self.cjk_font_missing = true;
+        return null;
+    };
+    defer self.allocator.free(exe_path);
+    const exe_dir = std.fs.path.dirname(exe_path) orelse ".";
+    const path = std.fs.path.join(self.allocator, &.{ exe_dir, fonts.install_dir, fonts.cjk_file }) catch {
+        self.cjk_font_missing = true;
+        return null;
+    };
+    defer self.allocator.free(path);
+    return font_discovery.loadFaceFromPath(self.allocator, self.ft_lib, path, size_px) catch |err| {
+        std.log.warn("bundled CJK font unavailable at {s}: {s}", .{ path, @errorName(err) });
+        self.cjk_font_missing = true;
+        return null;
+    };
+}
+
 pub fn faceForRasterIndex(self: *FtRenderer, raster_face_index: u8) ?ft.FT_Face {
+    if (raster_face_index >= UI_FACE_BASE) {
+        if (raster_face_index == UI_FACE_REGULAR) return self.ui_face_regular;
+        if (raster_face_index == UI_FACE_BOLD) return self.ui_face_bold;
+        const ui_fallback_index = raster_face_index - UI_FALLBACK_BASE;
+        if (ui_fallback_index < self.ui_fallback_faces.len) return self.ui_fallback_faces[ui_fallback_index];
+        if (!self.ui_bundled_owned) return null;
+        if (ui_fallback_index == self.ui_fallback_faces.len) return self.ui_face_cjk;
+        if (self.ui_face_emoji) |f| {
+            if (ui_fallback_index == self.ui_fallback_faces.len + 1) return f;
+        }
+        if (ui_fallback_index == self.ui_fallback_faces.len + 2) return self.ui_face_symbols_nerd;
+        if (ui_fallback_index == self.ui_fallback_faces.len + 3) return self.ui_face_symbols;
+        if (ui_fallback_index == self.ui_fallback_faces.len + 4) return self.ui_face_nerd;
+        return null;
+    }
     return switch (raster_face_index) {
         0 => self.face_regular,
         1 => self.face_bold,
@@ -489,6 +640,21 @@ pub fn faceForRasterIndex(self: *FtRenderer, raster_face_index: u8) ?ft.FT_Face 
 }
 
 pub fn hbFontForRasterIndex(self: *FtRenderer, raster_face_index: u8) ?*ft.hb_font_t {
+    if (raster_face_index >= UI_FACE_BASE) {
+        if (raster_face_index == UI_FACE_REGULAR) return self.ui_hb_regular;
+        if (raster_face_index == UI_FACE_BOLD) return self.ui_hb_bold;
+        const ui_fallback_index = raster_face_index - UI_FALLBACK_BASE;
+        if (ui_fallback_index < self.ui_fallback_hb_fonts.len) return self.ui_fallback_hb_fonts[ui_fallback_index];
+        if (!self.ui_bundled_owned) return null;
+        if (ui_fallback_index == self.ui_fallback_hb_fonts.len) return self.ui_hb_cjk;
+        if (self.ui_hb_emoji) |f| {
+            if (ui_fallback_index == self.ui_fallback_hb_fonts.len + 1) return f;
+        }
+        if (ui_fallback_index == self.ui_fallback_hb_fonts.len + 2) return self.ui_hb_symbols_nerd;
+        if (ui_fallback_index == self.ui_fallback_hb_fonts.len + 3) return self.ui_hb_symbols;
+        if (ui_fallback_index == self.ui_fallback_hb_fonts.len + 4) return self.ui_hb_nerd;
+        return null;
+    }
     return switch (raster_face_index) {
         0 => self.hb_regular,
         1 => self.hb_bold,
@@ -510,6 +676,13 @@ pub fn hbFontForRasterIndex(self: *FtRenderer, raster_face_index: u8) ?*ft.hb_fo
 }
 
 pub fn emboldenForRasterFace(self: *const FtRenderer, raster_face_index: u8) f32 {
+    if (raster_face_index >= UI_FACE_BASE) {
+        return switch (raster_face_index) {
+            UI_FACE_REGULAR => self.ui_regular_embolden orelse self.ui_embolden orelse self.regular_embolden orelse self.embolden,
+            UI_FACE_BOLD => self.ui_bold_embolden orelse self.ui_embolden orelse self.bold_embolden orelse self.embolden,
+            else => self.ui_embolden orelse self.embolden,
+        };
+    }
     return switch (raster_face_index) {
         0 => self.regular_embolden orelse self.embolden,
         1 => self.bold_embolden orelse self.embolden,
@@ -529,6 +702,17 @@ pub fn featureTag(tag: [4]u8) u32 {
 test "featureTag: encodes 4-byte tag as big-endian u32" {
     try std.testing.expectEqual(@as(u32, 0x6C696761), featureTag(.{ 'l', 'i', 'g', 'a' }));
     try std.testing.expectEqual(@as(u32, 0x636C6967), featureTag(.{ 'c', 'l', 'i', 'g' }));
+}
+
+test "isCodiconWindowChrome matches only Codicon chrome window controls" {
+    try std.testing.expect(isCodiconWindowChrome("\u{EAB8}")); // chrome-close
+    try std.testing.expect(isCodiconWindowChrome("\u{EAB9}")); // chrome-maximize
+    try std.testing.expect(isCodiconWindowChrome("\u{EABA}")); // chrome-minimize
+    try std.testing.expect(isCodiconWindowChrome("\u{EABB}")); // chrome-restore
+    try std.testing.expect(!isCodiconWindowChrome("\u{EB56}")); // split-horizontal
+    try std.testing.expect(!isCodiconWindowChrome("\u{EAB8}\u{EAB9}"));
+    try std.testing.expect(!isCodiconWindowChrome("x"));
+    try std.testing.expect(!isCodiconWindowChrome(""));
 }
 
 test "preparedFingerprint: different inputs produce different fingerprints" {

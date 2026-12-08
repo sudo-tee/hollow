@@ -9,6 +9,7 @@ local groups = {
   "split_down",
   "separator",
   "float",
+  "minimize",
   "hide",
   "zoom",
   "dock",
@@ -22,6 +23,7 @@ local labels = {
   split_right = "Split Right",
   split_down = "Split Down",
   float = "Float",
+  minimize = "Minimize",
   hide = "Hide",
   zoom = "Zoom",
   dock = "Dock",
@@ -34,10 +36,11 @@ local action_icons = {
   split_right = icons.split_right,
   split_down = icons.split_down,
   float = icons.window_float,
+  minimize = icons.window_minimize,
   hide = icons.pane_hidden,
   zoom = icons.window_zoom,
   dock = icons.pin,
-  close = icons.close,
+  close = icons.window_close,
 }
 local dock_edges = {
   { label = "Left", action = "dock_left" },
@@ -109,7 +112,11 @@ function M.open(hollow, host, event)
       items[#items + 1] = { separator = true }
     elseif entry == "move" then
       items[#items + 1] = move_item(hollow, host, id, pane)
-    elseif type(entry) == "string" and labels[entry] then
+    elseif
+      type(entry) == "string"
+      and labels[entry]
+      and (entry ~= "minimize" or (pane and pane.is_floating))
+    then
       local action = entry
       local value = host.menu_query(id, action)
       local label = value == 2 and toggled[action] or labels[action]
@@ -118,7 +125,9 @@ function M.open(hollow, host, event)
       end
       local item = {
         label = label,
-        icon = label == toggled.dock and icons.pin_off or action_icons[action],
+        icon = label == toggled.dock and icons.pin_off
+          or label == toggled.zoom and icons.window_unzoom
+          or action_icons[action],
         disabled = value == nil,
         action = function()
           host.menu_action(id, action, value)

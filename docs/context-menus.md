@@ -20,7 +20,9 @@ Move → Workspace lets you pick another workspace and moves the pane into a new
 Moving a single pane to or from a persistent workspace is not supported.
 Undock a pane before moving it.
 
-Click a submenu row or press Right or Enter to open it; Left or Escape returns to the parent without copying.
+Hover briefly over a submenu row, click it, or press Right or Enter to open it.
+Move into the submenu to choose an action.
+Press Left or Escape to return to the parent without copying.
 Rows activate when you release the mouse button over them, so you can press, drag to a row, and release.
 Use the mouse wheel to scroll, or use Up and Down to move between available items and Enter to choose one.
 Escape or a left or middle click outside the menu dismisses it and copies and clears the clicked pane's selection only if it is the same selection that existed when the menu opened.
@@ -28,6 +30,14 @@ Choosing an action or losing the menu's target does not trigger this automatic c
 Right-clicking outside the menu closes it without copying and handles that right-click as usual, so right-clicking another pane opens its menu.
 Paste from the menu targets the clicked pane; if the text is unsafe, Hollow asks for confirmation as it does for a keyboard paste.
 Notifications that arrive while the menu is open appear beneath it and do not close it.
+
+## Top bar
+
+Right-click a tab to focus, rename, move, or close that tab.
+Opening the menu leaves the active tab unchanged.
+Move to Workspace lists compatible destinations.
+
+Right-click the workspace name to switch, create, rename, or close a workspace.
 
 Shift+click the top-bar `+` to choose the domain for a new tab.
 With one configured domain, Hollow selects it directly; with none, nothing happens.
@@ -61,5 +71,5 @@ To restore legacy terminal right-click behavior, including right-click-to-copy, 
 hollow.config.set({ terminal_menu = false })
 ```
 
-This does not disable the top-bar domain menu or `hollow.ui.menu`.
+This does not disable the top-bar menus or `hollow.ui.menu`.
 When building a menu with `hollow.ui.menu`, an item can specify a `submenu` list instead of an `action`.

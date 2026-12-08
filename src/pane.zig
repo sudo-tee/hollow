@@ -14,6 +14,10 @@ pub const PTY_HARD_BYTE_LIMIT = policy.hard_byte_limit;
 /// specific state lives in `content`.
 pub const Pane = struct {
     pub const HtpMessageHandler = TerminalPane.HtpMessageHandler;
+    pub const default_floating_width: f32 = 0.49;
+    pub const default_floating_height: f32 = 0.525;
+    pub const default_floating_x: f32 = (1.0 - default_floating_width) / 2.0;
+    pub const default_floating_y: f32 = (1.0 - default_floating_height) / 2.0;
     pub const Content = union(enum) {
         terminal: TerminalPane,
         /// Owned by the pane; released in `deinit`.
@@ -36,6 +40,7 @@ pub const Pane = struct {
     title_dirty: bool = false,
     title_is_manual: bool = false,
     bell_dirty: bool = false,
+    bell_sound_pending: bool = false,
     bell_active: bool = false,
     bell_started_at_ns: i128 = 0,
     bell_flash_color: ?ghostty.ColorRgb = null,
@@ -46,19 +51,25 @@ pub const Pane = struct {
     height_px: u32 = 0,
     cwd_dirty: bool = false,
     is_floating: bool = false,
+    floating_minimized: bool = false,
+    floating_minimize_order: usize = 0,
+    floating_pill_position: ?PillPosition = null,
     /// Presentation only: hidden panes retain their PTY, mux identity, and split position.
     is_hidden: bool = false,
     /// Edge requested at creation. Only meaningful while the split tree still
     /// docks the pane there; see `Tab.paneEdge`.
     placed_edge: ?@import("mux/types.zig").PaneEdge = null,
-    floating_x: f32 = 0.15,
-    floating_y: f32 = 0.1,
-    floating_width: f32 = 0.7,
-    floating_height: f32 = 0.75,
+    floating_x: f32 = default_floating_x,
+    floating_y: f32 = default_floating_y,
+    floating_width: f32 = default_floating_width,
+    floating_height: f32 = default_floating_height,
     restore_anchor_id: usize = 0,
     restore_ratio: f32 = 0.5,
     restore_split_horizontal: bool = false,
     restore_place_first: bool = false,
+
+    /// Normalized top-left coordinates in the tab area; null uses the default stack.
+    pub const PillPosition = struct { x: f32, y: f32 };
 
     pub fn init(allocator: std.mem.Allocator) Pane {
         return .{ .allocator = allocator };

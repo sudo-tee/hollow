@@ -18,6 +18,7 @@ their own lifecycle. Running work never contributes to the unread count.
 - Search temporarily reveals matching items in collapsed categories. Expansion
   changes made while searching apply only to search results; leaving search
   restores the normal expansion state. Opening a new widget restores defaults.
+  History search matches literal text without regard to case.
 - Press `y` or `Ctrl-C` to copy the selected item's full title and message.
   Details also has a Copy button. Copying excludes workspace metadata, does not
   acknowledge the item, and works for History and Running entries too.

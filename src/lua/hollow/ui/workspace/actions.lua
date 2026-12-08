@@ -41,6 +41,14 @@ local function workspace_name(workspace)
   return trim_string(type(workspace) == "table" and workspace.name or nil)
 end
 
+local function open_workspace(workspace)
+  if type(workspace) ~= "table" or workspace.is_open == false then
+    return nil
+  end
+  local id = workspace.workspace_id or workspace.id
+  return type(id) == "number" and hollow.term.workspace_by_id(id) or nil
+end
+
 local function send_cwd_to_active_workspace(cwd)
   cwd = trim_string(cwd)
   if cwd ~= "" then
@@ -110,6 +118,8 @@ local function open_create_input(opts)
   local input_opts = hollow.util.clone_value(opts)
   input_opts.domain = nil
   input_opts.prompt = opts.prompt or "New workspace name"
+  input_opts.placeholder = opts.placeholder or "Workspace name"
+  input_opts.confirm_label = opts.confirm_label or "Create"
   input_opts.on_confirm = function(value)
     local name = trim_string(value)
     if name == "" then
@@ -127,32 +137,39 @@ end
 
 local function open_rename_input(workspace, opts)
   opts = opts or {}
-  local target = workspace or hollow.term.current_workspace()
-  local target_name = workspace_name(target)
-  if target_name == "" then
+  local requested = workspace or hollow.term.current_workspace()
+  local target = open_workspace(requested)
+  if target == nil then
+    notify_warn("Only open workspaces can be renamed")
     return
   end
-
-  local current_name = active_workspace_name()
-  if target_name ~= current_name then
-    notify_warn("Rename works on the active workspace")
+  local target_name = workspace_name(target)
+  if target_name == "" then
     return
   end
 
   local input_opts = hollow.util.clone_value(opts)
   input_opts.prompt = opts.prompt or "Rename workspace"
   input_opts.default = target_name
+  input_opts.placeholder = opts.placeholder or "Workspace name"
+  input_opts.confirm_label = opts.confirm_label or "Rename"
   input_opts.on_confirm = function(value)
+    local live = hollow.term.workspace_by_id(target.id)
+    if live == nil then
+      notify_warn("Workspace is no longer open")
+      return
+    end
     local name = trim_string(value)
     if name == "" then
       notify_warn("Workspace name cannot be empty")
       return
     end
 
-    hollow.term.set_workspace_name(name)
+    hollow.term.set_workspace_name(name, target.id)
     source.ensure_last_opened(name)
+    source.remember_workspace_cwd(name, requested.cwd, live.domain or requested.domain)
     if type(opts.on_confirm) == "function" then
-      opts.on_confirm(name, target)
+      opts.on_confirm(name, requested)
     end
   end
   ui.input.open(input_opts)

@@ -163,9 +163,9 @@
       "scroll": true,
       "scroll_x": true,
       "scrollbar_id": "test:activity:scrollbar:2",
-      "scrollbar_thumb_color": "#f7d794",
+      "scrollbar_thumb_color": "#636873",
       "scrollbar_thumb_size": 0.066666666666666999,
-      "scrollbar_track_color": "#81a1c1",
+      "scrollbar_track_color": "#545964",
       "width": -1
     },
     {
@@ -288,7 +288,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:1",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -301,7 +301,7 @@
       "button_label": true,
       "fg": "#eceff4",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -416,7 +416,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:2",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -429,7 +429,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -544,7 +544,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:3",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -557,7 +557,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -672,7 +672,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:4",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -685,7 +685,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -800,7 +800,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:5",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -813,7 +813,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -928,7 +928,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:6",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -941,7 +941,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -1056,7 +1056,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:7",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -1069,7 +1069,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -1184,7 +1184,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:8",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -1197,7 +1197,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -1312,7 +1312,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:9",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -1325,7 +1325,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -1440,7 +1440,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:10",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -1453,7 +1453,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -1568,7 +1568,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:11",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -1581,7 +1581,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -1696,7 +1696,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:12",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -1709,7 +1709,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -1824,7 +1824,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:13",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -1837,7 +1837,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -1952,7 +1952,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:14",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -1965,7 +1965,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -2080,7 +2080,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:15",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -2093,7 +2093,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -2208,7 +2208,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:16",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -2221,7 +2221,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -2336,7 +2336,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:17",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -2349,7 +2349,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -2464,7 +2464,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:18",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -2477,7 +2477,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -2592,7 +2592,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:19",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -2605,7 +2605,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -2720,7 +2720,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:20",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -2733,7 +2733,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -2848,7 +2848,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:21",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -2861,7 +2861,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -2976,7 +2976,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:22",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -2989,7 +2989,7 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
@@ -3104,7 +3104,7 @@
       "hover_bg": "#2a2d38",
       "hover_fg": "#d8dee9",
       "id": "test:activity:dismiss:23",
-      "label": "×",
+      "label": "",
       "padding": {
         "bottom": 0,
         "left": 4,
@@ -3117,72 +3117,116 @@
       "button_label": true,
       "fg": "#81a1c1",
       "kind": 2,
-      "text": "×",
+      "text": "",
       "wrap": 2
     },
     {
-      "children": 12,
+      "children": 3,
       "height": 20,
-      "id": "test:auto:409",
+      "id": "test:activity:hints",
       "kind": 1,
       "scroll_x": true,
       "width": -1
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "children": 6,
+      "kind": 1
+    },
+    {
+      "fg": "#d8dee9",
       "kind": 2,
-      "text": "Enter",
+      "text": "Details ",
       "wrap": 2
     },
     {
-      "fg": "#81a1c1",
-      "kind": 2,
-      "text": " open   ",
-      "wrap": 2
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "fg": "#9297a2",
       "kind": 2,
       "text": "v",
       "wrap": 2
     },
     {
-      "fg": "#81a1c1",
+      "fg": "#d8dee9",
       "kind": 2,
-      "text": " details   ",
+      "text": "   Copy ",
       "wrap": 2
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
       "kind": 2,
       "text": "y",
       "wrap": 2
     },
     {
-      "fg": "#81a1c1",
+      "fg": "#d8dee9",
       "kind": 2,
-      "text": " copy   ",
+      "text": "   Dismiss ",
       "wrap": 2
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
       "kind": 2,
       "text": "d",
       "wrap": 2
     },
     {
+      "width": -1
+    },
+    {
+      "children": 4,
+      "kind": 1
+    },
+    {
       "fg": "#81a1c1",
       "kind": 2,
-      "text": " dismiss   ",
+      "text": "Search ",
       "wrap": 2
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
       "kind": 2,
       "text": "/",
       "wrap": 2
@@ -3190,20 +3234,24 @@
     {
       "fg": "#81a1c1",
       "kind": 2,
-      "text": " search   ",
+      "text": "   Views ",
       "wrap": 2
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
       "kind": 2,
       "text": "Tab",
-      "wrap": 2
-    },
-    {
-      "fg": "#81a1c1",
-      "kind": 2,
-      "text": " views   ",
       "wrap": 2
     }
   ],
@@ -3302,9 +3350,9 @@
       },
       "scroll": true,
       "scrollbar_id": "test:text-view:scrollbar:1",
-      "scrollbar_thumb_color": "#f7d794",
+      "scrollbar_thumb_color": "#636873",
       "scrollbar_thumb_size": 0.12345679012346,
-      "scrollbar_track_color": "#81a1c1",
+      "scrollbar_track_color": "#545964",
       "width": -1
     },
     {
@@ -3428,63 +3476,114 @@
       "wrap": 2
     },
     {
-      "children": 8,
+      "children": 3,
       "height": 20,
-      "id": "test:auto:30",
+      "id": "test:activity:hints",
       "kind": 1,
       "scroll_x": true,
       "width": -1
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "children": 6,
+      "kind": 1
+    },
+    {
+      "fg": "#d8dee9",
+      "kind": 2,
+      "text": "Scroll ",
+      "wrap": 2
+    },
+    {
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
       "kind": 2,
       "text": "↑/↓",
       "wrap": 2
     },
     {
-      "fg": "#81a1c1",
+      "fg": "#d8dee9",
       "kind": 2,
-      "text": " scroll   ",
+      "text": "   Page ",
       "wrap": 2
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
       "kind": 2,
       "text": "PgUp/PgDn",
       "wrap": 2
     },
     {
+      "fg": "#d8dee9",
+      "kind": 2,
+      "text": "   Copy ",
+      "wrap": 2
+    },
+    {
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
+    },
+    {
+      "fg": "#9297a2",
+      "kind": 2,
+      "text": "y/Ctrl+c",
+      "wrap": 2
+    },
+    {
+      "width": -1
+    },
+    {
+      "children": 2,
+      "kind": 1
+    },
+    {
       "fg": "#81a1c1",
       "kind": 2,
-      "text": " page   ",
+      "text": "Back ",
       "wrap": 2
     },
     {
-      "bold": true,
-      "fg": "#8fbcdf",
-      "kind": 2,
-      "text": "y/Ctrl-C",
-      "wrap": 2
+      "bg": "#2a2d38",
+      "children": 1,
+      "padding": {
+        "bottom": 0,
+        "left": 4,
+        "right": 4,
+        "top": 0
+      },
+      "radius": 3
     },
     {
-      "fg": "#81a1c1",
-      "kind": 2,
-      "text": " copy   ",
-      "wrap": 2
-    },
-    {
-      "bold": true,
-      "fg": "#8fbcdf",
+      "fg": "#9297a2",
       "kind": 2,
       "text": "Esc",
-      "wrap": 2
-    },
-    {
-      "fg": "#81a1c1",
-      "kind": 2,
-      "text": " back   ",
       "wrap": 2
     }
   ]

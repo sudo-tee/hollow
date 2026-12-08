@@ -110,6 +110,7 @@ function M.text(text, style, opts)
     style = style,
     wrap = opts and opts.wrap,
     text_align = opts and opts.text_align,
+    font = opts and opts.font,
   }
 end
 

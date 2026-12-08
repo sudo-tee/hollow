@@ -553,18 +553,7 @@ pub const Mux = struct {
                         pane.restore_split_horizontal = spec.direction == .horizontal;
                         _ = tab.setFloatingPaneBounds(pane, spec.x orelse pane.floating_x, spec.y orelse pane.floating_y, spec.width orelse pane.floating_width, spec.height orelse pane.floating_height);
                     } else {
-                        const was_floating = anchor.is_floating;
-                        if (anchor.is_floating and (if (tab.root_split) |root| layout.findPaneLeafNode(root, anchor) == null else true)) {
-                            try tab.splitFloatingSessionPane(anchor, pane, spec.direction, spec.ratio);
-                        } else {
-                            try tab.splitActivePane(pane, spec.direction, spec.ratio);
-                        }
-                        if (was_floating) {
-                            anchor.floating_x = 0.15;
-                            anchor.floating_y = 0.1;
-                            anchor.floating_width = 0.7;
-                            anchor.floating_height = 0.75;
-                        }
+                        try tab.splitPane(anchor, pane, spec.direction, spec.ratio);
                     }
                     if (spec.fullscreen and activate) _ = tab.setPaneMaximized(pane, true, false);
                     published = true;
@@ -683,7 +672,7 @@ pub const Mux = struct {
         return null;
     }
 
-    fn tabContainingPane(self: *Mux, needle: *Pane) ?*Tab {
+    pub fn tabContainingPane(self: *Mux, needle: *Pane) ?*Tab {
         for (self.workspaces.items) |ws| {
             for (ws.tabs.items) |tab| {
                 for (tab.panes.items) |pane| {
@@ -700,6 +689,7 @@ pub const Mux = struct {
                 for (tab.panes.items) |pane| {
                     if (pane.id != pane_id) continue;
                     if (pane.is_hidden) return false;
+                    if (pane.floating_minimized) _ = tab.setFloatingMinimized(pane, false);
                     self.active_workspace = ws;
                     ws.active_tab = tab;
                     tab.active_pane = pane;
@@ -721,7 +711,7 @@ pub const Mux = struct {
     }
 
     pub fn setActivePane(self: *Mux, pane: *Pane) void {
-        if (pane.is_hidden) return;
+        if (pane.is_hidden or pane.floating_minimized) return;
         if (self.paneDock(pane) != null) {
             if (self.dockIsShown(pane)) self.focused_dock = pane;
             return;
@@ -846,6 +836,8 @@ pub const Mux = struct {
             target.place(edge, pane, size) catch unreachable;
         }
         pane.is_floating = false;
+        pane.floating_minimized = false;
+        pane.floating_pill_position = null;
         pane.placed_edge = null;
         pane.is_hidden = false;
         if (self.dockIsShown(pane)) self.focused_dock = pane;
@@ -955,7 +947,7 @@ pub const Mux = struct {
     }
 
     pub fn togglePaneMaximized(self: *Mux, pane: *Pane, show_background: bool) bool {
-        if (pane.is_hidden) return false;
+        if (pane.is_hidden or pane.floating_minimized) return false;
         const tab = self.activeTab() orelse return false;
         if (!self.activeTabContainsPane(pane)) return false;
         _ = tab.togglePaneMaximized(pane, show_background);
@@ -966,6 +958,13 @@ pub const Mux = struct {
     pub fn paneIsMaximized(self: *Mux, pane: *Pane) bool {
         const tab = self.tabContainingPane(pane) orelse return false;
         return tab.isPaneMaximized(pane);
+    }
+
+    pub fn restorePaneLayout(self: *Mux, pane: *Pane) bool {
+        const tab = self.tabContainingPane(pane) orelse return false;
+        if (!tab.isPaneMaximized(pane)) return false;
+        _ = tab.setPaneMaximized(pane, false, false);
+        return true;
     }
 
     /// Does not detach or destroy the pane, PTY, or session transport.
@@ -984,7 +983,7 @@ pub const Mux = struct {
         const tab = self.activeTab() orelse return false;
         if (!self.activeTabContainsPane(pane)) return false;
         _ = tab.setPaneFloating(pane, floating);
-        if (floating) tab.active_pane = pane;
+        if (floating and !pane.floating_minimized) tab.active_pane = pane;
         return true;
     }
 
@@ -999,7 +998,7 @@ pub const Mux = struct {
         const tab = self.activeTab() orelse return false;
         if (!self.activeTabContainsPane(pane)) return false;
         const moved = tab.movePane(pane, direction, window_width, window_height, amount);
-        if (moved) tab.active_pane = pane;
+        if (moved and !pane.floating_minimized) tab.active_pane = pane;
         return moved;
     }
 
@@ -1366,9 +1365,6 @@ pub const Mux = struct {
     fn splitPaneWith(self: *Mux, source_pane: *Pane, new_pane: *Pane, direction: SplitDirection, ratio: f32, floating: bool) !void {
         if (self.activeWorkspace()) |ws| if (ws.session_controller != null) return error.UnsupportedSessionMutation;
         const tab = self.activeTab() orelse return error.NoActiveTab;
-        if (!floating and source_pane.is_floating) {
-            if (!tab.setPaneFloatingWithFocus(source_pane, false, false)) return error.ActivePaneMissingFromLayout;
-        }
         if (floating) {
             try tab.appendPane(new_pane);
             _ = tab.setPaneFloating(new_pane, true);
@@ -1467,7 +1463,8 @@ pub const Mux = struct {
 
         var layout_buf: [MAX_LAYOUT_LEAVES]LayoutLeaf = undefined;
         const leaves = tab.computeLayout(window_width, window_height, &layout_buf);
-        const target_subtree = (if (leaves.len < 2) null else layout.findFocusTargetSubtree(tab.root_split orelse return, current, direction)) orelse {
+        const root = tab.floatingSplitRoot(current) orelse tab.root_split orelse return;
+        const target_subtree = (if (leaves.len < 2) null else layout.findFocusTargetSubtree(root, current, direction)) orelse {
             self.focusDockAtEdge(edge);
             return;
         };
@@ -1632,6 +1629,8 @@ pub const Mux = struct {
             target.splitEdge(pane, direction, ratio, false) catch return false;
             source.detachPane(pane);
             pane.is_floating = false;
+            pane.floating_minimized = false;
+            pane.floating_pill_position = null;
             pane.is_hidden = false;
             if (source.panes.items.len == 0) {
                 ws.detachTab(source);

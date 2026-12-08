@@ -73,9 +73,24 @@ pub fn luaTogglePaneMaximizedCallback(app_ptr: *anyopaque, pane_id: usize, show_
     _ = app.enqueueMouse(.{ .toggle_pane_maximized = .{ .pane_id = pane_id, .show_background = show_background } });
 }
 
+pub fn luaRestorePaneLayoutCallback(app_ptr: *anyopaque, pane_id: usize) void {
+    const app: *App = @ptrCast(@alignCast(app_ptr));
+    _ = app.enqueueMouse(.{ .restore_pane_layout = pane_id });
+}
+
 pub fn luaSetPaneVisibleCallback(app_ptr: *anyopaque, pane_id: usize, visible: bool) void {
     const app: *App = @ptrCast(@alignCast(app_ptr));
     _ = app.enqueueMouse(.{ .set_pane_visible = .{ .pane_id = pane_id, .visible = visible } });
+}
+
+pub fn luaSetPaneMinimizedCallback(app_ptr: *anyopaque, pane_id: usize, minimized: bool) void {
+    const app: *App = @ptrCast(@alignCast(app_ptr));
+    _ = app.enqueueMouse(.{ .set_pane_minimized = .{ .pane_id = pane_id, .minimized = minimized } });
+}
+
+pub fn luaTogglePaneMinimizedCallback(app_ptr: *anyopaque) void {
+    const app: *App = @ptrCast(@alignCast(app_ptr));
+    _ = app.enqueueMouse(.toggle_pane_minimized);
 }
 
 pub fn luaDockPaneCallback(app_ptr: *anyopaque, pane_id: usize, edge: []const u8, scope: []const u8, ratio: f32) void {
@@ -110,7 +125,7 @@ pub fn luaGetDockPaneIdAtCallback(app_ptr: *anyopaque, index: usize) usize {
     return 0;
 }
 
-pub fn luaSetPaneFloatingCallback(app_ptr: *anyopaque, pane_id: usize, floating: bool) void {
+pub fn luaSetPaneFloatingCallback(app_ptr: *anyopaque, pane_id: usize, floating: ?bool) void {
     const app: *App = @ptrCast(@alignCast(app_ptr));
     _ = app.enqueueMouse(.{ .set_pane_floating = .{ .pane_id = pane_id, .floating = floating } });
 }
@@ -323,10 +338,10 @@ pub fn luaSwitchWorkspaceCallback(app_ptr: *anyopaque, index: usize) void {
     _ = app.enqueueMouse(.{ .switch_workspace = index });
 }
 
-pub fn luaSetWorkspaceNameCallback(app_ptr: *anyopaque, name: []const u8) void {
+pub fn luaSetWorkspaceNameCallback(app_ptr: *anyopaque, name: []const u8, workspace_id: ?usize) void {
     const app: *App = @ptrCast(@alignCast(app_ptr));
     const owned = app.allocator.dupe(u8, name) catch return;
-    var event: input.PendingInputEvent = .{ .set_workspace_name = owned };
+    var event: input.PendingInputEvent = .{ .set_workspace_name = .{ .name = owned, .workspace_id = workspace_id } };
     if (!app.enqueueMouse(event)) input.deinitPendingInputEvent(app.allocator, &event);
 }
 
@@ -576,14 +591,14 @@ pub fn luaPaneExistsCallback(app_ptr: *anyopaque, pane_id: usize) bool {
 
 pub fn luaSwitchTabByIdCallback(app_ptr: *anyopaque, tab_id: usize) bool {
     const app: *App = @ptrCast(@alignCast(app_ptr));
-    const index = mux_ops.tabIndexById(app, tab_id) orelse return false;
-    return app.enqueueMouse(.{ .switch_tab = index });
+    if (mux_ops.tabIndexById(app, tab_id) == null) return false;
+    return app.enqueueMouse(.{ .switch_tab_by_id = tab_id });
 }
 
 pub fn luaCloseTabByIdCallback(app_ptr: *anyopaque, tab_id: usize) bool {
     const app: *App = @ptrCast(@alignCast(app_ptr));
-    const index = mux_ops.tabIndexById(app, tab_id) orelse return false;
-    return app.enqueueMouse(.{ .close_tab_at = index });
+    if (mux_ops.tabIndexById(app, tab_id) == null) return false;
+    return app.enqueueMouse(.{ .close_tab_by_id = tab_id });
 }
 
 pub fn luaSetTabTitleByIdCallback(app_ptr: *anyopaque, tab_id: usize, title: []const u8) bool {
@@ -729,6 +744,11 @@ pub fn luaRequestRedrawCallback(app_ptr: *anyopaque) void {
     app.requestRedraw();
 }
 
+pub fn luaPlayActivitySoundCallback(app_ptr: *anyopaque, cue: @import("audio_cues_windows.zig").Cue, sound_path: ?[]const u8) void {
+    const app: *App = @ptrCast(@alignCast(app_ptr));
+    app.playAudioCue(cue, sound_path);
+}
+
 pub fn luaRequestWindowMinimizeCallback(app_ptr: *anyopaque) void {
     const app: *App = @ptrCast(@alignCast(app_ptr));
     app.pending_window_minimize = true;
@@ -737,6 +757,11 @@ pub fn luaRequestWindowMinimizeCallback(app_ptr: *anyopaque) void {
 pub fn luaRequestWindowToggleMaximizeCallback(app_ptr: *anyopaque) void {
     const app: *App = @ptrCast(@alignCast(app_ptr));
     app.pending_window_toggle_maximize = true;
+}
+
+pub fn luaWindowIsMaximizedCallback(app_ptr: *anyopaque) bool {
+    const app: *App = @ptrCast(@alignCast(app_ptr));
+    return app.window_maximized;
 }
 
 pub fn luaRequestWindowCloseCallback(app_ptr: *anyopaque) void {
@@ -906,6 +931,15 @@ pub fn luaTerminalFindCallback(app_ptr: *anyopaque, pane_id: usize, session: usi
     if (app.enqueueMouse(event)) return true;
     input.deinitPendingInputEvent(app.allocator, &event);
     return false;
+}
+
+pub fn luaSelectMinimizedPaneCallback(app_ptr: *anyopaque) void {
+    const app: *App = @ptrCast(@alignCast(app_ptr));
+    const mux = if (app.mux) |*value| value else return;
+    const tab = mux.activeTab() orelse return;
+    const pill = tab.latestFloatingPill() orelse return;
+    app.floating_pill_selection = .{ .tab_id = tab.id, .pane_id = pill.id };
+    app.requestRedraw();
 }
 
 pub fn luaQuickSelectStartCallback(app_ptr: *anyopaque, action: []const u8) void {

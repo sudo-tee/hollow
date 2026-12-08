@@ -10,6 +10,75 @@ describe("context menus", function()
     ctx = { width = 300, height = 68, cell_w = 10, cell_h = 20 }
   end)
 
+  it("opens a submenu after hovering, canceling when the pointer leaves first", function()
+    local tick
+    env.host_api.defer = function(callback)
+      tick = callback
+    end
+    local stack = require("hollow.state").get().ui.overlay_stack
+    ui.menu({
+      anchor = { x = 30, y = 30 },
+      items = {
+        { label = "Dock", submenu = { { label = "Left", action = function() end } } },
+        { label = "Other", action = function() end },
+      },
+    })
+    ui._layout_prepare(800, 300, 10, 20)
+    local prefix = stack[1]._layout_surface.namespace .. "row-"
+    local function hover(id)
+      env.hollow._emit_builtin_event("overlay:menu_hover", { index = 1, id = id })
+    end
+
+    hover(prefix .. "1")
+    assert.equals(1, ui.overlay.depth())
+    hover("")
+    env.recorded.now_ms = env.recorded.now_ms + 200
+    tick()
+    assert.equals(1, ui.overlay.depth())
+
+    hover(prefix .. "1")
+    env.recorded.now_ms = env.recorded.now_ms + 200
+    tick()
+    assert.equals(2, ui.overlay.depth())
+    hover("") -- Pointer crossed from the parent into the child.
+    assert.equals(2, ui.overlay.depth())
+    hover(prefix .. "2")
+    env.recorded.now_ms = env.recorded.now_ms + 200
+    tick()
+    assert.equals(1, ui.overlay.depth())
+  end)
+
+  it("closes the right-clicked tab without focusing it", function()
+    local h = env.hollow
+    env.host_api.get_tab_index_by_id = function(id)
+      return id == 202 and 1 or 0
+    end
+    h._emit_builtin_event("topbar:context_menu", {
+      id = "",
+      tab_id = 202,
+      bounds = { x = 50, y = 0, width = 120, height = 25 },
+    })
+    ui._layout_prepare(800, 300, 10, 20)
+    local root = require("hollow.state").get().ui.overlay_stack[1]._layout_surface
+    ui.dispatch_widget_event("overlay:click", { index = 1, id = root.namespace .. "row-5" })
+    assert.equals(202, env.recorded.close_tab_by_id)
+    assert.is_nil(env.recorded.switch_tab_by_id)
+  end)
+
+  it("opens the workspace menu from the rendered workspace label", function()
+    local h = env.hollow
+    ui.topbar.configure({})
+    local workspace = ui._topbar_state().items[1]
+    h._emit_builtin_event("topbar:context_menu", {
+      id = workspace.id,
+      bounds = { x = 0, y = 0, width = 50, height = 25 },
+    })
+    ui._layout_prepare(800, 300, 10, 20)
+    local root = require("hollow.state").get().ui.overlay_stack[1]._layout_surface
+    ui.dispatch_widget_event("overlay:click", { index = 1, id = root.namespace .. "row-5" })
+    assert.equals(41, env.recorded.close_workspace)
+  end)
+
   it(
     "opens a cascade, returns without dismissal, and closes both levels before dispatch",
     function()
@@ -285,6 +354,8 @@ describe("context menus", function()
       assert.not_equals(palette.muted, nodes[5].fg)
       assert.equals(palette.fg, nodes[9].fg)
       assert.is_nil(nodes[2].hover_bg)
+      assert.not_equals(palette.hover_bg, nodes[6].hover_bg)
+      assert.is_string(nodes[6].hover_bg)
       assert.is_true(nodes[6].clickable)
     end
   )
@@ -394,6 +465,27 @@ describe("context menus", function()
     present = false
     ui.dispatch_widget_event("overlay:outside")
     assert.equals(1, copies)
+  end)
+
+  it("uses the matching chrome-close glyph for the terminal pane menu close action", function()
+    local h = env.hollow
+    local captured
+    local orig_menu = ui.menu
+    ui.menu = function(spec)
+      captured = spec
+    end
+    local host = {
+      menu_query = function(_, action)
+        return (action == "target" or action == "close") and 1 or nil
+      end,
+      menu_action = function() end,
+    }
+    h.config.set({ terminal_menu_items = { "close" } })
+    require("hollow.ui.widgets.terminal_menu").open(h, host, { pane_id = 7, x = 30, y = 30 })
+    ui.menu = orig_menu
+    assert.is_not_nil(captured)
+    assert.equals("Close Pane", captured.items[1].label)
+    assert.equals("", captured.items[1].icon)
   end)
 
   it("does nothing for zero domains, opens one directly, and lists multiple", function()

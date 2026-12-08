@@ -520,6 +520,7 @@ fn errorCode(err: anyerror) []const u8 {
 
 test {
     _ = pty;
+    _ = @import("kitty_file.zig");
     _ = mux;
     _ = @import("session_vt.zig");
     _ = @import("session_test.zig");

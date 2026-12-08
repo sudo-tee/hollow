@@ -25,7 +25,7 @@ typedef struct HollowClayNode {
     // When set, replaces border_size entirely (including explicit zero sides).
     Clay_BorderWidth border_width;
     bool border_width_set;
-    bool bold, scroll, scroll_x, clickable, reveal_start, list_item, measure;
+    bool bold, mono, scroll, scroll_x, clickable, reveal_start, list_item, measure;
     bool text_cursor; // Hovering shows the text (I-beam) cursor; for focusable inputs.
     bool caret, caret_focused; // Both shapes follow cursor rounding; only focused carets drive shaders.
     bool button_label;
@@ -37,6 +37,18 @@ typedef struct HollowClayNode {
     int align_y; // Child alignment: 0 start, 1 center, 2 end.
     float value;
 } HollowClayNode;
+
+typedef struct HollowClayTextMetrics {
+    float width;
+    float height;
+} HollowClayTextMetrics;
+
+typedef HollowClayTextMetrics (*HollowClayMeasureTextFn)(
+    const char *chars,
+    int32_t length,
+    bool bold,
+    bool mono,
+    void *user_data);
 
 typedef struct HollowClayFrame {
     bool enabled;
@@ -70,6 +82,8 @@ void hollow_clay_set_debug(HollowClay *surface, bool enabled);
 void hollow_clay_set_pointer_down(HollowClay *surface, bool down);
 // Paint-only feedback. Pass -1 for no pressed node.
 void hollow_clay_set_pressed(HollowClay *surface, int index, Clay_Color ink);
+void hollow_clay_set_measure_text(HollowClay *surface,
+    HollowClayMeasureTextFn fn, void *user_data, uint32_t font_generation);
 Clay_ElementData hollow_clay_bounds(HollowClay *surface, HollowClayNode *nodes, int index);
 Clay_ElementData hollow_clay_visible_bounds(HollowClay *surface, HollowClayNode *nodes, int count, int index);
 

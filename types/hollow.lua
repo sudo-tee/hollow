@@ -128,6 +128,7 @@
 ---@field parts? HollowUiPaintParts Native component paint defaults, separate from geometry.
 ---@field styles? HollowUiThemeStyles Built-in component slot overrides, e.g. `{ select = { label = { fg = "title" } } }`.
 ---@field button_emphasis_bg? HollowColor Default dialog-button emphasis, derived after widget overrides.
+---@field kbd_fg? HollowColor Default keycap foreground, blended toward the chip background.
 ---@field panel_bg? HollowColor
 ---@field panel_border? HollowColor
 ---@field divider? HollowColor
@@ -302,7 +303,7 @@
 ---| "input_bg"|"input_fg"|"cursor_bg"|"cursor_fg"
 ---| "selected_bg"|"selected_fg"|"selected_detail_bg"|"selected_muted"
 ---| "selection_bg"|"selection_fg"|"hover_bg"|"hover_fg"
----| "primary_bg"|"primary_fg"|"destructive_bg"|"destructive_fg"|"button_emphasis_bg"
+---| "primary_bg"|"primary_fg"|"destructive_bg"|"destructive_fg"|"button_emphasis_bg"|"kbd_fg"
 ---| "notify_fg"|"notify_levels.info"|"notify_levels.warn"|"notify_levels.error"|"notify_levels.success"
 ---| "counter"|"empty"|"scrollbar_track"|"scrollbar_thumb"
 ---| "bar_bg"|"bar_fg"|"status_bg"|"status_fg"|"tab_bar_bg"
@@ -391,6 +392,17 @@
 ---@field has fun(family: string, style?: string): boolean
 ---@field pick fun(candidates: string[], style?: string): string|nil
 
+---@class HollowUiFontConfig
+---@field size? number Dedicated UI font size in points (stays fixed across terminal zoom; omitted tracks `fonts.size`).
+---@field line_height? number UI line height multiplier (defaults to `1.0` when a distinct UI font is set).
+---@field embolden? number Synthetic weight boost for UI glyphs.
+---@field regular_embolden? number
+---@field bold_embolden? number
+---@field family? string Installed font family name for UI chrome.
+---@field regular? string Path or family name for the regular UI face.
+---@field bold? string Path or family name for the bold UI face.
+---@field fallbacks? string[] Extra fallback font paths or family names for UI text.
+
 ---@class HollowFontsConfig
 ---@field size number
 ---@field line_height? number
@@ -410,6 +422,7 @@
 ---@field italic? string
 ---@field bold_italic? string
 ---@field fallbacks? string[]
+---@field ui? HollowUiFontConfig|string|false Dedicated GUI font configuration (family string, table, or `false` to inherit the terminal font).
 
 ---@class HollowCursorTrailConfig
 ---@field decay? integer
@@ -435,6 +448,17 @@
 ---@field dim_opacity? number
 
 ---@alias HollowDockHeaderItem "hide"|"undock"|"title"|"scope"|"edge"
+
+---@class HollowFloatingPaneConfig
+---@field border_radius? number Corner radius in pixels (0–64, default 8; 0 makes square corners)
+---@field shadow_size? number Shadow spread in pixels (0–64, default 16; 0 hides the shadow)
+---@field shadow_opacity? number Shadow opacity (0–1, default 0.45; 0 hides the shadow)
+---@field pills? HollowFloatingPillConfig Automatic placement for minimized frames.
+
+---@class HollowFloatingPillConfig
+---@field anchor? "bottom_right"|"bottom_left"|"top_right"|"top_left" Default: "bottom_right".
+---@field flow? "horizontal"|"vertical" Default: "horizontal".
+---@field gap? number Gap between pills and inset from the tab edges (0–64, default 10).
 
 ---@class HollowDockHeaderConfig
 ---@field enabled? boolean Reserve a title strip above docked panes (default true)
@@ -545,6 +569,7 @@
 ---@field paste_protection? boolean Ask before pastes that could run commands, e.g. multiline text without bracketed paste (default true)
 ---@field terminal_menu? boolean Enable terminal context menus (default true)
 ---@field terminal_menu_items? (HollowTerminalMenuID|HollowTerminalMenuCallback)[] Replace the default terminal menu
+---@field pane_controls? boolean|(HollowPaneControlID|HollowPaneControlButton)[] Enable defaults, disable, or replace the top-edge pane buttons
 ---@field hide_mouse_cursor_when_typing? boolean
 ---@field max_fps? integer
 ---@field command_timing? boolean
@@ -580,7 +605,9 @@
 ---@field quick_select? HollowQuickSelectConfig
 ---@field cursor? HollowCursorConfig
 ---@field unfocused_pane? HollowUnfocusedPaneConfig
+---@field floating_pane? HollowFloatingPaneConfig
 ---@field dock_header? HollowDockHeaderConfig|boolean Dock title strip; false hides it
+---@field bell? HollowBellConfig
 ---@field background? HollowBackgroundConfig
 ---@field widget_backdrop? HollowWidgetBackdropConfig
 ---@field custom_shader? string|string[]|false Ghostty-compatible post-process GLSL shaders, applied in order (max 8)
@@ -595,6 +622,14 @@
 ---@class HollowWorkspaceConfig
 ---@field auto_bootstrap? "always"|"never"
 ---@field default_layout? string
+
+---@class HollowBellConfig
+---@field visual? boolean
+---@field audible? boolean Play a sound on Windows for terminal BEL; defaults to false.
+---@field sound_path? string|false WAV path on Windows; false restores the bundled sound.
+---@field visual_duration_ms? integer
+---@field visual_color? string
+---@field visual_alpha? integer
 
 ---@class HollowDomainPtyConfig
 ---@field mode? "dedicated"|"mux" Dedicated by default; mux shares a connector across matching live panes
@@ -642,7 +677,7 @@
 ---@field kind "terminal"|"lua" Content kind; terminal-only operations reject Lua panes.
 ---@field module? string Registered Lua factory name, absent on anonymous Lua panes.
 ---@field args? HollowUiPaneArgs Creation-time JSON args, not live Lua state.
----@field floating_bounds? HollowFloatingPaneBounds Current normalized bounds for floating Lua panes.
+---@field floating_bounds? HollowFloatingPaneBounds Current normalized bounds for floating panes.
 ---@field pid integer
 ---@field domain? string
 ---@field direction? "horizontal"|"vertical"
@@ -653,6 +688,7 @@
 ---@field is_focused boolean
 ---@field is_floating boolean
 ---@field is_hidden boolean True when excluded from layout and focus; PTY continues running.
+---@field is_minimized boolean True when the floating frame is shown as a pill.
 ---@field edge? "left"|"right"|"top"|"bottom" Window edge the pane is still docked to, when created with `split_pane({ edge = ... })`.
 ---@field dock? HollowPaneDock Window dock holding the pane; docked panes are in no tab.
 ---@field is_maximized boolean
@@ -789,6 +825,8 @@
 ---@field command_mode? "send"|"spawn"
 ---@field close_on_exit? boolean
 ---@field floating? boolean
+---@field minimized? boolean Start as a minimized floating pane; implies `floating`.
+---@field split_from? integer One-based index of an earlier floating pane in the same tab to split within its frame.
 ---@field fullscreen? boolean
 ---@field hidden? boolean Created normally, then hidden once the tab is built (PTY keeps running).
 ---@field x? number
@@ -964,12 +1002,22 @@
 ---@field shifted boolean
 ---@field bounds? HollowUiMenuAnchor Rendered bounds in window pixels, when available
 
----@alias HollowTerminalMenuID "copy"|"paste"|"split_right"|"split_down"|"float"|"hide"|"zoom"|"dock"|"move"|"close"|"separator"
+---@alias HollowTerminalMenuID "copy"|"paste"|"split_right"|"split_down"|"float"|"minimize"|"hide"|"zoom"|"dock"|"move"|"close"|"separator"
 
 ---@class HollowTerminalMenuCallback
 ---@field label string
 ---@field icon? string Optional leading glyph
 ---@field action fun(pane: HollowPane)
+
+---@alias HollowPaneControlID "split_right"|"split_down"|"float"|"minimize"|"zoom"|"close"|"copy"|"paste"|"hide"
+
+---@class HollowPaneControlButton
+---@field action HollowPaneControlID|fun(pane: HollowPane)
+---@field label? string Tooltip label (required for callbacks)
+---@field icon? string Button glyph (required for callbacks)
+---@field alternate_label? string Tooltip label when a Float or Zoom button is active
+---@field alternate_icon? string Button glyph when a Float or Zoom button is active
+---@field shortcut_action? string Action whose current shortcut appears in the tooltip; empty hides the hint
 
 ---@class HollowUiMenuAnchor
 ---@field x number
@@ -1029,6 +1077,7 @@
 ---@field _type "bar_custom"
 ---@field id? string
 ---@field style? HollowUiNodeStyle
+---@field window_action? "maximize"
 ---@field render fun(ctx: HollowWidgetCtx): HollowUiFormattedValue
 ---@field on_click? fun(e: { id: string, mods: HollowKeyMods, shifted: boolean })
 ---@field on_mouse_enter? fun(e: { id: string, mods: HollowKeyMods, shifted: boolean })
@@ -1036,6 +1085,7 @@
 ---@class HollowUiBarCustomOptions
 ---@field id? string
 ---@field style? HollowUiNodeStyle
+---@field window_action? "maximize" Mark a top-bar button as the native window maximize control (enables Windows 11 Snap Layouts when `window_titlebar_show = false`).
 ---@field render fun(ctx:HollowWidgetCtx):HollowUiFormattedValue|HollowUiSegment|HollowUiNodeStyle|nil
 ---@field on_click? fun(payload:HollowUiNodeEventPayload)
 ---@field on_mouse_enter? fun(payload:HollowUiNodeEventPayload)
@@ -1160,6 +1210,9 @@
 ---@class HollowUiTopbarNewTabOptions: HollowUiTopbarButtonOptions
 ---@field shifted_text? string
 
+---@class HollowUiTopbarMaximizeOptions: HollowUiTopbarButtonOptions
+---@field restore_text? string Replacement icon or text shown while the window is maximized.
+
 ---@class HollowUiTopbarConfigureOptions
 ---@field height? integer
 ---@field style? HollowUiNodeStyle|HollowHexColor
@@ -1171,7 +1224,7 @@
 ---@field split_right? boolean|HollowUiTopbarButtonOptions Split the active pane side by side. Enabled in the shipped config.
 ---@field split_down? boolean|HollowUiTopbarButtonOptions Split the active pane top to bottom. Enabled in the shipped config.
 ---@field minimize? boolean|HollowUiTopbarButtonOptions Minimize the window. Off by default.
----@field maximize? boolean|HollowUiTopbarButtonOptions Toggle window maximization. Off by default.
+---@field maximize? boolean|HollowUiTopbarMaximizeOptions Toggle window maximization. Off by default.
 ---@field close? boolean|HollowUiTopbarButtonOptions Close the window. Off by default.
 ---@field cwd? false|HollowUiTopbarCwdOptions
 ---@field key_legend? false|HollowUiBarKeyLegendOptions
@@ -1221,6 +1274,8 @@
 ---@class HollowUiInputOptions
 ---@field prompt? string
 ---@field default? string
+---@field placeholder? string Hint shown when the input is empty.
+---@field confirm_label? string Show Cancel and a primary button with this label.
 ---@field backdrop? HollowOverlayBackdropValue
 ---@field width? integer
 ---@field height? integer
@@ -1238,7 +1293,9 @@
 ---@field name string
 ---@field fn fun(item: any)
 ---@field key? string
----@field desc? string
+---@field desc? string|fun(item: any|nil): string
+---@field when? fun(item: any|nil): boolean Show and enable this action only when the selected item matches.
+---@field scope? "row" Marks an action that targets the selected row; its hint renders apart from global hints.
 
 ---@class HollowUiConfirmButton
 ---@field text string
@@ -1953,6 +2010,11 @@ function term.set_pane_floating(pane_id, floating) end
 ---@param visible boolean
 function term.set_pane_visible(pane_id, visible) end
 
+---Minimize a floating pane's frame to a pill, or restore it.
+---@param pane_id integer
+---@param minimized boolean
+function term.set_pane_minimized(pane_id, minimized) end
+
 ---Move a pane into a window-edge dock that stays visible across tab switches.
 ---A tab's last pane and occupied dock slots are refused; docked panes may be re-docked.
 ---@param pane_id integer
@@ -1998,7 +2060,8 @@ function term.focus_pane_by_id(pane_id) end
 function term.resize_pane(axis_or_direction, delta) end
 
 ---@param name string
-function term.set_workspace_name(name) end
+---@param workspace_id? integer Stable ID of an open workspace; defaults to the active workspace.
+function term.set_workspace_name(name, workspace_id) end
 
 ---@param cwd string
 function term.set_workspace_default_cwd(cwd) end
@@ -2484,7 +2547,7 @@ function mux_navigator.close() end
 ---@field cwd? string
 
 ---@class HollowActivityNamespace
----@field setup fun(opts?: HollowActivityOptions) Replace all shell-command rules; omitted lists reset to empty. Explicit program status is unaffected.
+---@field setup fun(opts?: HollowActivityOptions) Replace Activity Center options. Omitted options reset to defaults.
 ---@field list fun(opts?: { view?: HollowActivityView|"running", pane_id?: integer, workspace?: string, activity_kind?: "notification"|"bell"|"program", level?: HollowNotifyLevel }): HollowActivityEntry[] Retained events newest first; isolated snapshots with exact-match filters. Never acknowledges entries.
 ---@field running fun(): HollowActivityEntry[] Live working/blocked programs and shell-integrated commands.
 ---@field summary fun(): { count: integer, level?: HollowNotifyLevel } Pending entries only; never running tasks.
@@ -2492,7 +2555,12 @@ function mux_navigator.close() end
 ---@field dismiss_all fun()
 ---@field clear_history fun() Remove acknowledged history, preserving pending entries.
 
+---@alias HollowActivitySoundCue "notification"|"done"|"error"|"question"|"blocked"
+
 ---@class HollowActivityOptions
+---@field audible? boolean Play a sound on Windows for new notification and program-status inbox entries; defaults to false.
+---@field sound_path? string Fallback WAV path for all Activity Center cues.
+---@field sound_paths? table<HollowActivitySoundCue, string> Per-cue WAV paths, taking precedence over `sound_path`.
 ---@field tasks? string[] Lua patterns matching full shell command text to promote into Tasks.
 ---@field commands? string[] Lua patterns forcing Commands, overriding tasks.
 ---@field ignore? string[] Lua patterns hiding shell commands from live listings and task badges, overriding both lists.
@@ -2683,6 +2751,7 @@ local workspace = {}
 ---@class HollowUiLayoutTextOptions
 ---@field wrap? 'words'|'newlines'|'none'
 ---@field text_align? 'left'|'center'|'right'|0|1|2
+---@field font? 'ui'|'mono' Font family role; defaults to `'ui'`, set `'mono'` to use the terminal monospace font.
 
 ---@class HollowUiLayoutNode: HollowUiLayoutOptions, HollowUiLayoutTextOptions
 ---@field kind integer
@@ -2748,6 +2817,7 @@ local workspace = {}
 ---@field boxed? boolean Defaults to true.
 ---@field focusable? boolean Tab and clicks focus the field; defaults to true.
 ---@field focused? boolean Caret look: solid when true, hollow when false. Defaults to solid only while a focusable field has keyboard focus in a focused surface.
+---@field font? 'ui'|'mono' Font family role for input text; defaults to `'ui'`.
 
 ---@class HollowUiTabComponentItem
 ---@field id string
@@ -2922,8 +2992,10 @@ local workspace = {}
 ---@field metrics? table<string, { width: number, height: number }> Latest measured overlay viewport dimensions by local ID. Read-only; changes invalidate the surface.
 ---@field width? number Host window width in pixels.
 ---@field height? number Host window height in pixels.
----@field cell_w? number Existing renderer cell width.
----@field cell_h? number Existing renderer cell height.
+---@field cell_w? number UI font cell width (1ch).
+---@field cell_h? number UI font line height.
+---@field mono_cell_w? number Terminal monospace cell width.
+---@field mono_cell_h? number Terminal monospace line height.
 ---@field focus_id? string Local ID of the keyboard-focused control, if any.
 
 ---@class HollowUiLayoutSurfaceOptions
@@ -3486,7 +3558,7 @@ function plugins.sync() end
 ---@field next_workspace fun()
 ---@field prev_workspace fun()
 ---@field switch_workspace fun(index: integer)
----@field set_workspace_name fun(name: string)
+---@field set_workspace_name fun(name: string, workspace_id?: integer)
 ---@field set_workspace_default_cwd fun(cwd: string)
 ---@field get_workspace_name fun(index: integer): string
 ---@field get_workspace_session_id fun(index: integer): string|nil
@@ -3504,6 +3576,7 @@ function plugins.sync() end
 ---@field respawn_pane fun(pane_id?: integer): boolean, string?
 ---@field set_tab_title_by_id fun(tab_id: integer, title: string): boolean
 ---@field bell_pane fun(pane_id: integer): boolean
+---@field play_activity_sound? fun(cue: HollowActivitySoundCue, sound_path?: string)
 ---@field send_text_to_pane fun(pane_id: integer, text: string): boolean
 ---@field get_pane_domain fun(pane_id: integer): string
 ---@field get_pane_split_direction fun(pane_id: integer): "horizontal"|"vertical"|nil
@@ -3525,6 +3598,7 @@ function plugins.sync() end
 ---@field get_pane_height fun(pane_id: integer): integer
 ---@field pane_is_floating fun(pane_id: integer): boolean
 ---@field pane_is_maximized fun(pane_id: integer): boolean
+---@field window_is_maximized fun(): boolean
 ---@field pane_has_bell fun(pane_id: integer): boolean
 ---@field get_tab_pane_count fun(tab_id: integer): integer
 ---@field get_tab_pane_id_at fun(tab_id: integer, index: integer): integer
@@ -3555,6 +3629,7 @@ function plugins.sync() end
 ---@field on_file_drop fun(handler: HollowFileDropHandler|nil)
 ---@field split_pane fun(opts_or_direction: HollowSplitPaneOpts|string, ratio?: number, domain?: string)
 ---@field toggle_pane_maximized fun(pane_id?: integer, show_background?: boolean)
+---@field toggle_pane_minimized fun()
 ---@field set_pane_floating fun(pane_id?: integer, floating?: boolean)
 ---@field set_floating_pane_bounds fun(pane_id?: integer, x?: number, y?: number, width?: number, height?: number)
 ---@field move_pane fun(pane_id?: integer, direction: string, amount?: number)
@@ -3583,6 +3658,7 @@ function plugins.sync() end
 ---@field copy_mode_search_next fun()
 ---@field copy_mode_search_prev fun()
 ---@field quick_select_start fun(action: "open"|"copy")
+---@field select_minimized_pane fun()
 ---@field quick_select_handlers fun(match_handler:fun(row_text:string):table[], action_handler:fun(kind:string, pattern_index:integer, text:string, fallback:string):string)
 ---@field link_route_handler fun(handler:fun(request:table):any)
 ---@field platform HollowPlatformInfo

@@ -67,7 +67,7 @@ function Surface:snapshot(ctx)
   if self.palette_generation ~= palette_generation then
     self.dirty = true
   end
-  for _, key in ipairs({ "width", "height", "cell_w", "cell_h" }) do
+  for _, key in ipairs({ "width", "height", "cell_w", "cell_h", "mono_cell_w", "mono_cell_h" }) do
     if old[key] ~= ctx[key] then
       self.dirty = true
     end
@@ -108,6 +108,8 @@ function Surface:snapshot(ctx)
         height = ctx.height,
         cell_w = ctx.cell_w,
         cell_h = ctx.cell_h,
+        mono_cell_w = ctx.mono_cell_w,
+        mono_cell_h = ctx.mono_cell_h,
       }, self.invalidation_revision ~= invalidation_revision
     self.palette_generation = palette_generation
   end
@@ -336,8 +338,10 @@ end
 ---@param height number
 ---@param cell_w number
 ---@param cell_h number
+---@param mono_cell_w? number
+---@param mono_cell_h? number
 ---@return boolean
-function ui._layout_prepare_overlay(index, width, height, cell_w, cell_h)
+function ui._layout_prepare_overlay(index, width, height, cell_w, cell_h, mono_cell_w, mono_cell_h)
   local widget = require("hollow.state").get().ui.overlay_stack[index]
   if
     not widget
@@ -348,7 +352,14 @@ function ui._layout_prepare_overlay(index, width, height, cell_w, cell_h)
     publish(nil)
     return false
   end
-  local ctx = { width = width, height = height, cell_w = cell_w, cell_h = cell_h }
+  local ctx = {
+    width = width,
+    height = height,
+    cell_w = cell_w,
+    cell_h = cell_h,
+    mono_cell_w = mono_cell_w or cell_w,
+    mono_cell_h = mono_cell_h or cell_h,
+  }
   publish(widget._layout_surface, index, ctx)
   return true
 end
@@ -370,13 +381,22 @@ end
 ---@param height number
 ---@param cell_w number
 ---@param cell_h number
-function ui._layout_prepare(width, height, cell_w, cell_h)
+---@param mono_cell_w? number
+---@param mono_cell_h? number
+function ui._layout_prepare(width, height, cell_w, cell_h, mono_cell_w, mono_cell_h)
   if ui._expire_overlays then
     ui._expire_overlays()
   end
   local stack = require("hollow.state").get().ui.overlay_stack
   ui._layout_keyboard_owner = 0
-  local ctx = { width = width, height = height, cell_w = cell_w, cell_h = cell_h }
+  local ctx = {
+    width = width,
+    height = height,
+    cell_w = cell_w,
+    cell_h = cell_h,
+    mono_cell_w = mono_cell_w or cell_w,
+    mono_cell_h = mono_cell_h or cell_h,
+  }
   for _, widget in ipairs(stack) do
     local surface = widget._layout_surface
     widget._layout_snapshot = nil

@@ -6,6 +6,7 @@ local M = {}
 ---@field adjust_hex_color fun<F>(value:any, amount:number|string, fallback:F|nil): string|F|nil
 ---@field brighten_hex_color fun<F>(value:any, amount:number|string, fallback:F|nil): string|F|nil
 ---@field darken_hex_color fun<F>(value:any, amount:number|string, fallback:F|nil): string|F|nil
+---@field blend_hex_color fun<F>(foreground:any, background:any, weight:number, fallback:F|nil): string|F|nil
 ---@field contrast_hex_color fun<F>(value:any, amount:number|string, fallback:F|nil): string|F|nil
 ---@field hex_from_hsl fun(h:number, s:number, l:number): string
 ---@field hex_luminance fun(hex:string): number
@@ -52,6 +53,18 @@ function M.normalize_hex_color(value, fallback)
     return value
   end
   return fallback
+end
+
+function M.blend_hex_color(foreground, background, weight, fallback)
+  local fr, fg, fb = split_hex_channels(foreground)
+  local br, bg, bb = split_hex_channels(background)
+  if not fr or not br then
+    return fallback
+  end
+  local function blend(from, to)
+    return clamp_byte(from + (to - from) * weight)
+  end
+  return string.format("#%02x%02x%02x", blend(fr, br), blend(fg, bg), blend(fb, bb))
 end
 
 ---@generic F

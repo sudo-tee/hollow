@@ -235,6 +235,22 @@ local function serialize_workspace(surface, node, ctx, handlers)
 
   local segment = serialize_bar_value(surface, text, workspace_state.name, style)
   segment.kind = "segment"
+  if surface == "topbar" then
+    local function add_menu(id)
+      if not (handlers[id] and handlers[id]._on_context_menu) then
+        events.add_handlers(handlers, id, {
+          _on_context_menu = require("hollow.ui.widgets.bars.topbar").open_workspace_menu,
+        })
+      end
+    end
+    segment.id = segment.id or next_bar_auto_id()
+    add_menu(segment.id)
+    for _, span in ipairs(segment.segments) do
+      if span.id then
+        add_menu(span.id)
+      end
+    end
+  end
   return segment
 end
 
@@ -309,6 +325,9 @@ local function serialize_custom(surface, node, ctx, handlers)
     segment = serialize_bar_value(surface, rendered, "", node.style)
     segment.kind = "segment"
     segment.id = segment.id or node.id
+    if type(node.window_action) == "string" and node.window_action ~= "" then
+      segment.window_action = node.window_action
+    end
     -- Rendered content may own the segment id (e.g. an auto id for hover);
     -- the custom node's handlers still apply where the content has none.
     if segment.id ~= node.id and handlers[node.id] then

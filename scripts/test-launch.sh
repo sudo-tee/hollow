@@ -46,6 +46,7 @@ chmod +x "$TEST_DIR/bin/"* "$REPO/zig-out/bin/hollow.exe"
 export PATH="$TEST_DIR/bin:$PATH"
 printf 'native\n' > "$REPO/zig-out/bin/hollow-native.exe"
 printf 'cli\n' > "$REPO/zig-out/bin/hollow-cli.exe"
+printf 'lua dll\n' > "$REPO/zig-out/bin/lua.dll"
 printf 'symbols\n' > "$REPO/zig-out/bin/hollow.pdb"
 printf 'native symbols\n' > "$REPO/zig-out/bin/hollow-native.pdb"
 printf 'lua\n' > "$REPO/src/lua/init.lua"
@@ -100,7 +101,7 @@ grep -Fxq "run $REPO/zig-out/bin/hollow.exe hello world" "$TEST_LOG"
 # Installation remains possible without building or running.
 : > "$TEST_LOG"
 bash "$REPO/launch.sh" --install --no-build --build-only
-for name in hollow.exe hollow-native.exe hollow-cli.exe; do
+for name in hollow.exe hollow-native.exe hollow-cli.exe lua.dll; do
   cmp "$REPO/zig-out/bin/$name" "$INSTALL_DEST/$name"
 done
 [[ ! -e "$INSTALL_DEST/hollow-gui.exe" ]]

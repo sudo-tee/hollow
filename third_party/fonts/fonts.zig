@@ -6,4 +6,7 @@ pub const bold_italic = @embedFile("JetBrainsMono-BoldItalic.ttf");
 pub const nerd = @embedFile("JetBrainsMonoNerdFont-Regular.ttf");
 pub const symbols_nerd = @embedFile("SymbolsNerdFontMono-Regular.ttf");
 pub const symbols = @embedFile("NotoSansSymbols2-Regular.ttf");
-pub const cjk = @embedFile("NotoSansMonoCJKsc-Regular.otf");
+/// Shipped beside the executable in `fonts/` instead of embedded: at 16 MB it
+/// dominated the exe size, and antivirus scans the whole image on every launch.
+pub const cjk_file = "NotoSansMonoCJKsc-Regular.otf";
+pub const install_dir = "fonts";
