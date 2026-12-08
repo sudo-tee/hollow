@@ -40,6 +40,7 @@ pub const Pane = struct {
     title_dirty: bool = false,
     title_is_manual: bool = false,
     bell_dirty: bool = false,
+    bell_sound_pending: bool = false,
     bell_active: bool = false,
     bell_started_at_ns: i128 = 0,
     bell_flash_color: ?ghostty.ColorRgb = null,

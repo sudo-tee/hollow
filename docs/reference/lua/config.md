@@ -64,7 +64,7 @@ in the shipped base config.
 | `command_timing`                                                                  | boolean                        | On-screen command timing overlay                                |
 | `load_default_keymaps`                                                            | boolean                        | Register shipped keymaps (default `true`)                       |
 | `debug_overlay`, `debug_terminal_trace`                                           | boolean                        | Debug overlays                                                  |
-| `bell`                                                                            | table                          | Visual bell config                                              |
+| `bell`                                                                            | table                          | Visual and audible bell config                                  |
 
 [floats]: ../../panes-tabs-workspaces.md#floating-and-maximized
 
@@ -231,13 +231,16 @@ hollow.config.set({ hide_mouse_cursor_when_typing = true })
 hollow.config.set({
   bell = {
     visual = true,
-    audible = false,         -- reserved, currently a no-op
+    audible = false,         -- Windows terminal BEL sound
+    sound_path = false,      -- WAV path, or false for the bundled sound
     visual_duration_ms = 150,
     visual_color = "#ffcc88",
     visual_alpha = 80,       -- 0..255
   },
 })
 ```
+
+See [Windows sound cues](../../taskbar-status.md#sounds) for Activity Center sounds.
 
 ## Domains
 

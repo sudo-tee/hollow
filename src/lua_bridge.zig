@@ -276,6 +276,7 @@ pub const AppCallbacks = struct {
     set_bar_cache_state: *const fn (app: *anyopaque, surface: []const u8, dirty: bool, expires_at_ms: i64, visible: bool) void,
     request_layout_refresh: *const fn (app: *anyopaque) void,
     request_redraw: ?*const fn (app: *anyopaque) void = null,
+    play_activity_sound: ?*const fn (app: *anyopaque, cue: @import("app/audio_cues_windows.zig").Cue, sound_path: ?[]const u8) void = null,
     request_window_minimize: ?*const fn (app: *anyopaque) void = null,
     request_window_toggle_maximize: ?*const fn (app: *anyopaque) void = null,
     window_is_maximized: ?*const fn (app: *anyopaque) bool = null,
@@ -2705,6 +2706,10 @@ pub const Runtime = struct {
         api.push_light_userdata(self.state, self.context);
         api.push_cclosure(self.state, l_request_redraw, 1);
         api.set_field(self.state, -2, "request_redraw");
+
+        api.push_light_userdata(self.state, self.context);
+        api.push_cclosure(self.state, l_play_activity_sound, 1);
+        api.set_field(self.state, -2, "play_activity_sound");
 
         api.push_light_userdata(self.state, self.context);
         api.push_cclosure(self.state, l_request_window_minimize, 1);
@@ -5442,6 +5447,23 @@ fn applyBellTable(cfg: *config.Config, api: Api, state: *State, table_idx: c_int
             continue;
         }
     }
+
+    api.get_field(state, table_idx, "sound_path");
+    if (api.value_type(state, -1) == @backingInt(LuaType.nil_type)) {
+        pop(api, state, 1);
+        api.get_field(state, table_idx, "sound");
+    }
+    defer pop(api, state, 1);
+    const sound_path_type: LuaType = @fromBackingInt(@intCast(api.value_type(state, -1)));
+    switch (sound_path_type) {
+        .string => {
+            var len: usize = 0;
+            const ptr = api.to_lstring(state, -1, &len) orelse return;
+            try cfg.setBellSoundPath(ptr[0..len]);
+        },
+        .boolean => if (api.to_boolean(state, -1) == 0) try cfg.setBellSoundPath(null),
+        else => {},
+    }
 }
 
 fn applyString(cfg: *config.Config, key: []const u8, value: []const u8) !void {
@@ -7577,6 +7599,19 @@ fn l_request_redraw(state: *State) callconv(.c) c_int {
     return 0;
 }
 
+fn l_play_activity_sound(state: *State) callconv(.c) c_int {
+    const ctx = bridgeContext(state);
+    const cbs = ctx.app_callbacks orelse return 0;
+    const callback = cbs.play_activity_sound orelse return 0;
+    var len: usize = 0;
+    const name = ctx.api.to_lstring(state, 1, &len) orelse return 0;
+    const cue = std.meta.stringToEnum(@import("app/audio_cues_windows.zig").Cue, name[0..len]) orelse return 0;
+    if (cue == .bell) return 0;
+    const sound_path = if (ctx.api.to_lstring(state, 2, &len)) |ptr| ptr[0..len] else null;
+    callback(cbs.app, cue, sound_path);
+    return 0;
+}
+
 fn l_request_window_minimize(state: *State) callconv(.c) c_int {
     const cbs = bridgeContext(state).app_callbacks orelse return 0;
     if (cbs.request_window_minimize) |callback| callback(cbs.app);
@@ -9657,6 +9692,21 @@ test "public shader validation reports diagnostics without changing active shade
     try std.testing.expectEqual(generation, cfg.custom_shader.generation);
     try std.testing.expectEqualStrings("active.glsl", cfg.custom_shader.paths.items[0]);
     try std.testing.expectEqualStrings("background.glsl", cfg.background.shader.?);
+}
+
+test "set_config changes and resets the bell sound without toggling the bell" {
+    var cfg = config.Config.init(std.testing.allocator);
+    defer cfg.deinit();
+    var runtime = try Runtime.init(std.testing.allocator, &cfg);
+    defer runtime.deinit();
+
+    try runtime.runString("host_api.set_config({ bell = { audible = true, sound = 'C:/Sounds/bell.wav' } })");
+    try std.testing.expectEqualStrings("C:/Sounds/bell.wav", cfg.bell.sound_path.?);
+    try runtime.runString("host_api.set_config({ bell = { sound = 'old.wav', sound_path = 'C:/Sounds/next.wav' } })");
+    try std.testing.expectEqualStrings("C:/Sounds/next.wav", cfg.bell.sound_path.?);
+    try runtime.runString("host_api.set_config({ bell = { sound = 'old.wav', sound_path = false } })");
+    try std.testing.expectEqual(null, cfg.bell.sound_path);
+    try std.testing.expect(cfg.bell.audible);
 }
 
 test "set_config updates widget tint and blur independently" {

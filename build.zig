@@ -48,6 +48,11 @@ fn addNativeRuntime(b: *std.Build, module: *std.Build.Module, os_tag: std.Target
         .file = b.path("src/render/dwrite_resolver.c"),
         .flags = &.{},
     });
+    if (os_tag == .windows) {
+        module.addCSourceFile(.{ .file = b.path("src/render/taskbar_badge_windows.c") });
+        module.linkSystemLibrary("ole32", .{});
+        module.linkSystemLibrary("uuid", .{});
+    }
     module.addCSourceFile(.{
         .file = b.path("src/render/png_decode.c"),
         .flags = &.{

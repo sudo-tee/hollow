@@ -6045,6 +6045,9 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         return;
     }
 
+    if (builtin.os.tag == .windows) {
+        if (g_subclassed_hwnd) |hwnd| taskbar_badge.update(hwnd, app);
+    }
     if (app.pending_window_minimize) {
         app.pending_window_minimize = false;
         c.hollow_minimize_window();
@@ -7853,6 +7856,7 @@ fn beforeShowCb(hwnd_raw: ?*const anyopaque, user_data: ?*anyopaque) callconv(.c
 fn applyWin32WindowChrome(hwnd: win32.HWND, app: *App) bool {
     applyWindowBackdrop(hwnd, app);
     if (g_subclassed_hwnd == null) {
+        taskbar_badge.init();
         const new_proc: win32.WNDPROC = &windowProc;
         const new_proc_raw: WinLongPtr = @bitCast(@intFromPtr(new_proc));
         const prev_proc_raw = win32.SetWindowLongPtrW(hwnd, win32.GWLP_WNDPROC, new_proc_raw);
@@ -8112,7 +8116,10 @@ fn clearNcMaximizeHover(app: *App) void {
     }
 }
 
+const taskbar_badge = @import("taskbar_badge_windows.zig");
+
 fn windowProc(hWnd: win32.HWND, Msg: u32, wParam: usize, lParam: isize) callconv(.winapi) win32.LRESULT {
+    taskbar_badge.handleMessage(Msg);
     if (Msg == 0x0215) {
         clearMenuGestures(); // WM_CAPTURECHANGED
         g_nc_max_pressed = false;
@@ -8124,7 +8131,7 @@ fn windowProc(hWnd: win32.HWND, Msg: u32, wParam: usize, lParam: isize) callconv
             }
         }
     }
-    // Also subclassed with the native title bar, only to observe capture loss and maximize state.
+    // With the native title bar, observe messages without changing the chrome.
     if (!g_custom_chrome and g_prev_wnd_proc != 0) {
         const prev: win32.WNDPROC = @ptrFromInt(@as(usize, @intCast(g_prev_wnd_proc)));
         return win32.CallWindowProcW(prev, hWnd, Msg, wParam, lParam);

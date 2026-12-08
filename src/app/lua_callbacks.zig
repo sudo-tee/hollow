@@ -744,6 +744,11 @@ pub fn luaRequestRedrawCallback(app_ptr: *anyopaque) void {
     app.requestRedraw();
 }
 
+pub fn luaPlayActivitySoundCallback(app_ptr: *anyopaque, cue: @import("audio_cues_windows.zig").Cue, sound_path: ?[]const u8) void {
+    const app: *App = @ptrCast(@alignCast(app_ptr));
+    app.playAudioCue(cue, sound_path);
+}
+
 pub fn luaRequestWindowMinimizeCallback(app_ptr: *anyopaque) void {
     const app: *App = @ptrCast(@alignCast(app_ptr));
     app.pending_window_minimize = true;

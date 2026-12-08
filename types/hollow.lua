@@ -607,6 +607,7 @@
 ---@field unfocused_pane? HollowUnfocusedPaneConfig
 ---@field floating_pane? HollowFloatingPaneConfig
 ---@field dock_header? HollowDockHeaderConfig|boolean Dock title strip; false hides it
+---@field bell? HollowBellConfig
 ---@field background? HollowBackgroundConfig
 ---@field widget_backdrop? HollowWidgetBackdropConfig
 ---@field custom_shader? string|string[]|false Ghostty-compatible post-process GLSL shaders, applied in order (max 8)
@@ -621,6 +622,14 @@
 ---@class HollowWorkspaceConfig
 ---@field auto_bootstrap? "always"|"never"
 ---@field default_layout? string
+
+---@class HollowBellConfig
+---@field visual? boolean
+---@field audible? boolean Play a sound on Windows for terminal BEL; defaults to false.
+---@field sound_path? string|false WAV path on Windows; false restores the bundled sound.
+---@field visual_duration_ms? integer
+---@field visual_color? string
+---@field visual_alpha? integer
 
 ---@class HollowDomainPtyConfig
 ---@field mode? "dedicated"|"mux" Dedicated by default; mux shares a connector across matching live panes
@@ -2538,7 +2547,7 @@ function mux_navigator.close() end
 ---@field cwd? string
 
 ---@class HollowActivityNamespace
----@field setup fun(opts?: HollowActivityOptions) Replace all shell-command rules; omitted lists reset to empty. Explicit program status is unaffected.
+---@field setup fun(opts?: HollowActivityOptions) Replace Activity Center options. Omitted options reset to defaults.
 ---@field list fun(opts?: { view?: HollowActivityView|"running", pane_id?: integer, workspace?: string, activity_kind?: "notification"|"bell"|"program", level?: HollowNotifyLevel }): HollowActivityEntry[] Retained events newest first; isolated snapshots with exact-match filters. Never acknowledges entries.
 ---@field running fun(): HollowActivityEntry[] Live working/blocked programs and shell-integrated commands.
 ---@field summary fun(): { count: integer, level?: HollowNotifyLevel } Pending entries only; never running tasks.
@@ -2546,7 +2555,12 @@ function mux_navigator.close() end
 ---@field dismiss_all fun()
 ---@field clear_history fun() Remove acknowledged history, preserving pending entries.
 
+---@alias HollowActivitySoundCue "notification"|"done"|"error"|"question"|"blocked"
+
 ---@class HollowActivityOptions
+---@field audible? boolean Play a sound on Windows for new notification and program-status inbox entries; defaults to false.
+---@field sound_path? string Fallback WAV path for all Activity Center cues.
+---@field sound_paths? table<HollowActivitySoundCue, string> Per-cue WAV paths, taking precedence over `sound_path`.
 ---@field tasks? string[] Lua patterns matching full shell command text to promote into Tasks.
 ---@field commands? string[] Lua patterns forcing Commands, overriding tasks.
 ---@field ignore? string[] Lua patterns hiding shell commands from live listings and task badges, overriding both lists.
@@ -3562,6 +3576,7 @@ function plugins.sync() end
 ---@field respawn_pane fun(pane_id?: integer): boolean, string?
 ---@field set_tab_title_by_id fun(tab_id: integer, title: string): boolean
 ---@field bell_pane fun(pane_id: integer): boolean
+---@field play_activity_sound? fun(cue: HollowActivitySoundCue, sound_path?: string)
 ---@field send_text_to_pane fun(pane_id: integer, text: string): boolean
 ---@field get_pane_domain fun(pane_id: integer): string
 ---@field get_pane_split_direction fun(pane_id: integer): "horizontal"|"vertical"|nil

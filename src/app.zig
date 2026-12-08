@@ -317,6 +317,7 @@ pub const App = struct {
     cursor_blink_start_ns: i128 = 0,
     last_resize_activity_ns: i128 = 0,
     last_visual_activity_ns: i128 = 0,
+    next_audio_cue_ns: ?i128 = null,
     previous_frame_slow: bool = false,
     logged_first_render_update: bool = false,
     cell_width_px: u32 = 8,
@@ -1381,6 +1382,7 @@ pub const App = struct {
             .set_bar_cache_state = lua_callbacks.luaSetBarCacheStateCallback,
             .request_layout_refresh = lua_callbacks.luaRequestLayoutRefreshCallback,
             .request_redraw = lua_callbacks.luaRequestRedrawCallback,
+            .play_activity_sound = lua_callbacks.luaPlayActivitySoundCallback,
             .request_window_minimize = lua_callbacks.luaRequestWindowMinimizeCallback,
             .request_window_toggle_maximize = lua_callbacks.luaRequestWindowToggleMaximizeCallback,
             .window_is_maximized = lua_callbacks.luaWindowIsMaximizedCallback,
@@ -1723,6 +1725,16 @@ pub const App = struct {
 
     /// Repaint-only request: marks the next frame visually active and wakes the
     /// loop, without touching pane geometry or bar layout caches.
+    pub fn playAudioCue(self: *App, cue: @import("app/audio_cues_windows.zig").Cue, sound_path: ?[]const u8) void {
+        if (builtin.os.tag != .windows or self.pending_quit) return;
+        const now_ns = io.nanoTimestamp();
+        if (self.next_audio_cue_ns) |deadline| {
+            if (now_ns < deadline) return;
+        }
+        self.next_audio_cue_ns = now_ns + 350 * std.time.ns_per_ms;
+        @import("app/audio_cues_windows.zig").play(cue, sound_path);
+    }
+
     pub fn requestRedraw(self: *App) void {
         self.last_visual_activity_ns = io.nanoTimestamp();
         self.signalWake();
@@ -2904,6 +2916,8 @@ pub const App = struct {
                 }
                 if (pane.bell_dirty) {
                     pane.bell_dirty = false;
+                    if (pane.bell_sound_pending and self.config.bell.audible) self.playAudioCue(.bell, self.config.bell.sound_path);
+                    pane.bell_sound_pending = false;
                     const now_bell_ns = io.nanoTimestamp();
                     if (self.config.bell.visual) {
                         pane.bell_active = true;

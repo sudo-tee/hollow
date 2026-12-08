@@ -491,9 +491,10 @@ pub const Config = struct {
     pub const Bell = struct {
         /// Draw a brief flash overlay on the pane that received the BEL.
         visual: bool = true,
-        /// Reserved: emit an audible bell. Currently a no-op; the `term:bell`
-        /// Lua event can be used to play a sound from script in the meantime.
+        /// Play a sound on Windows when a terminal receives BEL.
         audible: bool = false,
+        /// Optional WAV path; null uses the bundled sound.
+        sound_path: ?[]u8 = null,
         /// Duration of the visual flash in milliseconds.
         visual_duration_ms: u32 = 150,
         /// RGB fill colour for the visual flash overlay.
@@ -622,6 +623,7 @@ pub const Config = struct {
         freeOwned(self.allocator, &self.window_title);
         freeOwned(self.allocator, &self.lib_dir);
         self.hyperlinks.deinit(self.allocator);
+        freeOwned(self.allocator, &self.bell.sound_path);
         self.background.deinit(self.allocator);
         self.custom_shader.deinit(self.allocator);
         for (self.watch_dirs.items) |dir| self.allocator.free(dir);
@@ -853,6 +855,16 @@ pub const Config = struct {
 
     pub fn setHtpTransport(self: *Config, value: []const u8) !void {
         try replaceOwned(self.allocator, &self.htp_transport, value);
+    }
+
+    pub fn setBellSoundPath(self: *Config, path: ?[]const u8) !void {
+        var owned: ?[]u8 = null;
+        if (path) |value| {
+            if (!@import("app/audio_cues_windows.zig").isValidPath(value)) return error.InvalidSoundPath;
+            owned = try self.allocator.dupe(u8, value);
+        }
+        freeOwned(self.allocator, &self.bell.sound_path);
+        self.bell.sound_path = owned;
     }
 
     pub fn setWindowTitle(self: *Config, value: []const u8) !void {

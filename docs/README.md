@@ -16,6 +16,7 @@ The is the main entry point for Hollow's documentation.
 - [Getting started](getting-started.md) — install, first run, mental model
 - [Configuration](configuration.md) — config model, defaults, overrides
 - [Window size and position](window-placement.md) — restore Windows window placement on reopen
+- [Taskbar badges and sounds](taskbar-status.md) — Windows status cues
 - [Keybindings](keybindings.md) — default keymaps, modal bindings, the leader key
 - [Panes, tabs, workspaces](panes-tabs-workspaces.md) — the three layout primitives
 - [Pane controls](pane-controls.md) — split, float, zoom, and close from the mouse

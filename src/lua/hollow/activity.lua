@@ -11,11 +11,24 @@ local pattern_list = shape
   end, "valid Lua pattern")
   :array()
   :default({})
-local rules_schema = shape
+local sound_path = shape.string():optional()
+local options_schema = shape
   .object({
     tasks = pattern_list,
     commands = pattern_list,
     ignore = pattern_list,
+    audible = shape.boolean():default(false),
+    sound_path = sound_path,
+    sound_paths = shape
+      .object({
+        notification = sound_path,
+        done = sound_path,
+        error = sound_path,
+        question = sound_path,
+        blocked = sound_path,
+      })
+      :default({}),
+    sound = sound_path, -- Legacy fallback.
   })
   :default({})
 
@@ -28,7 +41,7 @@ function M.setup(hollow, host_api)
   -- working after the agent clears its own status. Reset only for a new command.
   local program_commands = {}
   local live_since = {}
-  local rules = { tasks = {}, commands = {}, ignore = {} }
+  local options = { tasks = {}, commands = {}, ignore = {}, audible = false, sound_paths = {} }
   local api = {}
   hollow.activity = api
 
@@ -42,10 +55,20 @@ function M.setup(hollow, host_api)
     hollow.events.emit("activity:changed", {})
   end
 
+  ---@param cue HollowActivitySoundCue
+  local function play_sound(cue)
+    if options.audible and host_api.play_activity_sound then
+      host_api.play_activity_sound(
+        cue,
+        options.sound_paths[cue] or options.sound_path or options.sound
+      )
+    end
+  end
+
   -- Rules describe intent, not process lifetime. Keep origin and category separate.
   local function command_category(command)
     for _, group in ipairs({ "ignore", "commands", "tasks" }) do
-      for _, pattern in ipairs(rules[group]) do
+      for _, pattern in ipairs(options[group]) do
         local ok, match = pcall(string.find, command or "", pattern)
         if ok and match then
           return ({ ignore = "ignore", commands = "command", tasks = "task" })[group]
@@ -56,7 +79,7 @@ function M.setup(hollow, host_api)
   end
 
   function api.setup(opts)
-    rules = util.clone_value(rules_schema:parse(opts, "invalid activity options"))
+    options = util.clone_value(options_schema:parse(opts, "invalid activity options"))
     changed()
   end
 
@@ -200,6 +223,9 @@ function M.setup(hollow, host_api)
     entry.timestamp_ms = now()
     entry.pending = background(pane)
     local id = store:append(entry).id
+    if entry.pending and not previous then
+      play_sound("notification")
+    end
     changed()
     return id
   end
@@ -291,7 +317,7 @@ function M.setup(hollow, host_api)
     return result
   end
 
-  local function status_changed(event)
+  local function status_changed(event, silent)
     local pane = event.pane
     if not pane then
       return
@@ -328,6 +354,11 @@ function M.setup(hollow, host_api)
           entry.timestamp_ms = now()
           entry.pending = background(pane)
           entry = store:append(entry)
+          if entry.pending and not silent then
+            play_sound(
+              record.state == "blocked" and record.kind == "question" and "question" or record.state
+            )
+          end
         end
         if entry then
           entry.app = record.app
@@ -401,7 +432,7 @@ function M.setup(hollow, host_api)
     for _, workspace in ipairs(hollow.term.mux_tree()) do
       for _, tab in ipairs(workspace.tabs or {}) do
         for _, pane in ipairs(tab.panes or {}) do
-          status_changed({ pane = pane })
+          status_changed({ pane = pane }, true)
         end
       end
     end

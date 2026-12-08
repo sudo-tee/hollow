@@ -25,7 +25,8 @@ Current focus areas aimed at refining everyday UX, strengthening Hollow's extens
 
 Refine everyday visual and interaction details across Hollow's native chrome:
 
-- Add OS app/taskbar badges and optional audio cues for bells and Activity Center events.
+- Extend [Windows taskbar badges](taskbar-status.md) to bells and Activity Center
+  events.
 
 ### 2. Bundled default plugins
 

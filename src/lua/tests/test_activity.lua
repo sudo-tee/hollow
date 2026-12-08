@@ -44,7 +44,7 @@ describe("activity center", function()
     )
   end
 
-  local function report(state, progress)
+  local function report(state, progress, kind)
     status[1] = {
       id = "build",
       state = state,
@@ -52,6 +52,7 @@ describe("activity center", function()
       title = "Build",
       message = "Building project",
       progress = progress,
+      kind = kind,
     }
     emit("term:program_status_changed")
   end
@@ -85,6 +86,72 @@ describe("activity center", function()
     assert.equals(1, #hollow.activity.list({ view = "history" }))
     assert.equals("finished", hollow.activity.list({ view = "history" })[1].message)
     assert.equals("󰂜", require("hollow.ui.widgets.attention").topbar_button().render().text)
+  end)
+
+  it("plays optional cues only for new background notifications and status transitions", function()
+    local cues = 0
+    host.play_activity_sound = function()
+      cues = cues + 1
+    end
+
+    emit("window:blurred", {})
+    notify("silent by default")
+    assert.equals(0, cues)
+
+    hollow.activity.setup({ audible = true })
+    emit("window:focused", {})
+    notify("focused notification")
+    assert.equals(0, cues)
+
+    emit("window:blurred", {})
+    notify("background notification", "build")
+    notify("updated notification", "build")
+    emit("term:bell")
+    report("working", 25)
+    report("working", 50)
+    assert.equals(1, cues)
+
+    report("blocked")
+    report("blocked")
+    assert.equals(2, cues)
+    report("done")
+    report("error")
+    assert.equals(4, cues)
+
+    status[1].id = "restored"
+    emit("config:reloaded", {})
+    assert.equals(4, cues)
+  end)
+
+  it("selects distinct activity cues and prefers per-event WAV paths", function()
+    local played
+    host.play_activity_sound = function(cue, path)
+      played = { cue, path }
+    end
+    emit("window:blurred", {})
+
+    hollow.activity.setup({
+      audible = true,
+      sound = "legacy.wav",
+      sound_path = "fallback.wav",
+      sound_paths = { question = "question.wav", error = "error.wav" },
+    })
+    notify("new notification")
+    assert.same({ "notification", "fallback.wav" }, played)
+    report("blocked", nil, "permission")
+    assert.same({ "blocked", "fallback.wav" }, played)
+    report("blocked", nil, "question")
+    assert.same({ "question", "question.wav" }, played)
+    report("error")
+    assert.same({ "error", "error.wav" }, played)
+
+    hollow.activity.setup({ audible = true })
+    report("done")
+    assert.same({ "done" }, played)
+
+    hollow.activity.setup({ audible = true, sound = "legacy.wav" })
+    report("error")
+    assert.same({ "error", "legacy.wav" }, played)
   end)
 
   it("uses padded headers and rounded row highlights in both views", function()
