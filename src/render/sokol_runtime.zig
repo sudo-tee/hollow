@@ -950,6 +950,7 @@ const win32 = if (builtin.os.tag == .windows) struct {
     extern "user32" fn IsIconic(hWnd: HWND) callconv(.c) i32;
     extern "user32" fn IsZoomed(hWnd: HWND) callconv(.c) i32;
     extern "user32" fn MonitorFromWindow(hWnd: HWND, dwFlags: u32) callconv(.c) ?*anyopaque;
+    extern "user32" fn MonitorFromRect(lprc: *const RECT, dwFlags: u32) callconv(.c) ?*anyopaque;
     extern "user32" fn GetMonitorInfoW(hMonitor: ?*anyopaque, lpmi: *MONITORINFO) callconv(.c) i32;
     extern "user32" fn SetCapture(hWnd: HWND) callconv(.c) ?HWND;
     extern "user32" fn ReleaseCapture() callconv(.c) i32;
@@ -5959,6 +5960,27 @@ pub fn invalidatePaneCacheForPane(pane: *const Pane) void {
 
 var execution_gap: @import("../agent/diagnostics.zig").ExecutionGap = .{};
 
+fn logRestoreFrame() void {
+    const fb_width = c.sapp_width();
+    const fb_height = c.sapp_height();
+    if (builtin.os.tag == .windows) {
+        if (c.sapp_win32_get_hwnd()) |raw| {
+            const hwnd: win32.HWND = @ptrCast(@constCast(raw));
+            var client_rect: win32.RECT = undefined;
+            if (win32.GetClientRect(hwnd, &client_rect) != 0) {
+                std.log.info("restore frame: sapp fb={d}x{d} Win32 client={d}x{d}", .{
+                    fb_width,
+                    fb_height,
+                    client_rect.right - client_rect.left,
+                    client_rect.bottom - client_rect.top,
+                });
+                return;
+            }
+        }
+    }
+    std.log.info("restore frame: sapp fb={d}x{d}", .{ fb_width, fb_height });
+}
+
 fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     const app = appFromUserData(user_data) orelse return;
     if (execution_gap.observe(@import("../agent/diagnostics.zig").utcMillis())) |gap| std.log.info("runtime.execution_gap wall_elapsed_ms={d} possible_sleep_or_stall=true", .{gap});
@@ -5992,6 +6014,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
     if (g_ignore_resize_frames > 0) g_ignore_resize_frames -= 1;
     if (@atomicLoad(bool, &g_restore_pending, .acquire)) {
         @atomicStore(bool, &g_restore_pending, false, .release);
+        logRestoreFrame();
         invalidateAllPaneCaches();
         mux_ops.invalidateAllPanes(app);
         // Do not trust sapp_widthf()/heightf() here on Windows restore.
@@ -8024,12 +8047,24 @@ const ChromeRect = struct {
 
 fn clampMaximizedClientRect(rect: ChromeRect, work: ChromeRect) ChromeRect {
     if (work.right <= work.left or work.bottom <= work.top) return rect;
-    return .{
+    const clamped: ChromeRect = .{
         .left = @max(rect.left, work.left),
         .top = @max(rect.top, work.top),
         .right = @min(rect.right, work.right),
         .bottom = @min(rect.bottom, work.bottom),
     };
+    // A legitimate clamp only trims the hidden frame overhang. An empty or
+    // sliver intersection means the work area belongs to another monitor
+    // (e.g. chosen from the previous window bounds during restore);
+    // keep the proposed rect instead of collapsing the client area.
+    const rect_w: i64 = @intCast(@as(i64, rect.right) - rect.left);
+    const rect_h: i64 = @intCast(@as(i64, rect.bottom) - rect.top);
+    const clamped_w: i64 = @as(i64, clamped.right) - clamped.left;
+    const clamped_h: i64 = @as(i64, clamped.bottom) - clamped.top;
+    if (clamped_w <= 0 or clamped_h <= 0) return rect;
+    if (rect_w > 0 and clamped_w * 2 < rect_w) return rect;
+    if (rect_h > 0 and clamped_h * 2 < rect_h) return rect;
+    return clamped;
 }
 
 fn resolveCustomChromeHit(
@@ -8084,10 +8119,30 @@ test "clampMaximizedClientRect trims hidden Windows frame overhang to monitor wo
     try std.testing.expectEqual(work, clampMaximizedClientRect(raw, work));
 }
 
+test "clampMaximizedClientRect keeps proposed rect when work area is another monitor's sliver" {
+    // Restore-from-minimized regression: the proposed maximized rect is on
+    // the primary monitor, but the work area came from the left neighbor.
+    // Intersecting them produced an 8px-wide client area that left the
+    // window blank until the next manual resize.
+    const raw: ChromeRect = .{ .left = -8, .top = -8, .right = 1928, .bottom = 1160 };
+    const wrong_work: ChromeRect = .{ .left = -1920, .top = 0, .right = 0, .bottom = 1140 };
+    try std.testing.expectEqual(raw, clampMaximizedClientRect(raw, wrong_work));
+}
+
+test "clampMaximizedClientRect keeps proposed rect for an empty intersection" {
+    const raw: ChromeRect = .{ .left = -8, .top = -8, .right = 1928, .bottom = 1160 };
+    const disjoint: ChromeRect = .{ .left = 5000, .top = 0, .right = 6920, .bottom = 1152 };
+    try std.testing.expectEqual(raw, clampMaximizedClientRect(raw, disjoint));
+}
+
 fn adjustMaximizedNcCalcSize(rect: *win32.RECT, hwnd: win32.HWND) void {
     if (builtin.os.tag != .windows) return;
 
-    const monitor = win32.MonitorFromWindow(hwnd, win32.MONITOR_DEFAULTTONEAREST) orelse return;
+    // WM_NCCALCSIZE supplies the bounds Windows is about to apply.
+    // MonitorFromWindow uses the pre-minimize bounds for a minimized window,
+    // which can select a different monitor from the proposed restore bounds.
+    const monitor = win32.MonitorFromRect(rect, win32.MONITOR_DEFAULTTONEAREST) orelse
+        win32.MonitorFromWindow(hwnd, win32.MONITOR_DEFAULTTONEAREST) orelse return;
     var mi = std.mem.zeroes(win32.MONITORINFO);
     mi.cbSize = @sizeOf(win32.MONITORINFO);
     if (win32.GetMonitorInfoW(monitor, &mi) == 0) return;
@@ -8096,6 +8151,28 @@ fn adjustMaximizedNcCalcSize(rect: *win32.RECT, hwnd: win32.HWND) void {
         .{ .left = rect.left, .top = rect.top, .right = rect.right, .bottom = rect.bottom },
         .{ .left = mi.rcWork.left, .top = mi.rcWork.top, .right = mi.rcWork.right, .bottom = mi.rcWork.bottom },
     );
+    var win_rect: win32.RECT = undefined;
+    const has_win_rect = win32.GetWindowRect(hwnd, &win_rect) != 0;
+    std.log.info("nccalcsize-zoomed rect=({d},{d})-({d},{d}) work=({d},{d})-({d},{d}) clamped=({d},{d})-({d},{d}) iconic={} winrect={}({d},{d})-({d},{d})", .{
+        rect.left,
+        rect.top,
+        rect.right,
+        rect.bottom,
+        mi.rcWork.left,
+        mi.rcWork.top,
+        mi.rcWork.right,
+        mi.rcWork.bottom,
+        clamped.left,
+        clamped.top,
+        clamped.right,
+        clamped.bottom,
+        win32.IsIconic(hwnd) != 0,
+        has_win_rect,
+        if (has_win_rect) win_rect.left else 0,
+        if (has_win_rect) win_rect.top else 0,
+        if (has_win_rect) win_rect.right else 0,
+        if (has_win_rect) win_rect.bottom else 0,
+    });
     rect.left = clamped.left;
     rect.top = clamped.top;
     rect.right = clamped.right;
@@ -10082,8 +10159,12 @@ fn handleScroll(app: *App, event: c.sapp_event) void {
 }
 
 fn handleResize(app: *App, event: c.sapp_event) void {
-    if (@atomicLoad(bool, &g_window_iconified, .acquire)) return;
+    if (@atomicLoad(bool, &g_window_iconified, .acquire)) {
+        std.log.info("handleResize: ignored while iconified fb={d}x{d}", .{ event.framebuffer_width, event.framebuffer_height });
+        return;
+    }
     if (g_ignore_resize_frames > 0 and (event.framebuffer_width < 256 or event.framebuffer_height < 128)) {
+        std.log.info("handleResize: ignored transient fb={d}x{d} ignore_frames={d}", .{ event.framebuffer_width, event.framebuffer_height, g_ignore_resize_frames });
         return;
     }
     var fb_width = event.framebuffer_width;
