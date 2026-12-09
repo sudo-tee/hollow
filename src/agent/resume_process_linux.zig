@@ -104,6 +104,9 @@ fn nodeScriptName(exe: []const u8, cmdline: []const u8, requested: []const u8) ?
     if (script.len == 0 or script[0] != '/' or script[script.len - 1] == '/' or !protocol.validText(script)) return null;
     const name = std.fs.path.basename(script);
     if (name.len == 0 or name[0] == '-' or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return null;
+    if (std.mem.eql(u8, requested, "pi") and
+        (std.mem.endsWith(u8, script, "/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js") or
+            std.mem.endsWith(u8, script, "/node_modules/@mariozechner/pi-coding-agent/dist/cli.js"))) return "pi";
     return if (std.mem.eql(u8, requested, name) or std.mem.eql(u8, requested, script)) name else null;
 }
 
@@ -120,8 +123,8 @@ fn isForeground(stat: Stat) bool {
 pub const HookTerminal = struct { pid: i32, fd: c_int };
 
 /// Hooks have JSON on stdin and captured stdout. Find the terminal of the
-/// actual Claude ancestor, even if the hook has no controlling terminal.
-pub fn claudeHookTerminal() !HookTerminal {
+/// actual harness ancestor, even if the hook has no controlling terminal.
+pub fn hookTerminal(program: []const u8) !HookTerminal {
     var pid = c.getppid();
     for (0..records.max_ancestors) |_| {
         if (pid <= 1) break;
@@ -134,7 +137,7 @@ pub fn claudeHookTerminal() !HookTerminal {
             pid = stat.parent;
             continue;
         };
-        if (std.mem.eql(u8, programIdentity(proc, exe, "claude"), "claude")) {
+        if (std.mem.eql(u8, programIdentity(proc, exe, program), program)) {
             if (!isForeground(stat)) return error.WrongTerminal;
             for ([_][*:0]const u8{ "fd/0", "fd/1", "fd/2" }) |name| {
                 const fd = c.openat(proc, name, c.O_WRONLY | c.O_NOCTTY | c.O_CLOEXEC | c.O_NONBLOCK);
@@ -150,7 +153,7 @@ pub fn claudeHookTerminal() !HookTerminal {
         }
         pid = stat.parent;
     }
-    return error.ClaudeProcessUnavailable;
+    return error.HookProcessUnavailable;
 }
 
 fn sameTty(master: c_int, tty: u32, session: i32) bool {
@@ -267,4 +270,11 @@ test "resume resolves a Node launcher from its absolute script argument only" {
     try std.testing.expect(nodeScriptName("node", "node\x00./claude\x00", "claude") == null);
     try std.testing.expect(nodeScriptName("node", "node\x00/opt/bin/claude", "claude") == null);
     try std.testing.expect(nodeScriptName("node", "claude\x00/opt/bin/claude\x00", "claude") == null);
+}
+
+test "resume recognizes Pi's npm entry point" {
+    const pi = "node\x00/opt/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js\x00";
+    try std.testing.expectEqualStrings("pi", nodeScriptName("node", pi, "pi").?);
+    try std.testing.expect(nodeScriptName("node", "node\x00/opt/pi-coding-agent/dist/bundle/cli.js\x00", "pi") == null);
+    try std.testing.expect(nodeScriptName("node", pi, "opencode") == null);
 }

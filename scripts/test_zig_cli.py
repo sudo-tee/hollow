@@ -79,8 +79,37 @@ class CliTests(unittest.TestCase):
             self.assertEqual(shared.read_text(), "My own skill")
             self.assertFalse(claude.exists())
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "guest integration")
+    def test_codex_installer_preserves_existing_hooks(self):
+        with tempfile.TemporaryDirectory() as root:
+            config = Path(root) / "codex"
+            config.mkdir()
+            settings = config / "hooks.json"
+            original = {"hooks": {"SessionEnd": [{"hooks": [
+                {"type": "command", "command": "user-end"},
+            ]}]}}
+            settings.write_text(json.dumps(original))
+            env = self.env(HOME=root, CODEX_HOME=str(config))
+            for action in ("install", "status", "uninstall"):
+                reply = self.run_cli("integrations", action, "codex", env=env)
+                self.assertEqual(reply.returncode, 0, reply.stderr)
+                if action == "install":
+                    hooks = json.loads(settings.read_bytes())["hooks"]
+                    for event in ("SessionStart", "UserPromptSubmit"):
+                        self.assertTrue(hooks[event][0]["hooks"][0]["command"].endswith(" integrations codex-hook"))
+                    self.assertEqual(hooks["SessionEnd"], original["hooks"]["SessionEnd"])
+                if action == "status":
+                    self.assertIn("installed", reply.stdout)
+            self.assertEqual(json.loads(settings.read_bytes()), original)
+            self.assertFalse((config / "hollow/hollow-cli").exists())
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux controlling terminal")
-    def test_claude_hook_reports_to_the_ancestor_tty_and_keeps_shutdown_record(self):
+    def test_resume_hooks_report_to_the_ancestor_tty_and_keep_shutdown_records(self):
+        for harness, command in (("claude", "--resume"), ("codex", "resume")):
+            with self.subTest(harness=harness):
+                self.check_resume_hook(harness, command)
+
+    def check_resume_hook(self, harness, command):
         import errno
         import pty
 
@@ -89,16 +118,18 @@ class CliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             # A version-named executable behind ~/.local/bin/claude matches
             # Claude's native Linux install layout.
-            fake = Path(root) / "2.1.339"
+            fake = Path(root) / ("2.1.339" if harness == "claude" else "codex")
             shutil.copy2(sys.executable, fake)
-            launcher = Path(root) / ".local/bin/claude"
-            launcher.parent.mkdir(parents=True)
-            launcher.symlink_to(fake)
+            launcher = fake
+            if harness == "claude":
+                launcher = Path(root) / ".local/bin/claude"
+                launcher.parent.mkdir(parents=True)
+                launcher.symlink_to(fake)
             program = """
 import json, os, subprocess, sys
 for event, reason in (("SessionStart", ""), ("SessionEnd", "other"), ("SessionEnd", "prompt_input_exit")):
     payload = json.dumps(dict(hook_event_name=event, reason=reason, session_id=sys.argv[2]))
-    result = subprocess.run([sys.argv[1], "integrations", "claude-hook"], input=payload,
+    result = subprocess.run([sys.argv[1], "integrations", sys.argv[3] + "-hook"], input=payload,
                             capture_output=True, text=True, timeout=3)
     assert result.returncode == 0 and not result.stdout and not result.stderr, result
 """
@@ -106,7 +137,7 @@ for event, reason in (("SessionStart", ""), ("SessionEnd", "other"), ("SessionEn
                            PYTHONHOME=f"{sys.base_prefix}:{sys.base_exec_prefix}")
             pid, fd = pty.fork()
             if pid == 0:
-                os.execve(str(launcher), [str(launcher), "-c", program, CLI, session], env)
+                os.execve(str(launcher), [str(launcher), "-c", program, CLI, session, harness], env)
             output = bytearray()
             status = None
             waited = 0
@@ -125,7 +156,10 @@ for event, reason in (("SessionStart", ""), ("SessionEnd", "other"), ("SessionEn
                     if not chunk:
                         break
                     output.extend(chunk)
-                waited, status = os.waitpid(pid, os.WNOHANG)
+                while not waited and time.monotonic() < deadline:
+                    waited, status = os.waitpid(pid, os.WNOHANG)
+                    if not waited:
+                        time.sleep(0.01)
                 self.assertEqual(waited, pid, output)
             finally:
                 os.close(fd)
@@ -134,7 +168,7 @@ for event, reason in (("SessionStart", ""), ("SessionEnd", "other"), ("SessionEn
                     os.waitpid(pid, 0)
             self.assertTrue(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, output)
             reports = bytes(output).split(b"\x1b]7577;")[1:]
-            self.assertEqual(len(reports), 2, output)
+            self.assertEqual(len(reports), 2 if harness == "claude" else 1, output)
             fields = []
             for report in reports:
                 body, mac = report.removesuffix(b"\x1b\\").rsplit(b":mac=", 1)
@@ -142,8 +176,9 @@ for event, reason in (("SessionStart", ""), ("SessionEnd", "other"), ("SessionEn
                 fields.append(dict(pair.split(b"=", 1) for pair in body.split(b":")))
                 self.assertEqual(fields[-1][b"pid"], str(pid).encode())
             self.assertEqual([base64.b64decode(arg).decode() for arg in fields[0][b"argv"].split(b",")],
-                             ["claude", "--resume", session])
-            self.assertEqual(fields[1][b"clear"], b"1")
+                             [harness, command, session])
+            if harness == "claude":
+                self.assertEqual(fields[1][b"clear"], b"1")
 
     def socket_call(self, args, response, unix=False):
         with tempfile.TemporaryDirectory() as root:

@@ -2,7 +2,7 @@
 
 Run `hollow-cli integrations` commands inside the Linux or WSL environment where the coding harness runs.
 The guest CLI ships with Hollow's agent; a new agent-backed shell exposes it on `PATH`.
-Setup is opt-in and uses no external package manager.
+Setup is opt-in.
 
 ## Let agents drive Hollow
 
@@ -36,5 +36,30 @@ After recovering the workspace, verify that the conversation reopens rather than
 Use `hollow-cli integrations uninstall claude` to remove Hollow's Claude hooks and helper.
 Installing the control skill is independent of the Claude resume integration.
 
-For OpenCode and Neovim resume plugins, see [Program resume](program-resume.md).
-The installer does not yet register resume integrations for Codex, OpenCode, or Pi.
+## Reopen Codex sessions
+
+```sh
+hollow-cli integrations install codex
+hollow-cli integrations status codex
+```
+
+Review and trust Hollow's `SessionStart` and `UserPromptSubmit` hooks in Codex's `/hooks` menu.
+The installer preserves existing entries in `$CODEX_HOME/hooks.json`, which defaults to `~/.codex/hooks.json`.
+The hook reports `codex resume <uuid>` for the current interactive session.
+Start Codex without extra launch flags for this setup; the hook does not carry them over.
+Hollow tracks process exits rather than clearing on Codex's ambiguous `SessionEnd` event.
+Use `hollow-cli integrations uninstall codex` to remove Hollow's entries.
+
+## Reopen native OpenCode sessions
+
+Use a [build of `opencode-native`](https://github.com/anomalyco/opencode/tree/dev/packages/cli-rs) that supports OSC 7577.
+The Rust client's native reporter needs no installer.
+Hollow trusts local `opencode-native --session <id>` reports and preserves `--standalone`.
+The TypeScript OpenCode CLI in versions such as 2.4.6 removes the pane token before loading plugins, so it cannot report through an installed plugin.
+The Hollow control skill works with either CLI.
+
+## Reopen Pi sessions
+
+Recent Pi releases report OSC 7577 themselves once a session has been saved.
+Hollow trusts Pi's plain `pi --session <uuid>` report, so no hook or plugin is required.
+Reports containing custom directories, session file paths, or launch flags require a separate trust rule.

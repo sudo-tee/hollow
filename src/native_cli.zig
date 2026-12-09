@@ -226,11 +226,12 @@ const Runner = struct {
         if (std.mem.eql(u8, command_name, "integrations")) {
             if (builtin.os.tag != .linux)
                 return self.fail("run integrations inside Linux or WSL", "unsupported", 2);
-            if (args.len == 1 and std.mem.eql(u8, args[0], "claude-hook")) {
-                @import("cli/claude_hook_linux.zig").run(self.allocator);
-                return;
+            if (args.len == 1) {
+                const hook = @import("cli/resume_hook_linux.zig");
+                if (std.mem.eql(u8, args[0], "claude-hook")) return hook.run(self.allocator, .claude);
+                if (std.mem.eql(u8, args[0], "codex-hook")) return hook.run(self.allocator, .codex);
             }
-            const usage = "usage: hollow-cli integrations install|status|uninstall claude|skill";
+            const usage = "usage: hollow-cli integrations install|status|uninstall claude|codex|skill";
             if (args.len != 2) return self.fail(usage, "invalid_args", 2);
             const integrations = @import("cli/integrations_linux.zig");
             const action = std.meta.stringToEnum(integrations.Action, args[0]) orelse return self.fail(usage, "invalid_args", 2);
@@ -1656,7 +1657,7 @@ fn helpText() []const u8 {
         "job get|output|wait|cleanup --id ID --token TOKEN\n" ++
         "job wait --id ID --token TOKEN [--auto-close]\n" ++
         "session list [--domain NAME] | kill <id> [--domain NAME] | attach <id> [--domain NAME] [--name NAME]\n" ++
-        "integrations install|status|uninstall claude|skill  (Linux/WSL)\n" ++
+        "integrations install|status|uninstall claude|codex|skill  (Linux/WSL)\n" ++
         "wait <revision> | command|process-exit|status-change --after N --pane ID [--command-id N]\n" ++
         "program-status set <idle|working|done|blocked|error> [--pane ID] [--id TASK] [--kind none|permission|question|auth] [--progress 0..100] [--app TEXT] [--title TEXT] [--message TEXT]\n" ++
         "program-status get [--pane ID]\nprogram-status clear [--pane ID] [--id TASK]\n";

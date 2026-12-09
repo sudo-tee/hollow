@@ -15,9 +15,36 @@ describe("program resume trust", function()
     )
     assert.same({ "claude", "--resume", uuid }, resume.approve(record("claude", "--resume", uuid)))
     assert.same({ "codex", "resume", uuid }, resume.approve(record("codex", "resume", uuid)))
+    assert.same(
+      { "codex", "resume", uuid, "--no-daemon" },
+      resume.approve(record("codex", "resume", uuid, "--no-daemon"))
+    )
+    assert.same({ "pi", "--session", uuid }, resume.approve(record("pi", "--session", uuid)))
+    assert.is_nil(resume.approve(record("pi", "--session", "/tmp/session.jsonl")))
+    assert.is_nil(resume.approve(record("pi", "--session", uuid, "--agent-dir", "/tmp/pi")))
     assert.is_nil(resume.approve(record("codex", "resume", "--last")))
+    assert.is_nil(
+      resume.approve(record("codex", "resume", uuid, "--dangerously-bypass-hook-trust"))
+    )
     assert.is_nil(resume.approve(record("claude", "--resume", uuid, "--extra")))
     assert.is_nil(resume.approve({ program = "claude", argv = { "sh", "--resume", uuid } }))
+  end)
+
+  it("allows native OpenCode to reopen only the reported local session", function()
+    assert.same(
+      { "opencode-native", "--session", "ses_123" },
+      resume.approve(record("opencode-native", "--session", "ses_123"))
+    )
+    assert.same(
+      { "opencode-native", "--session", "ses_123", "--standalone" },
+      resume.approve(record("opencode-native", "--session", "ses_123", "--standalone"))
+    )
+    assert.is_nil(resume.approve(record("opencode-native")))
+    assert.is_nil(
+      resume.approve(
+        record("opencode-native", "--session", "ses_123", "--server", "https://example.com")
+      )
+    )
   end)
 
   it("requires owner-confirmed canonical paths within the configured directory", function()

@@ -86,8 +86,16 @@ end
 local defaults = {
   nvim = { command = { "nvim", "-S", match.under("~/.local/state/nvim/sessions") } },
   opencode = { command = { "opencode", "--session", match.id } },
+  ["opencode-native"] = {
+    command = { "opencode-native", "--session", match.id },
+    flags = { ["--standalone"] = "keep" },
+  },
   claude = { command = { "claude", "--resume", match.uuid } },
-  codex = { command = { "codex", "resume", match.uuid } },
+  codex = {
+    command = { "codex", "resume", match.uuid },
+    flags = { ["--no-daemon"] = "keep" },
+  },
+  pi = { command = { "pi", "--session", match.uuid } },
 }
 
 local function word_matches(expected, word, context)

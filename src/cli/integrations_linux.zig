@@ -1,9 +1,9 @@
 const std = @import("std");
 const io = @import("../io.zig");
-const claude = @import("claude_hook_linux.zig");
+const Harness = @import("resume_hook_linux.zig").Harness;
 
 pub const Action = enum { install, status, uninstall };
-pub const Target = enum { claude, skill };
+pub const Target = enum { claude, codex, skill };
 
 const guide = @embedFile("skills/hollow/SKILL.md");
 const guide_marker = "\n<!-- Managed by hollow-cli integrations -->\n";
@@ -11,8 +11,9 @@ const settings_limit = std.Io.Limit.limited(1024 * 1024);
 
 pub fn run(a: std.mem.Allocator, action: Action, target: Target) ![]const u8 {
     const home = try io.getEnvVarOwned(a, "HOME");
-    const config = io.getEnvVarOwned(a, "CLAUDE_CONFIG_DIR") catch |err| switch (err) {
-        error.EnvironmentVariableMissing => try std.fs.path.join(a, &.{ home, ".claude" }),
+    const harness: Harness = if (target == .codex) .codex else .claude;
+    const config = io.getEnvVarOwned(a, if (harness == .codex) "CODEX_HOME" else "CLAUDE_CONFIG_DIR") catch |err| switch (err) {
+        error.EnvironmentVariableMissing => try std.fs.path.join(a, &.{ home, if (harness == .codex) ".codex" else ".claude" }),
         else => return err,
     };
     if (!std.fs.path.isAbsolute(home) or !std.fs.path.isAbsolute(config)) return error.InvalidConfigDirectory;
@@ -30,7 +31,7 @@ pub fn run(a: std.mem.Allocator, action: Action, target: Target) ![]const u8 {
             @tagName(try applySkill(action, shared_path, shared_skill)),
         });
     }
-    return configureClaude(a, config, action);
+    return configureHooks(a, config, harness, action);
 }
 
 const SkillState = enum { installed, outdated, missing, unmanaged };
@@ -56,11 +57,11 @@ fn applySkill(action: Action, path: []const u8, state: SkillState) !SkillState {
     }
 }
 
-fn configureClaude(a: std.mem.Allocator, config: []const u8, action: Action) ![]const u8 {
+fn configureHooks(a: std.mem.Allocator, config: []const u8, harness: Harness, action: Action) ![]const u8 {
     const runtime = io.get();
-    const settings = try std.fs.path.join(a, &.{ config, "settings.json" });
+    const settings = try std.fs.path.join(a, &.{ config, if (harness == .claude) "settings.json" else "hooks.json" });
     const helper = try std.fs.path.join(a, &.{ config, "hollow", "hollow-cli" });
-    const hook_command = try hookCommand(a, helper);
+    const hook_command = try hookCommand(a, helper, harness);
     const dir = std.Io.Dir.cwd();
 
     if (action == .install) try dir.createDirPath(runtime, config);
@@ -72,7 +73,7 @@ fn configureClaude(a: std.mem.Allocator, config: []const u8, action: Action) ![]
             .lock_nonblocking = true,
             .permissions = .fromMode(0o600),
         }) catch |err| switch (err) {
-            error.FileNotFound => if (action == .uninstall) return "Claude resume: missing\n" else return err,
+            error.FileNotFound => if (action == .uninstall) return hookStatus(a, harness, "missing") else return err,
             else => return err,
         };
     } else null;
@@ -82,8 +83,8 @@ fn configureClaude(a: std.mem.Allocator, config: []const u8, action: Action) ![]
     var root = try std.json.parseFromSliceLeaky(std.json.Value, a, original orelse "{}", .{
         .allocate = .alloc_always,
     });
-    if (root != .object) return error.InvalidClaudeSettings;
-    const edit = try editHooks(a, &root.object, hook_command, action);
+    if (root != .object) return error.InvalidHarnessSettings;
+    const edit = try editHooks(a, &root.object, hook_command, harness.events(), action);
 
     if (action == .install) {
         // /proc/self/exe is the running guest CLI. Copy it atomically so an
@@ -100,36 +101,40 @@ fn configureClaude(a: std.mem.Allocator, config: []const u8, action: Action) ![]
     }
     if (action == .uninstall) {
         std.Io.Dir.deleteFileAbsolute(runtime, helper) catch |err| if (err != error.FileNotFound) return err;
-        return "Claude resume: missing\n";
+        return hookStatus(a, harness, "missing");
     }
     const helper_exists = if (std.Io.Dir.accessAbsolute(runtime, helper, .{ .execute = true })) |_| true else |_| false;
-    if (edit.registered == claude.events.len and helper_exists) return "Claude resume: installed\n";
-    if (edit.registered == 0 and !helper_exists) return "Claude resume: missing\n";
-    return "Claude resume: incomplete\n";
+    if (edit.registered == harness.events().len and helper_exists) return hookStatus(a, harness, "installed");
+    if (edit.registered == 0 and !helper_exists) return hookStatus(a, harness, "missing");
+    return hookStatus(a, harness, "incomplete");
 }
 
-fn hookCommand(a: std.mem.Allocator, path: []const u8) ![]const u8 {
+fn hookStatus(a: std.mem.Allocator, harness: Harness, state: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(a, "{s} resume: {s}\n", .{ if (harness == .claude) "Claude" else "Codex", state });
+}
+
+fn hookCommand(a: std.mem.Allocator, path: []const u8, harness: Harness) ![]const u8 {
     const escaped = try std.mem.replaceOwned(u8, a, path, "'", "'\\''");
-    return std.fmt.allocPrint(a, "'{s}' integrations claude-hook", .{escaped});
+    return std.fmt.allocPrint(a, "'{s}' integrations {s}-hook", .{ escaped, @tagName(harness) });
 }
 
 const Edit = struct { registered: usize = 0, changed: bool = false };
 
-fn editHooks(a: std.mem.Allocator, root: *std.json.ObjectMap, command: []const u8, action: Action) !Edit {
+fn editHooks(a: std.mem.Allocator, root: *std.json.ObjectMap, command: []const u8, events: []const []const u8, action: Action) !Edit {
     const hooks = root.getPtr("hooks") orelse blk: {
         if (action != .install) return .{};
         try root.put(a, "hooks", .{ .object = .{} });
         break :blk root.getPtr("hooks").?;
     };
-    if (hooks.* != .object) return error.InvalidClaudeHooks;
+    if (hooks.* != .object) return error.InvalidHarnessHooks;
     var result: Edit = .{};
-    for (claude.events) |event| {
+    for (events) |event| {
         const groups = hooks.object.getPtr(event) orelse blk: {
             if (action != .install) continue;
             try hooks.object.put(a, event, .{ .array = .init(a) });
             break :blk hooks.object.getPtr(event).?;
         };
-        if (groups.* != .array) return error.InvalidClaudeHooks;
+        if (groups.* != .array) return error.InvalidHarnessHooks;
         var matched = false;
         var index: usize = groups.array.items.len;
         while (index != 0) {

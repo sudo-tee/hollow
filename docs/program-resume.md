@@ -32,8 +32,10 @@ The default rules accept these exact command forms:
 | --- | --- |
 | Neovim | `nvim -S <absolute-path>` under `~/.local/state/nvim/sessions` on the owner |
 | OpenCode | `opencode --session <id>` |
+| Native OpenCode | `opencode-native --session <id>` with optional `--standalone` |
 | Claude Code | `claude --resume <uuid>` |
-| Codex | `codex resume <uuid>` |
+| Codex | `codex resume <uuid>` with optional `--no-daemon` |
+| Pi | `pi --session <uuid>` |
 
 Additional arguments are refused unless a custom rule explicitly handles them.
 Direct Node launchers qualify when Hollow can match the reported command to the running process's absolute script argument.
@@ -76,11 +78,11 @@ hollow.config.set({
 
 Use the owner's actual state path if you set `XDG_STATE_HOME`, `NVIM_APPNAME`, or the plugin's `dir` option.
 
-### OpenCode plugin
+### OpenCode
 
-[`opencode-osc7577`](https://github.com/oriori1703/opencode-osc7577) reports `opencode --session <id>` for a standard OpenCode v2 session.
-That command form matches Hollow's built-in rule.
-If you run OpenCode with `--standalone`, explicitly keep that flag so recovery uses another private server:
+Use [native OpenCode's reporter](agent-integrations.md#reopen-native-opencode-sessions) when it is available.
+Hollow also accepts reports from older integrations that emit `opencode --session <id>`.
+For those integrations, explicitly keep `--standalone` if their reports include it:
 
 ```lua
 local match = hollow.resume.match
@@ -99,6 +101,11 @@ hollow.config.set({
 ### Claude Code hook
 
 Use Hollow's [agent integrations installer](agent-integrations.md#reopen-claude-code-conversations) inside the Linux or WSL environment where Claude runs.
+
+### Codex and Pi
+
+Use the [Codex hook installer](agent-integrations.md#reopen-codex-sessions) and approve its hooks in Codex.
+[Pi reports natively](agent-integrations.md#reopen-pi-sessions) and needs no installer for its plain UUID command.
 
 ## If a program did not restart
 
