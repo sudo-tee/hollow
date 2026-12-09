@@ -26,7 +26,7 @@ pub const Command = struct {
             const byte = bytes[index];
             switch (self.state) {
                 .ground => {
-                    if (std.mem.indexOfPos(u8, bytes, index, "\x1b]")) |pos| {
+                    if (findOscStart(bytes, index)) |pos| {
                         self.osc_len = 0;
                         self.state = .osc;
                         index = pos + 1;
@@ -68,6 +68,18 @@ pub const Command = struct {
                 },
             }
         }
+    }
+
+    fn findOscStart(bytes: []const u8, start: usize) ?usize {
+        if (bytes.len < 2) return null;
+        var scan = start;
+        const end = bytes.len - 1;
+        while (scan < end) {
+            const at = std.mem.indexOfScalarPos(u8, bytes[0..end], scan, 0x1b) orelse return null;
+            if (bytes[at + 1] == ']') return at;
+            scan = at + 1;
+        }
+        return null;
     }
 
     fn finish(self: *Command, allocator: std.mem.Allocator) void {

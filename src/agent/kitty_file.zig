@@ -132,13 +132,26 @@ pub const Filter = struct {
         var coalesced_pairs: usize = 0;
         while (rest.len > 0) switch (self.state) {
             .ground => {
-                const at = std.mem.indexOfScalar(u8, rest, 0x1b) orelse {
-                    try sink.write(rest);
-                    return null;
-                };
-                if (at > 0) try sink.write(rest[0..at]);
-                self.startEscape();
-                rest = rest[at + 1 ..];
+                if (findKittyStart(rest)) |at| {
+                    if (at > 0) try sink.write(rest[0..at]);
+                    self.startKitty();
+                    rest = rest[at + 3 ..];
+                    continue;
+                }
+                const hold: usize = if (std.mem.endsWith(u8, rest, "\x1b_"))
+                    2
+                else if (rest[rest.len - 1] == 0x1b)
+                    1
+                else
+                    0;
+                const pass = rest.len - hold;
+                if (pass > 0) try sink.write(rest[0..pass]);
+                if (hold > 0) {
+                    self.len = 0;
+                    self.append(rest[pass..]);
+                    self.state = if (hold == 2) .esc_apc else .esc;
+                }
+                return null;
             },
             .esc, .esc_apc => {
                 const want: u8 = if (self.state == .esc) '_' else 'G';
@@ -208,6 +221,26 @@ pub const Filter = struct {
         self.buf[0] = 0x1b;
         self.len = 1;
         self.state = .esc;
+    }
+
+    /// SIMD-backed search for `\x1b_G` anchored on `_`, which is far rarer in
+    /// ANSI escape streams than ESC (`0x1b`).
+    fn findKittyStart(bytes: []const u8) ?usize {
+        if (bytes.len < 3) return null;
+        var pos: usize = 1;
+        const end = bytes.len - 1;
+        while (pos < end) {
+            const at = std.mem.indexOfScalarPos(u8, bytes[0..end], pos, '_') orelse return null;
+            if (bytes[at - 1] == 0x1b and bytes[at + 1] == 'G') return at - 1;
+            pos = at + 1;
+        }
+        return null;
+    }
+
+    fn startKitty(self: *Filter) void {
+        @memcpy(self.buf[0..3], "\x1b_G");
+        self.len = 3;
+        self.state = .control;
     }
 
     fn append(self: *Filter, bytes: []const u8) void {
@@ -594,8 +627,10 @@ fn openTempParent(parent: []const u8) !c_int {
 
 const Collector = struct {
     out: std.ArrayList(u8) = .empty,
+    writes: usize = 0,
 
     fn write(self: *Collector, bytes: []const u8) !void {
+        self.writes += 1;
         try self.out.appendSlice(std.testing.allocator, bytes);
     }
 };
@@ -661,6 +696,38 @@ test "plain output and other graphics commands pass through unchanged at every s
         try feedSplit(input, split, &collector);
         try std.testing.expectEqualStrings(input, collector.out.items);
     }
+}
+
+test "ANSI escape bursts forward in a single write instead of splitting on every ESC" {
+    const a = std.testing.allocator;
+    const chunk = "\x1b[H\x1b[38;5;45mframe=00001\x1b[38;5;85m====\x1b[0m\n\x1b]0;title\x1b\\\x1b_Xapc\x1b\\";
+    var filter: Filter = .{};
+    defer filter.deinit(a);
+    var collector: Collector = .{};
+    defer collector.out.deinit(a);
+
+    try filter.feed(a, chunk, &collector);
+    try std.testing.expectEqual(@as(usize, 1), collector.writes);
+    try std.testing.expectEqualStrings(chunk, collector.out.items);
+    try std.testing.expect(!filter.hasPending());
+
+    // Trailing ESC or ESC _ is held across chunk boundaries without fragmenting the prefix.
+    collector.out.clearRetainingCapacity();
+    collector.writes = 0;
+    try filter.feed(a, "\x1b[31mred\x1b[0m\x1b_", &collector);
+    try std.testing.expectEqual(@as(usize, 1), collector.writes);
+    try std.testing.expectEqualStrings("\x1b[31mred\x1b[0m", collector.out.items);
+    try std.testing.expect(filter.hasPending());
+
+    try filter.feed(a, "[32mgreen\x1b[0m", &collector);
+    try std.testing.expectEqual(@as(usize, 3), collector.writes);
+    try std.testing.expectEqualStrings("\x1b[31mred\x1b[0m\x1b_[32mgreen\x1b[0m", collector.out.items);
+    try std.testing.expect(!filter.hasPending());
+
+    // Underscores and non-Kitty APCs before `\x1b_G` do not confuse the `_`-anchored scan.
+    try std.testing.expectEqual(@as(?usize, null), Filter.findKittyStart("_G"));
+    try std.testing.expectEqual(@as(?usize, null), Filter.findKittyStart("a_b\x1b_X_G\x1b_"));
+    try std.testing.expectEqual(@as(?usize, 8), Filter.findKittyStart("_a\x1b_X_G_\x1b_Ga=q;\x1b\\"));
 }
 
 test "temporary file commands become chunked direct transmissions and the file is deleted" {
