@@ -1923,7 +1923,7 @@ test "session borrowers resume report events map to live local pane IDs without 
     pumpSessionControllers(app, &app.ghostty.?);
     try std.testing.expect(!workspace.session_controller.?.detached);
     const pane = app.activePane().?;
-    const metadata = @import("lua_panes.zig").contentInfo(app, pane.id).?.resume_metadata.?;
+    const metadata = @import("lua_panes.zig").contentInfo(app, pane.id, false).?.resume_metadata.?;
     try std.testing.expectEqualStrings("tool", metadata.program);
     try std.testing.expectEqualStrings("/work", metadata.cwd);
     try std.testing.expectEqual(@as(i64, 42), metadata.time);
@@ -1942,7 +1942,7 @@ test "session borrowers resume report events map to live local pane IDs without 
     defer a.free(clear);
     try connection.client.receive(p.header(.event, 0, clear.len), clear);
     pumpSessionControllers(app, &app.ghostty.?);
-    try std.testing.expect(@import("lua_panes.zig").contentInfo(app, pane.id).?.resume_metadata == null);
+    try std.testing.expect(@import("lua_panes.zig").contentInfo(app, pane.id, false).?.resume_metadata == null);
     try app.lua.?.runString("assert(#events == 1)");
 }
 
