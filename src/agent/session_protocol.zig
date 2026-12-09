@@ -87,6 +87,9 @@ pub const Hello = struct {
     /// Optional per-pane output credit window requested by the client. Zero
     /// uses the v1 default (`window`).
     window: u32 = 0,
+    /// Client accepts authenticated resume record notifications.
+    resume_record_events: bool = false,
+    resume_record_metadata: ?bool = null,
     /// Connector-only preflight, before any application request. New owners
     /// allow a normal GUI hello on this same connection after the probe.
     owner_probe: bool = false,
@@ -132,7 +135,7 @@ pub const handoff_notice_ms = 10_000;
 pub const cell_size_feature = "cell-size";
 pub const owner_features = [_][]const u8{ "respawn", "create-id", "retire-empty", "drain-empty", "tab-transfer", cell_size_feature };
 pub const windows_owner_features = owner_features ++ [_][]const u8{"wsl-keepalive"};
-pub const posix_owner_features = owner_features ++ [_][]const u8{"exec-handoff"};
+pub const posix_owner_features = owner_features ++ [_][]const u8{ "exec-handoff", "recover", "program-resume", "resume-inspect" };
 
 test "WSL keepalive validates bounded identities and cannot redirect production state" {
     const valid: WslHold = .{ .distro = "Guest & Distro", .user = "alice", .agent = "/opt/agent" };
@@ -241,6 +244,13 @@ pub const Op = enum {
     /// Attach to `session` (take over from any attached client). `panes`
     /// carries the client's pane sizes.
     attach,
+    /// Rebuild an on-disk session, restarting eligible shells and approved programs.
+    recover,
+    /// Explicitly query resume candidates for one recoverable session.
+    /// Ordinary list replies never contain command-line arguments.
+    resume_candidates,
+    /// Read the saved record for a single pane without attaching.
+    resume_inspect,
     detach,
     /// Kill `session` and all its panes.
     kill,
@@ -286,9 +296,25 @@ pub const Request = struct {
     transfer_session: ?[]const u8 = null,
     transfer_token: ?[]const u8 = null,
     transfer_panes: []const u32 = &.{},
+    resume_approvals: ?[]const ResumeApproval = null,
+};
+
+pub const ResumeApproval = struct { pane: u32, record: []const u8, argv: []const []const u8 };
+pub const ResumeInspection = struct { program: []const u8, argv: []const []const u8, cwd: []const u8, time: i64 };
+pub const ResumeCandidate = struct {
+    pane: u32,
+    record: []const u8,
+    program: []const u8,
+    argv: []const []const u8,
+    cwd: []const u8,
+    time: i64,
+    canonical_cwd: ?[]const u8 = null,
+    canonical_args: ?[]const u16 = null,
 };
 
 pub const PaneTransfer = struct { from: u32, to: u32 };
+
+pub const ResumeOutcome = enum { placeholder, launch_queued, launch_failed, shell_queued };
 
 pub const PaneInfo = struct {
     id: u32,
@@ -303,6 +329,9 @@ pub const PaneInfo = struct {
     /// Interactive shells close on exit; commands/apps normally retain output.
     /// Absent on older owners, which retain every exited pane.
     close_on_exit: bool = false,
+    recovered: ?bool = null,
+    /// Present only in the initial recovery reply, not in ordinary lists.
+    resume_outcome: ?ResumeOutcome = null,
 };
 
 pub const SessionInfo = struct {
@@ -311,7 +340,11 @@ pub const SessionInfo = struct {
     revision: u64,
     layout: []const u8 = "",
     panes: []const PaneInfo = &.{},
+    state: ?[]const u8 = null,
 };
+
+/// A dead placeholder without a process exit status. Impossible for waitpid.
+pub const restarted_exit = std.math.minInt(i32);
 
 /// Answer to a `Request` with the same `id`. Fields other than `id`, `ok`
 /// and `error` are present only for the ops that return them.
@@ -321,6 +354,10 @@ pub const Reply = struct {
     @"error": ?[]const u8 = null,
     session: ?SessionInfo = null,
     sessions: ?[]const SessionInfo = null,
+    resume_candidates: ?[]const ResumeCandidate = null,
+    resume_inspection: ?ResumeInspection = null,
+    resume_home: ?[]const u8 = null,
+    resume_root: bool = false,
     pane: ?u32 = null,
     revision: ?u64 = null,
     /// Owner-resolved exit policy for a spawned pane; absent on older owners.
@@ -340,6 +377,15 @@ pub const EventKind = enum {
     session_end,
     /// The owner dropped this pane's backlog; a fresh snapshot follows.
     resync,
+    resume_record,
+};
+
+pub const ResumeRecordAction = enum { accept, clear, reject, sync };
+pub const ResumeMetadata = struct { program: []const u8, cwd: []const u8, time: i64 };
+pub const ResumeRecordEvent = struct {
+    action: ResumeRecordAction,
+    reason: ?[]const u8 = null,
+    metadata: ?ResumeMetadata = null,
 };
 
 pub const Event = struct {
@@ -347,9 +393,10 @@ pub const Event = struct {
     session: []const u8,
     pane: ?u32 = null,
     takeover: ?TakeoverTrace = null,
+    resume_record: ?ResumeRecordEvent = null,
 };
 
-pub const AttachIntent = enum { unknown, open, restore, reclaim };
+pub const AttachIntent = enum { unknown, open, restore, reclaim, recover };
 
 pub const ClientTrace = struct {
     instance: []const u8 = "",

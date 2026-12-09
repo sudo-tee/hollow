@@ -78,6 +78,9 @@ pub const PosixPty = struct {
             var env_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
             defer env_arena.deinit();
             const envp = if (env_block) |env| buildEnvp(env_arena.allocator(), env) catch c._exit(1) else null;
+            // Mutate libc environ only after io.environ() consumers finish:
+            // unsetenv shifts pointers in-place and truncates the startup slice.
+            if (c.unsetenv("OSC7577_TOKEN") != 0 or c.unsetenv("HOLLOW_RESUME_FILE") != 0) c._exit(1);
             execWithPath(shell_path, argv, if (envp) |items| @ptrCast(@constCast(items.ptr)) else null);
             c._exit(if (direct != null or one_shot) 127 else 1);
         }
@@ -138,6 +141,8 @@ pub const PosixPty = struct {
             if (i < env_block.len and env_block[i] == 0) break;
         }
 
+        _ = env_map.swapRemove("OSC7577_TOKEN");
+        _ = env_map.swapRemove("HOLLOW_RESUME_FILE");
         return (try env_map.createPosixBlock(allocator, .{})).slice;
     }
 

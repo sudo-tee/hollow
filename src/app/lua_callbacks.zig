@@ -298,14 +298,25 @@ test "session borrowers workspace tab and split callbacks fence inherited persis
     try std.testing.expectEqual(@as(?u64, app.lua.?.generation), split_event.split_pane.lua_generation);
 }
 
-pub fn luaAttachSessionCallback(app_ptr: *anyopaque, session_id: []const u8, domain_name: ?[]const u8, name: ?[]const u8, callback_ref: c_int, intent: @import("../agent/session_protocol.zig").AttachIntent) void {
+pub fn luaResumeCandidatesCallback(app_ptr: *anyopaque, session: []const u8, domain: ?[]const u8, callback_ref: c_int) bool {
     const app: *App = @ptrCast(@alignCast(app_ptr));
     var queued = false;
-    defer if (!queued) {
-        if (app.lua) |*lua| lua.discardOperationCallbackFromLua(callback_ref);
-    };
+    var event: input.PendingInputEvent = .{ .resume_candidates = .{
+        .session_id = app.allocator.dupe(u8, session) catch return false,
+        .callback_ref = callback_ref,
+        .lua_generation = if (app.lua) |*lua| lua.generation else null,
+    } };
+    defer if (!queued) input.deinitPendingInputEvent(app.allocator, &event);
+    if (domain) |value| event.resume_candidates.domain = app.allocator.dupe(u8, value) catch return false;
+    queued = app.enqueueMouse(event);
+    return queued;
+}
+
+pub fn luaAttachSessionCallback(app_ptr: *anyopaque, session_id: []const u8, domain_name: ?[]const u8, name: ?[]const u8, callback_ref: c_int, intent: @import("../agent/session_protocol.zig").AttachIntent, approvals: ?[]const u8) bool {
+    const app: *App = @ptrCast(@alignCast(app_ptr));
+    var queued = false;
     var event: input.PendingInputEvent = .{ .attach_session = .{
-        .session_id = app.allocator.dupe(u8, session_id) catch return,
+        .session_id = app.allocator.dupe(u8, session_id) catch return false,
         .trace_intent = intent,
         .domain_name = null,
         .name = null,
@@ -313,9 +324,11 @@ pub fn luaAttachSessionCallback(app_ptr: *anyopaque, session_id: []const u8, dom
         .lua_generation = if (app.lua) |*lua| lua.generation else null,
     } };
     defer if (!queued) input.deinitPendingInputEvent(app.allocator, &event);
-    if (domain_name) |value| event.attach_session.domain_name = app.allocator.dupe(u8, value) catch return;
-    if (name) |value| event.attach_session.name = app.allocator.dupe(u8, value) catch return;
+    if (domain_name) |value| event.attach_session.domain_name = app.allocator.dupe(u8, value) catch return false;
+    if (name) |value| event.attach_session.name = app.allocator.dupe(u8, value) catch return false;
+    if (approvals) |value| event.attach_session.approvals = app.allocator.dupe(u8, value) catch return false;
     queued = app.enqueueMouse(event);
+    return queued;
 }
 
 pub fn luaCloseWorkspaceCallback(app_ptr: *anyopaque, workspace_id: ?usize) void {

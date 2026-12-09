@@ -27,6 +27,9 @@ pub const PaneState = struct {
     vt: VtKind,
     /// Shell-reported foreground command; the VT snapshot does not carry it.
     foreground: []const u8 = "",
+    recovered: ?struct { title: []const u8, cwd: []const u8 } = null,
+    program_resume: ?@import("resume_records.zig").Handoff = null,
+    pending_resume: ?struct { path: []const u8, deadline: i64, prompts: u32 } = null,
 };
 
 pub const SessionState = struct {
@@ -43,6 +46,7 @@ pub const DoomedState = struct { pid: i32, deadline: i64, killed: bool };
 pub const State = struct {
     listen_fd: i32,
     lock_fd: i32,
+    state_fd: ?i32 = null,
     /// Keeps the fallback image (`/proc/self/fd/<exe_fd>`) executable.
     exe_fd: i32,
     /// Build that wrote this payload; the successor never hands back to it.

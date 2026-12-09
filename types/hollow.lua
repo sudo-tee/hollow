@@ -186,10 +186,12 @@
 ---| "workspace:new"
 ---| "workspace:changed"
 ---| "workspace:closed"
+---| "workspace:resumed"
 ---| "session:handoff"
 ---| "session:notice"
 ---| "session:takeover"
 ---| "term:title_changed"
+---| "term:resume_record"
 ---| "term:tab_activated"
 ---| "term:tab_reordered"
 ---| "term:tab_closed"
@@ -244,10 +246,12 @@
 ---@field ["workspace:new"] { workspace: HollowWorkspace, index: integer }
 ---@field ["workspace:changed"] { workspace: HollowWorkspace, index: integer }
 ---@field ["workspace:closed"] { name?: string, session_id?: string, session_host?: string, session_ended?: boolean } `session_ended` is true only when the owner ended the session, false when just this client's views closed
+---@field ["workspace:resumed"] { workspace_id: integer, session_id: string, panes: HollowResumePaneOutcome[] }
 ---@field ["session:handoff"] { from: string, to: string, ok: boolean } The persistent-session owner replaced its runtime in place (`ok`), or the attempt failed and `from` kept serving; builds are 12-digit IDs
 ---@field ["session:notice"] { id: integer, close?: boolean, connecting?: boolean, level?: HollowNotifyLevel, title?: string, message?: string } A persistent-session connect or failure notice changed; `close` events carry only `id`. Call `host_api.activate_session_notice(id)` to cancel a connect or dismiss a failure
 ---@field ["session:takeover"] { workspace_id: integer, phase: "none"|"idle"|"confirming"|"connecting"|"failed", reason?: string } The active workspace's session moved to another window (`phase` other than `"none"`) and its reclaim progressed; `reason` names a failure
 ---@field ["term:title_changed"] { pane: HollowPane, old_title: string, new_title: string }
+---@field ["term:resume_record"] { pane_id: integer, action: "accept"|"clear"|"reject", reason?: string }
 ---@field ["term:tab_activated"] { tab: HollowTab }
 ---@field ["term:tab_reordered"] { tab: HollowTab }
 ---@field ["term:tab_closed"] { tab_id: integer }
@@ -615,6 +619,7 @@
 ---@field shell? string|string[]
 ---@field default_domain? string
 ---@field domains? table<string, string|HollowDomainConfig>
+---@field resume? HollowResumeConfig Program resume policy for persistent POSIX sessions
 ---@field env? table<string, string>
 ---@field workspace? HollowWorkspaceConfig
 ---@field watch_dirs? string[]
@@ -639,6 +644,7 @@
 ---@class HollowDomainConfig
 ---@field persist? boolean Experimental host-owned persistent workspaces; default false, Linux owner only
 ---@field restore? boolean Remember this domain's persistent sessions and reattach them at startup; default true when `persist` is set
+---@field resume? HollowResumeConfig Override program resume policy for this domain
 ---@field upgrade? "handoff"|"retire_empty"|"never" How a Linux/WSL session owner from an older Hollow is replaced; `handoff` (default) execs the new agent in place and keeps live panes, `retire_empty` waits until it has no sessions, `never` leaves it running
 ---@field pty? HollowDomainPtyConfig Experimental agent terminal transport; applies only to agent-backed domains
 ---@field shell? string
@@ -700,6 +706,7 @@
 ---@field frame { x: integer, y: integer, width: integer, height: integer }
 ---@field foreground_process string
 ---@field program_status HollowProgramStatus[] OSC 7501 records, oldest updated first.
+---@field resume? { program: string, cwd: string, time: integer } Latest saved OSC 7577 report in a persistent pane; time is Unix seconds.
 ---@field tags string[]
 ---@field size HollowSize
 
@@ -2071,8 +2078,17 @@ function term.new_workspace(opts) end
 
 ---Attach an existing host-owned session explicitly; completion runs asynchronously.
 ---@param session_id string Non-empty, at most 128 bytes, without NUL
----@param opts? { domain?: string, name?: string, trace_intent?: 'open'|'restore', on_complete?: fun(result: HollowWorkspaceOpenResult) }
+---@param opts? { domain?: string, name?: string, trace_intent?: 'open'|'restore'|'recover', on_complete?: fun(result: HollowWorkspaceOpenResult), resume_approvals?: HollowResumeApproval[] }
 function term.attach_session(session_id, opts) end
+
+---@class HollowResumeApproval
+---@field pane integer Owner pane ID
+---@field record string Owner-provided record fingerprint
+---@field argv string[] Approved subsequence of the original argv (internal recovery use)
+
+---@class HollowResumePaneOutcome
+---@field owner_pane_id integer Owner pane ID, not the GUI pane ID
+---@field outcome "placeholder"|"launch_queued"|"launch_failed"|"shell_queued"|"unknown"
 
 ---@class HollowSessionPaneInfo
 ---@field id integer Owner pane id
@@ -2085,6 +2101,7 @@ function term.attach_session(session_id, opts) end
 
 ---@class HollowSessionInfo
 ---@field id string
+---@field state? 'recoverable' Saved POSIX session with no live processes
 ---@field attached boolean Some client (this GUI or another) is attached
 ---@field open boolean A workspace in this GUI views the session
 ---@field revision integer
@@ -3551,7 +3568,7 @@ function plugins.sync() end
 ---@field close_tab fun()
 ---@field switch_tab fun(index: integer)
 ---@field new_workspace fun(opts?: { cwd?: string })
----@field attach_session fun(opts: { session_id: string, domain?: string, name?: string, trace_intent?: 'open'|'restore', on_complete?: fun(result: HollowWorkspaceOpenResult) })
+---@field attach_session fun(opts: { session_id: string, domain?: string, name?: string, trace_intent?: 'open'|'restore'|'recover', on_complete?: fun(result: HollowWorkspaceOpenResult), resume_approvals_json?: string }): boolean
 ---@field defer fun(handler: fun(), timeout_ms?: integer)
 ---@field schedule fun(handler: fun())
 ---@field close_workspace fun()
@@ -3671,6 +3688,23 @@ function plugins.sync() end
 ---@class HollowClipboardNamespace
 ---@field write fun(text:string):boolean Queue a clipboard write; false if unavailable or rejected. Embedded NUL is unsupported.
 
+---@class HollowResumeConfig
+---@field enabled? boolean Collect and resume reports; defaults to true on persistent POSIX sessions
+---@field defaults? boolean Use built-in trust rules; defaults to true
+---@field allow_root? boolean Permit collection and recovery for root; defaults to false
+---@field trust? table<string, HollowResumeRule|false> Rules keyed by program basename
+
+---@alias HollowResumeMatcher fun(word: string, context: table): boolean
+---@alias HollowResumeFlag "keep"|"drop"|"refuse"|false
+
+---@class HollowResumeRule
+---@field command (string|string[]|HollowResumeMatcher)[] Exact prefix; first word must be a literal or list of literals
+---@field flags? table<string, HollowResumeFlag|{[1]: HollowResumeFlag, values?: integer}>
+---@field dir? string|string[] Restrict the recorded working directory
+
+---@class HollowResumeNamespace
+---@field match { uuid: HollowResumeMatcher, id: HollowResumeMatcher, name: HollowResumeMatcher, any: HollowResumeMatcher, under: fun(dir: string): HollowResumeMatcher }
+
 ---@class Hollow
 ---@field clipboard HollowClipboardNamespace
 ---@field activity HollowActivityNamespace
@@ -3680,6 +3714,7 @@ function plugins.sync() end
 ---@field fonts HollowFontsNamespace
 ---@field json HollowJsonNamespace
 ---@field term HollowTermNamespace
+---@field resume HollowResumeNamespace
 ---@field workspace HollowWorkspaceNamespace
 ---@field async HollowAsyncNamespace
 ---@field events HollowEventsNamespace

@@ -180,11 +180,14 @@ fn prependPath(allocator: std.mem.Allocator, key: []const u8, prefix: []const u8
     try setEnv(allocator, key, value);
 }
 
-const bashRc =
+const bashResume =
+    "declare -g +x _hollow_resume_file=\"${HOLLOW_RESUME_FILE-}\"\n" ++
+    "unset HOLLOW_RESUME_FILE\n";
+const bashRc = bashResume ++
     "[ -f /etc/bash.bashrc ] && source /etc/bash.bashrc\n" ++
     "[ -f \"$HOME/.bashrc\" ] && source \"$HOME/.bashrc\"\n" ++
     "source \"$HOLLOW_SHELL_INTEGRATION_DIR/bash.sh\"\n";
-const bashLogin =
+const bashLogin = bashResume ++
     "set +o posix\n" ++
     // Bash initializes this default before reading ENV, while still in POSIX
     // mode. Restore the Bash default, but preserve an explicit inherited value.
@@ -205,6 +208,8 @@ const bashLogin =
     "fi\n" ++
     "source \"$HOLLOW_SHELL_INTEGRATION_DIR/bash.sh\"\n";
 const zshEnv =
+    "typeset -g +x _hollow_resume_file=\"${HOLLOW_RESUME_FILE-}\"\n" ++
+    "unset HOLLOW_RESUME_FILE\n" ++
     "[ -n \"$HOLLOW_ORIGINAL_ZDOTDIR\" ] || HOLLOW_ORIGINAL_ZDOTDIR=\"$HOME\"\n" ++
     "export HOLLOW_ORIGINAL_ZDOTDIR\n" ++
     "[ -f \"$HOLLOW_ORIGINAL_ZDOTDIR/.zshenv\" ] && source \"$HOLLOW_ORIGINAL_ZDOTDIR/.zshenv\"\n";
