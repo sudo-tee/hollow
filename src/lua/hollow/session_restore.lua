@@ -289,8 +289,8 @@ local function restore_domain(domain, entries, fallback)
   local ok, queued = pcall(hollow.term.list_sessions, {
     domain = domain,
     on_complete = function(result)
-      state.pending = state.pending - 1
       if not (result and result.success and type(result.sessions) == "table") then
+        state.pending = state.pending - 1
         state.uncertain = true
         notify("Could not list sessions in " .. domain .. "; nothing was restored.", {
           level = "warn",
@@ -336,17 +336,18 @@ local function restore_domain(domain, entries, fallback)
             domain
           ),
           function(take_over)
-            state.prompting = false
             if take_over then
               for _, entry in ipairs(elsewhere) do
                 attach(entry)
               end
             end
+            state.prompting = false
             settle()
             busy(-1)
           end
         )
       end
+      state.pending = state.pending - 1
       settle()
       busy(-1)
     end,

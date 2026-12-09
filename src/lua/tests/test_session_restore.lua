@@ -197,6 +197,36 @@ describe("session restore", function()
     harness.assert_equal(ids(), "main:interrupted")
   end)
 
+  it(
+    "does not spawn a fallback workspace mid-loop when an earlier recovery fails synchronously",
+    function()
+      local original_attach = hollow.term.attach_session
+      hollow.term._resume_candidates = function()
+        return false
+      end
+      hollow.term.attach_session = function(id, opts)
+        if id == "first" then
+          error("queue full")
+        end
+        return original_attach(id, opts)
+      end
+      remembered({
+        { domain = "main", id = "first", host = "h" },
+        { domain = "main", id = "second", host = "h" },
+      })
+      hollow._session_startup("main", { fallback = true })
+      calls.list[1].on_complete({
+        success = true,
+        host = "h",
+        sessions = {
+          { id = "first", state = "recoverable" },
+          { id = "second", open = true },
+        },
+      })
+      harness.assert_equal(#calls.new, 0, "later open session must prevent a fallback workspace")
+    end
+  )
+
   it("refocuses the last active session once every restore settles", function()
     new_workspace("main", "a")
     new_workspace("main", "b")

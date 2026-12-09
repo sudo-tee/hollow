@@ -42,7 +42,7 @@ pub fn remove(dir: c_int, id: [32]u8) !void {
 }
 
 fn parse(a: std.mem.Allocator, bytes: []const u8, id: [32]u8) !State {
-    const saved = try std.json.parseFromSliceLeaky(State, a, bytes, .{ .allocate = .alloc_always });
+    const saved = try std.json.parseFromSliceLeaky(State, a, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
     if (!std.mem.eql(u8, saved.id, &id) or saved.panes.len == 0 or saved.panes.len > max_panes or
         (saved.next_pane != null and (saved.next_pane.? == 0 or saved.next_pane.? > @as(u64, std.math.maxInt(u32)) + 1)) or
         saved.layout.len > p.control_limit) return error.InvalidState;
@@ -51,7 +51,7 @@ fn parse(a: std.mem.Allocator, bytes: []const u8, id: [32]u8) !State {
     for (saved.panes, 0..) |pane, i| {
         if (pane.id == 0 or std.mem.indexOfScalar(u8, pane.cwd, 0) != null) return error.InvalidState;
         for (saved.panes[0..i]) |previous| if (previous.id == pane.id) return error.InvalidState;
-        const spawn = try std.json.parseFromSliceLeaky(p.Spawn, a, pane.spawn, .{});
+        const spawn = try std.json.parseFromSliceLeaky(p.Spawn, a, pane.spawn, .{ .ignore_unknown_fields = true });
         const cols = pane.cols orelse spawn.cols;
         const rows = pane.rows orelse spawn.rows;
         cells += @as(usize, cols) * rows;
@@ -152,4 +152,19 @@ pub fn write(dir: c_int, id: [32]u8, bytes: []const u8) !void {
     if (c.fsync(fd) != 0) return error.StateWriteFailed;
     if (std.c.renameat(dir, &tmp, dir, &filename(id)) != 0) return error.StateWriteFailed;
     if (c.fsync(dir) != 0) return error.StateSyncFailed;
+}
+
+test "recovery state parser ignores unknown fields for downgrade safety" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const id = "0123456789abcdef0123456789abcdef".*;
+    const raw =
+        \\{"id":"0123456789abcdef0123456789abcdef","revision":3,"future_state":true,"layout":"{}","panes":[
+        \\  {"id":1,"spawn":"{\"cols\":80,\"rows\":24,\"future_spawn\":1}","title":"sh","cwd":"/tmp","future_pane":"x"}
+        \\]}
+    ;
+    const saved = try parse(arena.allocator(), raw, id);
+    try std.testing.expectEqual(@as(u64, 3), saved.revision);
+    try std.testing.expectEqual(@as(usize, 1), saved.panes.len);
+    try std.testing.expectError(error.MissingField, parse(arena.allocator(), "{\"unexpected\":true}", id));
 }

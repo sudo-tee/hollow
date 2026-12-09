@@ -60,7 +60,6 @@ pub const PosixPty = struct {
         var master: c_int = -1;
         const pid = c.forkpty(&master, null, null, &winsize);
         if (pid == 0) {
-            if (c.unsetenv("OSC7577_TOKEN") != 0 or c.unsetenv("HOLLOW_RESUME_FILE") != 0) c._exit(1);
             if (cwd) |dir| {
                 const dir_z = std.heap.page_allocator.dupeSentinel(u8, dir, 0) catch c._exit(1);
                 defer std.heap.page_allocator.free(dir_z);
@@ -79,6 +78,9 @@ pub const PosixPty = struct {
             var env_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
             defer env_arena.deinit();
             const envp = if (env_block) |env| buildEnvp(env_arena.allocator(), env) catch c._exit(1) else null;
+            // Mutate libc environ only after io.environ() consumers finish:
+            // unsetenv shifts pointers in-place and truncates the startup slice.
+            if (c.unsetenv("OSC7577_TOKEN") != 0 or c.unsetenv("HOLLOW_RESUME_FILE") != 0) c._exit(1);
             execWithPath(shell_path, argv, if (envp) |items| @ptrCast(@constCast(items.ptr)) else null);
             c._exit(if (direct != null or one_shot) 127 else 1);
         }

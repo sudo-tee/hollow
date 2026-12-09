@@ -107,7 +107,7 @@ fn nodeScriptName(exe: []const u8, cmdline: []const u8, requested: []const u8) ?
     if (std.mem.eql(u8, requested, "pi") and
         (std.mem.endsWith(u8, script, "/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js") or
             std.mem.endsWith(u8, script, "/node_modules/@mariozechner/pi-coding-agent/dist/cli.js"))) return "pi";
-    return if (std.mem.eql(u8, requested, name) or std.mem.eql(u8, requested, script)) name else null;
+    return if (std.mem.eql(u8, requested, name) or std.mem.eql(u8, requested, script)) std.fs.path.basename(requested) else null;
 }
 
 pub fn foreground(pid: i32, start: u64) ?bool {
@@ -260,9 +260,13 @@ test "proc stat uses the final comm delimiter and extracts tty and start time" {
 }
 
 test "resume resolves a Node launcher from its absolute script argument only" {
+    var args_buf = "/usr/bin/node\x00/opt/bin/claude\x00--launch-secret\x00".*;
+    const by_name = nodeScriptName("node", &args_buf, "claude").?;
+    const by_path = nodeScriptName("node", &args_buf, "/opt/bin/claude").?;
+    @memset(&args_buf, 'X');
+    try std.testing.expectEqualStrings("claude", by_name);
+    try std.testing.expectEqualStrings("claude", by_path);
     const args = "/usr/bin/node\x00/opt/bin/claude\x00--launch-secret\x00";
-    try std.testing.expectEqualStrings("claude", nodeScriptName("node", args, "claude").?);
-    try std.testing.expectEqualStrings("claude", nodeScriptName("node", args, "/opt/bin/claude").?);
     try std.testing.expect(nodeScriptName("node", args, "/elsewhere/claude") == null);
     try std.testing.expect(nodeScriptName("node", args, "opencode") == null);
     try std.testing.expect(nodeScriptName("sh", args, "claude") == null);

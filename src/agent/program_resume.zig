@@ -1,6 +1,7 @@
 //! OSC 7577 report authentication and syntax. No process or filesystem I/O.
 const std = @import("std");
 
+pub const osc_prefix = "7577;";
 pub const max_body = 4096;
 pub const max_args = 64;
 pub const clock_window = 60;
@@ -20,9 +21,8 @@ pub const Inbox = struct {
 
     /// Content is the entire unknown OSC, without introducer or terminator.
     pub fn pushOsc(self: *Inbox, content: []const u8, truncated: bool) void {
-        const prefix = "7577;";
-        if (!std.mem.startsWith(u8, content, prefix)) return;
-        const body = content[prefix.len..];
+        if (!std.mem.startsWith(u8, content, osc_prefix)) return;
+        const body = content[osc_prefix.len..];
         if (truncated or body.len > max_body) {
             self.truncated +|= 1;
             return;

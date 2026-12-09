@@ -80,7 +80,7 @@ pub const Vt = struct {
         const inbox = try self.allocator.create(program_resume.Inbox);
         errdefer self.allocator.destroy(inbox);
         inbox.* = .{};
-        try self.setValue(g.GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES, usize, program_resume.max_body);
+        try self.setValue(g.GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES, usize, program_resume.osc_prefix.len + program_resume.max_body);
         try check(g.ghostty_terminal_set(self.terminal, opt(g.GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE), @ptrCast(&unknownSequence)));
         self.resume_inbox = inbox;
         return inbox;
@@ -411,6 +411,12 @@ test "owner VT captures only complete OSC 7577 bodies, across writes" {
     try std.testing.expectEqualStrings("second", inbox.pop().?);
     vt.write("\x1b]7577;aborted\x1b[0m\x1b]7577;cancelled\x18");
     try std.testing.expect(inbox.pop() == null);
+
+    vt.write("\x1b]7577;");
+    vt.write(&@as([program_resume.max_body]u8, @splat('y')));
+    vt.write("\x07");
+    try std.testing.expectEqual(@as(usize, program_resume.max_body), inbox.pop().?.len);
+    try std.testing.expectEqual(@as(u64, 0), inbox.truncated);
 
     vt.write("\x1b]7577;");
     vt.write(&@as([program_resume.max_body + 1]u8, @splat('x')));

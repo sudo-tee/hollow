@@ -1455,7 +1455,7 @@ pub const Owner = struct {
         if (self.resume_dir == null) return arena.alloc(p.ResumeCandidate, 0);
         var out: std.ArrayList(p.ResumeCandidate) = .empty;
         for (saved.panes) |metadata| {
-            const spawn = try std.json.parseFromSliceLeaky(p.Spawn, arena, metadata.spawn, .{});
+            const spawn = try std.json.parseFromSliceLeaky(p.Spawn, arena, metadata.spawn, .{ .ignore_unknown_fields = true });
             const selected = candidateIndex(spawn, metadata, saved.saved_at) orelse continue;
             const record = metadata.resume_records.?[selected];
             const key = try resume_exec.fingerprint(arena, record);
@@ -1491,7 +1491,7 @@ pub const Owner = struct {
         var launches: std.ArrayList(Launch) = .empty;
         var shells: std.ArrayList(*Pane) = .empty;
         for (saved.panes) |metadata| {
-            const spawn = try std.json.parseFromSliceLeaky(p.Spawn, arena, metadata.spawn, .{});
+            const spawn = try std.json.parseFromSliceLeaky(p.Spawn, arena, metadata.spawn, .{ .ignore_unknown_fields = true });
             const cols = metadata.cols orelse spawn.cols;
             const rows = metadata.rows orelse spawn.rows;
             const vt = try Vt.create(self.a, cols, rows, self.scrollback_bytes);
