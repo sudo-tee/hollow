@@ -47,13 +47,8 @@ pub fn inspect(pid: i32, first: i32, master: c_int, uid: u32, reported_program: 
     if (current_stat.parent != c.getpid()) return error.NotDescendant;
 
     var exe_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const exe = std.fs.path.basename(try readLink(root, "exe", &exe_buf));
-    var cmdline: [2 * std.fs.max_path_bytes + 2]u8 = undefined;
-    const program = if (reported_program) |word| blk: {
-        if (!isNode(exe) or std.mem.eql(u8, exe, std.fs.path.basename(word))) break :blk exe;
-        const args = readFieldPrefix(root, "cmdline", &cmdline) catch break :blk exe;
-        break :blk nodeScriptName(exe, args, word) orelse exe;
-    } else exe;
+    const exe = try readLink(root, "exe", &exe_buf);
+    const program = if (reported_program) |word| programIdentity(root, exe, word) else std.fs.path.basename(exe);
     if (program.len == 0 or program.len > out.program_buf.len or !protocol.validText(program)) return error.InvalidProgram;
     @memcpy(out.program_buf[0..program.len], program);
     out.program_len = program.len;
@@ -68,6 +63,33 @@ pub fn inspect(pid: i32, first: i32, master: c_int, uid: u32, reported_program: 
 
 fn isNode(exe: []const u8) bool {
     return std.mem.eql(u8, exe, "node") or std.mem.eql(u8, exe, "nodejs");
+}
+
+fn programIdentity(proc: c_int, exe: []const u8, requested: []const u8) []const u8 {
+    const name = std.fs.path.basename(exe);
+    if (std.mem.eql(u8, requested, "claude") and isClaudeInstall(proc, exe)) return "claude";
+    if (!isNode(name) or std.mem.eql(u8, name, std.fs.path.basename(requested))) return name;
+    var cmdline: [2 * std.fs.max_path_bytes + 2]u8 = undefined;
+    const args = readFieldPrefix(proc, "cmdline", &cmdline) catch return name;
+    return nodeScriptName(name, args, requested) orelse name;
+}
+
+fn isClaudeInstall(proc: c_int, exe: []const u8) bool {
+    // The Nix package execs this file with argv[0] set to "claude".
+    if (std.mem.startsWith(u8, exe, "/nix/store/") and std.mem.endsWith(u8, exe, "/bin/.claude-wrapped")) {
+        const package = std.fs.path.basename(std.fs.path.dirname(std.fs.path.dirname(exe) orelse return false) orelse return false);
+        if (std.mem.indexOf(u8, package, "-claude-code-") != null) return true;
+    }
+    // Anthropic's native installer uses a symlink to a version-named binary.
+    const home = c.getenv("HOME") orelse return false;
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/.local/bin/claude", .{std.mem.span(home)}, 0) catch return false;
+    const linux = std.os.linux;
+    var actual: linux.Statx = undefined;
+    var installed: linux.Statx = undefined;
+    if (linux.errno(linux.statx(proc, "exe", 0, .BASIC_STATS, &actual)) != .SUCCESS or
+        linux.errno(linux.statx(linux.AT.FDCWD, path, 0, .BASIC_STATS, &installed)) != .SUCCESS) return false;
+    return actual.ino == installed.ino and actual.dev_major == installed.dev_major and actual.dev_minor == installed.dev_minor;
 }
 
 /// Only recognize `node /absolute/script`. Interpreter options and eval
@@ -93,6 +115,42 @@ pub fn foreground(pid: i32, start: u64) ?bool {
 
 fn isForeground(stat: Stat) bool {
     return stat.tty != 0 and stat.group > 0 and stat.group == stat.foreground;
+}
+
+pub const HookTerminal = struct { pid: i32, fd: c_int };
+
+/// Hooks have JSON on stdin and captured stdout. Find the terminal of the
+/// actual Claude ancestor, even if the hook has no controlling terminal.
+pub fn claudeHookTerminal() !HookTerminal {
+    var pid = c.getppid();
+    for (0..records.max_ancestors) |_| {
+        if (pid <= 1) break;
+        const proc = try openProc(pid);
+        defer _ = c.close(proc);
+        const stat = try readStat(proc);
+        if (stat.parent == pid) break;
+        var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const exe = readLink(proc, "exe", &path_buf) catch {
+            pid = stat.parent;
+            continue;
+        };
+        if (std.mem.eql(u8, programIdentity(proc, exe, "claude"), "claude")) {
+            if (!isForeground(stat)) return error.WrongTerminal;
+            for ([_][*:0]const u8{ "fd/0", "fd/1", "fd/2" }) |name| {
+                const fd = c.openat(proc, name, c.O_WRONLY | c.O_NOCTTY | c.O_CLOEXEC | c.O_NONBLOCK);
+                if (fd < 0) continue;
+                var session: c.pid_t = 0;
+                const same = c.ioctl(fd, c.TIOCGSID, &session) == 0 and session == stat.session;
+                const after = readStat(proc) catch null;
+                if (same and after != null and after.?.start == stat.start and isForeground(after.?))
+                    return .{ .pid = pid, .fd = fd };
+                _ = c.close(fd);
+            }
+            return error.WrongTerminal;
+        }
+        pid = stat.parent;
+    }
+    return error.ClaudeProcessUnavailable;
 }
 
 fn sameTty(master: c_int, tty: u32, session: i32) bool {

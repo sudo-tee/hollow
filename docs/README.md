@@ -25,6 +25,7 @@ The is the main entry point for Hollow's documentation.
 - [Workspace picker](workspace-picker.md) — domain categories, SSH project/session loading, and creation actions
 - [Persistent sessions](persistent-sessions-guide.md) — experimental host-owned terminals and explicit reattachment
 - [Program resume](program-resume.md) — restart trusted programs after a persistent session loses its owner
+- [Agent integrations](agent-integrations.md) — let coding agents drive Hollow and resume Claude Code conversations
 - [Session diagnostics](session-diagnostics.md) — ownership tracing
 - [Themes](themes.md) — built-in themes, custom themes, palette overrides
 - [Background](background.md) — transparency, shaders and Powerline separators

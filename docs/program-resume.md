@@ -7,7 +7,10 @@ Reattaching to a live workspace does not restart anything.
 Native Windows owners and non-persistent workspaces do not use program resume.
 
 Hollow's recovery checks cover owner crashes, `SIGTERM`, and `wsl --terminate` on a disposable WSL 2 distro.
-Global `wsl --shutdown` and Windows reboot are separate scenarios that have not been verified.
+A manual `wsl --shutdown` test restored layouts and shell prompts after relaunching Hollow.
+With Hollow's Claude Code hook installed, a subsequent test also restored the Claude conversation.
+An open Hollow window does not automatically reconnect after transport loss.
+Windows reboot recovery has not been verified.
 
 ## Set up program resume
 
@@ -92,6 +95,10 @@ hollow.config.set({
   },
 })
 ```
+
+### Claude Code hook
+
+Use Hollow's [agent integrations installer](agent-integrations.md#reopen-claude-code-conversations) inside the Linux or WSL environment where Claude runs.
 
 ## If a program did not restart
 

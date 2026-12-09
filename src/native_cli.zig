@@ -223,6 +223,22 @@ const Runner = struct {
         if (std.mem.eql(u8, command_name, "events")) return try self.executeEvents(args, false);
         if (std.mem.eql(u8, command_name, "job")) return try self.executeJob(args);
         if (std.mem.eql(u8, command_name, "session")) return try self.executeSession(args);
+        if (std.mem.eql(u8, command_name, "integrations")) {
+            if (builtin.os.tag != .linux)
+                return self.fail("run integrations inside Linux or WSL", "unsupported", 2);
+            if (args.len == 1 and std.mem.eql(u8, args[0], "claude-hook")) {
+                @import("cli/claude_hook_linux.zig").run(self.allocator);
+                return;
+            }
+            const usage = "usage: hollow-cli integrations install|status|uninstall claude|skill";
+            if (args.len != 2) return self.fail(usage, "invalid_args", 2);
+            const integrations = @import("cli/integrations_linux.zig");
+            const action = std.meta.stringToEnum(integrations.Action, args[0]) orelse return self.fail(usage, "invalid_args", 2);
+            const target = std.meta.stringToEnum(integrations.Target, args[1]) orelse return self.fail(usage, "invalid_args", 2);
+            const result = try integrations.run(self.allocator, action, target);
+            if (!self.options.quiet) try writeConsoleText(result, false);
+            return;
+        }
         if (std.mem.eql(u8, command_name, "capabilities")) {
             if (args.len != 0) return self.fail("capabilities takes no arguments", "invalid_args", 2);
             return self.printQuery(.{ .data = .{ .capabilities = .{} } });
@@ -1628,7 +1644,7 @@ test "program status CLI builds owned shared commands and validates arguments" {
 fn helpText() []const u8 {
     return "usage: hollow-cli [--pretty] [--quiet] [--envelope] [--timeout seconds] [--transport auto|socket|file|osc] <command>\n" ++
         "       hollow cli <same options and commands>\n" ++
-        "commands: api, capabilities, events, job, session, get, workspace, tab, pane, focus, scroll, config, run, send-keys, emit, notify, program-status, ui, wait\n" ++
+        "commands: api, capabilities, events, job, session, integrations, get, workspace, tab, pane, focus, scroll, config, run, send-keys, emit, notify, program-status, ui, wait\n" ++
         "api list | describe <name> | call <name> [args-json]\n" ++
         "get activities [--view inbox|history|running] [--pane ID] [--workspace NAME] [--kind notification|bell|program] [--severity info|warn|error|success]\n" ++
         "get pane [--id ID] [--resume]\n" ++
@@ -1640,6 +1656,7 @@ fn helpText() []const u8 {
         "job get|output|wait|cleanup --id ID --token TOKEN\n" ++
         "job wait --id ID --token TOKEN [--auto-close]\n" ++
         "session list [--domain NAME] | kill <id> [--domain NAME] | attach <id> [--domain NAME] [--name NAME]\n" ++
+        "integrations install|status|uninstall claude|skill  (Linux/WSL)\n" ++
         "wait <revision> | command|process-exit|status-change --after N --pane ID [--command-id N]\n" ++
         "program-status set <idle|working|done|blocked|error> [--pane ID] [--id TASK] [--kind none|permission|question|auth] [--progress 0..100] [--app TEXT] [--title TEXT] [--message TEXT]\n" ++
         "program-status get [--pane ID]\nprogram-status clear [--pane ID] [--id TASK]\n";

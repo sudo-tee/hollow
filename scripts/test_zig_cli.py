@@ -2,9 +2,12 @@
 """Exercise the built CLI against fake socket/file/PTY hosts, without a GUI."""
 import json
 import base64
+import hashlib
 import os
 import select
 from pathlib import Path
+import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -32,6 +35,115 @@ class CliTests(unittest.TestCase):
     def run_cli(self, *args, env=None):
         return subprocess.run([CLI, *args], env=env or self.env(), capture_output=True,
                               text=True, timeout=5)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "guest integration")
+    def test_integrations_preserve_existing_claude_hooks_and_skills(self):
+        with tempfile.TemporaryDirectory() as root:
+            home = Path(root)
+            config = home / "claude's config"
+            config.mkdir()
+            settings = config / "settings.json"
+            original = {"model": "sonnet", "hooks": {"SessionStart": [
+                {"hooks": []},
+                {"matcher": "startup", "hooks": [{"type": "command", "command": "rex hook"}]},
+            ]}}
+            settings.write_text(json.dumps(original))
+            env = self.env(HOME=root, CLAUDE_CONFIG_DIR=str(config))
+
+            def integration(*args):
+                reply = self.run_cli("integrations", *args, env=env)
+                self.assertEqual(reply.returncode, 0, reply.stderr)
+                return reply.stdout
+
+            self.assertIn("missing", integration("status", "claude"))
+            self.assertIn("installed", integration("install", "claude"))
+            first = settings.read_bytes()
+            integration("install", "claude")
+            self.assertEqual(settings.read_bytes(), first)
+            self.assertIn("installed", integration("status", "claude"))
+            installed = json.loads(first)
+            handler = installed["hooks"]["SessionStart"][-1]["hooks"][0]["command"]
+            self.assertEqual(subprocess.run(handler, shell=True, env=env, timeout=5).returncode, 0)
+            integration("uninstall", "claude")
+            self.assertEqual(json.loads(settings.read_bytes()), original)
+            self.assertFalse((config / "hollow/hollow-cli").exists())
+
+            integration("install", "skill")
+            shared = home / ".agents/skills/hollow/SKILL.md"
+            claude = config / "skills/hollow/SKILL.md"
+            self.assertEqual(shared.read_bytes(), claude.read_bytes())
+            self.assertIn(b"get current-pane", shared.read_bytes())
+            shared.write_text("My own skill")
+            self.assertNotEqual(self.run_cli("integrations", "install", "skill", env=env).returncode, 0)
+            integration("uninstall", "skill")
+            self.assertEqual(shared.read_text(), "My own skill")
+            self.assertFalse(claude.exists())
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux controlling terminal")
+    def test_claude_hook_reports_to_the_ancestor_tty_and_keeps_shutdown_record(self):
+        import errno
+        import pty
+
+        token = "A" * 43
+        session = "c317ae02-34a0-4dbb-93b8-cc8e77980c90"
+        with tempfile.TemporaryDirectory() as root:
+            # A version-named executable behind ~/.local/bin/claude matches
+            # Claude's native Linux install layout.
+            fake = Path(root) / "2.1.339"
+            shutil.copy2(sys.executable, fake)
+            launcher = Path(root) / ".local/bin/claude"
+            launcher.parent.mkdir(parents=True)
+            launcher.symlink_to(fake)
+            program = """
+import json, os, subprocess, sys
+for event, reason in (("SessionStart", ""), ("SessionEnd", "other"), ("SessionEnd", "prompt_input_exit")):
+    payload = json.dumps(dict(hook_event_name=event, reason=reason, session_id=sys.argv[2]))
+    result = subprocess.run([sys.argv[1], "integrations", "claude-hook"], input=payload,
+                            capture_output=True, text=True, timeout=3)
+    assert result.returncode == 0 and not result.stdout and not result.stderr, result
+"""
+            env = self.env(HOME=root, HOLLOW_TRANSPORT="osc", OSC7577_TOKEN=token,
+                           PYTHONHOME=f"{sys.base_prefix}:{sys.base_exec_prefix}")
+            pid, fd = pty.fork()
+            if pid == 0:
+                os.execve(str(launcher), [str(launcher), "-c", program, CLI, session], env)
+            output = bytearray()
+            status = None
+            waited = 0
+            try:
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline:
+                    ready, _, _ = select.select([fd], [], [], max(0, deadline - time.monotonic()))
+                    if not ready:
+                        break
+                    try:
+                        chunk = os.read(fd, 4096)
+                    except OSError as err:
+                        if err.errno != errno.EIO:  # Linux PTY EOF after the slave closes.
+                            raise
+                        break
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                waited, status = os.waitpid(pid, os.WNOHANG)
+                self.assertEqual(waited, pid, output)
+            finally:
+                os.close(fd)
+                if not waited:
+                    os.kill(pid, signal.SIGKILL)
+                    os.waitpid(pid, 0)
+            self.assertTrue(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, output)
+            reports = bytes(output).split(b"\x1b]7577;")[1:]
+            self.assertEqual(len(reports), 2, output)
+            fields = []
+            for report in reports:
+                body, mac = report.removesuffix(b"\x1b\\").rsplit(b":mac=", 1)
+                self.assertEqual(mac.decode(), hashlib.sha256(body + b":" + token.encode()).hexdigest())
+                fields.append(dict(pair.split(b"=", 1) for pair in body.split(b":")))
+                self.assertEqual(fields[-1][b"pid"], str(pid).encode())
+            self.assertEqual([base64.b64decode(arg).decode() for arg in fields[0][b"argv"].split(b",")],
+                             ["claude", "--resume", session])
+            self.assertEqual(fields[1][b"clear"], b"1")
 
     def socket_call(self, args, response, unix=False):
         with tempfile.TemporaryDirectory() as root:

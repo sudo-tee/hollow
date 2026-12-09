@@ -215,7 +215,7 @@ fn reject(pid: ?Pid, reason: RejectReason) Result {
     return .{ .rejected = .{ .pid = pid, .reason = reason } };
 }
 
-fn mac(fields: []const u8, token: []const u8) [64]u8 {
+pub fn mac(fields: []const u8, token: []const u8) [64]u8 {
     var hash = std.crypto.hash.sha2.Sha256.init(.{});
     hash.update(fields);
     hash.update(":");
