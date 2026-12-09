@@ -125,7 +125,7 @@ return {
   ["hollow.tbl.new"] = "fun(t:table|nil): HollowTbl",
   ["hollow.tbl.range"] = "fun(start:integer, stop:integer, step?:integer): HollowTbl",
   ["hollow.term.add_pane_tag"] = "fun(tag: string, pane_id?: integer)",
-  ["hollow.term.attach_session"] = "fun(session_id: string Non-empty, at most 128 bytes, without NUL, opts?: { domain?: string, name?: string, trace_intent?: 'open'|'restore', on_complete?: fun(result: HollowWorkspaceOpenResult) })",
+  ["hollow.term.attach_session"] = "fun(session_id: string Non-empty, at most 128 bytes, without NUL, opts?: { domain?: string, name?: string, trace_intent?: 'open'|'restore'|'recover', on_complete?: fun(result: HollowWorkspaceOpenResult), resume_approvals?: HollowResumeApproval[] })",
   ["hollow.term.bell"] = "fun(pane_id?: integer)",
   ["hollow.term.close_pane"] = "fun(pane_id?: integer)",
   ["hollow.term.close_tab"] = "fun(id: integer)",
