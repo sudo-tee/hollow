@@ -262,10 +262,17 @@ test "handoff adoption keeps the foreground command smart split reads" {
     // Payloads from builds before this field adopt with no command.
     const old = try std.json.parseFromSlice(handoff.PaneState, a,
         \\{"id":2,"pid":1,"master":-1,"cols":80,"rows":24,"spawn":"{}","vt":"binary"}
-    , .{});
+    , .{ .ignore_unknown_fields = true });
     defer old.deinit();
     try owner.adoptPane(&session, old.value, "");
     try std.testing.expectEqualStrings("", session.panes.items[1].vt.shell_command.value());
+    // Payloads from builds with extra additive fields ignore them on rollback.
+    const newer = try std.json.parseFromSlice(handoff.State, a,
+        \\{"listen_fd":3,"lock_fd":4,"exe_fd":5,"predecessor":"a","target":"b","extra_state_field":42,"sessions":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","next_pane":2,"revision":1,"layout":"","panes":[{"id":4,"pid":1,"master":-1,"cols":80,"rows":24,"spawn":"{}","vt":"binary","extra_pane_field":{"title":"x"}}]}]}
+    , .{ .ignore_unknown_fields = true });
+    defer newer.deinit();
+    try std.testing.expectEqual(@as(usize, 1), newer.value.sessions.len);
+    try std.testing.expectEqual(@as(u32, 4), newer.value.sessions[0].panes[0].id);
     var oversized = saved;
     oversized.id = 3;
     oversized.foreground = &(@as([@import("session_command.zig").Command.limit + 1]u8, @splat('x')));
@@ -827,7 +834,7 @@ pub const Owner = struct {
         const bytes = try handoff.readFd(self.a, fd);
         defer self.a.free(bytes);
         const view = try handoff.parse(bytes);
-        const parsed = try std.json.parseFromSlice(handoff.State, self.a, view.json, .{});
+        const parsed = try std.json.parseFromSlice(handoff.State, self.a, view.json, .{ .ignore_unknown_fields = true });
         defer parsed.deinit();
         const state = parsed.value;
         self.upgrade.build = try upgrade.current(self.a, self.io);
