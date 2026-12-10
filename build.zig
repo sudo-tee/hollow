@@ -121,6 +121,7 @@ pub fn build(b: *std.Build) void {
         .optimize = ghostty_optimize,
         .simd = true,
         .@"emit-lib-vt" = true,
+        .@"app-runtime" = .none,
     });
     const ghostty_translate = b.addTranslateC(.{
         .root_source_file = b.path("src/term/ghostty_bindings.h"),

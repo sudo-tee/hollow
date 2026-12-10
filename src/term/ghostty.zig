@@ -117,20 +117,6 @@ pub const Selection = extern struct {
     rectangle: bool,
 };
 
-pub const FormatterFormat = enum(u32) {
-    plain = 0,
-    vt = 1,
-    html = 2,
-};
-
-pub const TerminalSelectionFormatOptions = extern struct {
-    size: usize,
-    emit: FormatterFormat,
-    unwrap: bool,
-    trim: bool,
-    selection: ?*const Selection,
-};
-
 pub const TerminalScrollbar = extern struct {
     total: u64,
     offset: u64,
@@ -333,42 +319,42 @@ pub const MouseEncoderSize = extern struct {
 };
 
 pub const TerminalOpt = enum(u32) {
-    userdata = 0,
-    write_pty = 1,
-    bell = 2,
-    enquiry = 3,
-    xtversion = 4,
-    title_changed = 5,
-    size = 6,
-    color_scheme = 7,
-    device_attributes = 8,
-    title = 9,
-    pwd = 10,
-    color_foreground = 11,
-    color_background = 12,
-    color_cursor = 13,
-    color_palette = 14,
-    kitty_image_storage_limit = 15,
-    kitty_image_medium_file = 16,
-    kitty_image_medium_temp_file = 17,
-    kitty_image_medium_shared_mem = 18,
-    apc_max_bytes = 19,
-    apc_max_bytes_kitty = 20,
-    selection = 21,
-    default_cursor_style = 22,
-    default_cursor_blink = 23,
-    pwd_changed = 25,
-    clipboard_write = 26,
-    clipboard_read = 38,
-    scrollback_max_bytes = 27,
-    desktop_notification = 29,
-    progress_report = 30,
-    mode = 34,
-    clipboard_write_max_bytes = 39,
-    render_hold = 41,
-    semantic_prompt = 42,
-    reset = 43,
-    program_status = 46,
+    userdata = 1,
+    write_pty = 2,
+    bell = 3,
+    enquiry = 4,
+    xtversion = 5,
+    title_changed = 6,
+    size = 7,
+    color_scheme = 8,
+    device_attributes = 9,
+    title = 10,
+    pwd = 11,
+    color_foreground = 12,
+    color_background = 13,
+    color_cursor = 14,
+    color_palette = 15,
+    kitty_image_storage_limit = 16,
+    kitty_image_medium_file = 17,
+    kitty_image_medium_temp_file = 18,
+    kitty_image_medium_shared_mem = 19,
+    apc_max_bytes = 20,
+    apc_max_bytes_kitty = 21,
+    selection = 22,
+    default_cursor_style = 23,
+    default_cursor_blink = 24,
+    pwd_changed = 26,
+    clipboard_write = 27,
+    clipboard_read = 39,
+    scrollback_max_bytes = 28,
+    desktop_notification = 30,
+    progress_report = 31,
+    mode = 35,
+    clipboard_write_max_bytes = 40,
+    render_hold = 42,
+    semantic_prompt = 43,
+    reset = 44,
+    program_status = 47,
 };
 
 pub const TerminalData = enum(u32) {
@@ -408,9 +394,9 @@ pub const TerminalData = enum(u32) {
 };
 
 pub const SysOpt = enum(u32) {
-    userdata = 0,
-    decode_png = 1,
-    log = 2,
+    userdata = 1,
+    decode_png = 2,
+    log = 3,
 };
 
 pub const KittyImageFormat = enum(u32) {
@@ -516,6 +502,7 @@ pub const Mode = enum(u16) {
     focus_event = 1004,
     bracketed_paste = 2004,
     synchronized_output = 2026,
+    win32_input = 9001,
 };
 
 pub const RenderStateData = enum(u32) {
@@ -549,7 +536,7 @@ pub const CursorVisualStyle = enum(u32) {
 };
 
 pub const RenderStateOpt = enum(u32) {
-    dirty = 0,
+    dirty = 1,
 };
 
 pub const RenderStateDirty = enum(u32) {
@@ -568,7 +555,7 @@ pub const RowData = enum(u32) {
 };
 
 pub const RowOpt = enum(u32) {
-    dirty = 0,
+    dirty = 1,
 };
 
 pub const CellData = enum(u32) {
@@ -622,11 +609,11 @@ pub const RowSemanticPrompt = enum(u32) {
 };
 
 pub const MouseEncOpt = enum(u32) {
-    event = 0,
-    format = 1,
-    size = 2,
-    any_button_pressed = 3,
-    track_last_cell = 4,
+    event = 1,
+    format = 2,
+    size = 3,
+    any_button_pressed = 4,
+    track_last_cell = 5,
 };
 
 pub const MouseAction = enum(u32) {
@@ -652,12 +639,26 @@ pub const KeyAction = enum(u32) {
     repeat = 2,
 };
 
+pub const Win32KeyEvent = extern struct {
+    virtual_key: u16 = 0,
+    scan_code: u16 = 0,
+    extended: bool = false,
+    has_unicode_char: bool = false,
+    unicode_char: u16 = 0,
+};
+
 pub const Mods = struct {
     pub const none: u16 = 0;
     pub const shift: u16 = 0x01;
     pub const ctrl: u16 = 0x02;
     pub const alt: u16 = 0x04;
     pub const super: u16 = 0x08;
+    pub const caps_lock: u16 = 0x10;
+    pub const num_lock: u16 = 0x20;
+    pub const shift_side: u16 = 0x40;
+    pub const ctrl_side: u16 = 0x80;
+    pub const alt_side: u16 = 0x100;
+    pub const super_side: u16 = 0x200;
 };
 
 pub const FocusEvent = enum(u32) {
@@ -829,7 +830,10 @@ extern fn ghostty_terminal_grid_ref(?*anyopaque, Point, *GridRef) callconv(.c) i
 extern fn ghostty_terminal_point_from_grid_ref(?*anyopaque, *const GridRef, PointTag, *PointCoordinate) callconv(.c) i32;
 extern fn ghostty_terminal_select_word(?*anyopaque, *const SelectWordOptions, *Selection) callconv(.c) i32;
 extern fn ghostty_terminal_select_line(?*anyopaque, *const SelectLineOptions, *Selection) callconv(.c) i32;
-extern fn ghostty_terminal_selection_format_buf(?*anyopaque, TerminalSelectionFormatOptions, ?[*]u8, usize, *usize) callconv(.c) i32;
+extern fn ghostty_formatter_terminal_new(?*anyopaque, *?*anyopaque, ?*anyopaque) callconv(.c) i32;
+extern fn ghostty_formatter_set(?*anyopaque, c_uint, ?*const anyopaque) callconv(.c) i32;
+extern fn ghostty_formatter_format_buf(?*anyopaque, ?[*]u8, usize, *usize) callconv(.c) i32;
+extern fn ghostty_formatter_free(?*anyopaque) callconv(.c) void;
 extern fn ghostty_terminal_scroll_viewport(?*anyopaque, ScrollViewport) callconv(.c) void;
 extern fn ghostty_terminal_compression_activity(?*anyopaque, *u64) callconv(.c) i32;
 extern fn ghostty_terminal_compress(?*anyopaque, TerminalCompressionMode, *TerminalCompressionResult) callconv(.c) i32;
@@ -866,28 +870,30 @@ extern fn ghostty_grid_ref_hyperlink_uri(*const GridRef, ?[*]u8, usize, *usize) 
 extern fn ghostty_grid_ref_style(*const GridRef, *Style) callconv(.c) i32;
 extern fn ghostty_key_encoder_new(?*anyopaque, *?*anyopaque) callconv(.c) i32;
 extern fn ghostty_key_encoder_free(?*anyopaque) callconv(.c) void;
-extern fn ghostty_key_encoder_setopt_from_terminal(?*anyopaque, ?*anyopaque) callconv(.c) void;
+extern fn ghostty_key_encoder_set_from_terminal(?*anyopaque, ?*anyopaque) callconv(.c) i32;
+extern fn ghostty_key_encoder_set(?*anyopaque, c_uint, ?*const anyopaque) callconv(.c) i32;
+extern fn ghostty_key_event_set_win32(?*anyopaque, Win32KeyEvent) callconv(.c) i32;
 extern fn ghostty_key_encoder_encode(?*anyopaque, ?*anyopaque, [*]u8, usize, *usize) callconv(.c) i32;
 extern fn ghostty_key_event_new(?*anyopaque, *?*anyopaque) callconv(.c) i32;
 extern fn ghostty_key_event_free(?*anyopaque) callconv(.c) void;
-extern fn ghostty_key_event_set_key(?*anyopaque, u32) callconv(.c) void;
-extern fn ghostty_key_event_set_action(?*anyopaque, u32) callconv(.c) void;
-extern fn ghostty_key_event_set_mods(?*anyopaque, u32) callconv(.c) void;
-extern fn ghostty_key_event_set_consumed_mods(?*anyopaque, u32) callconv(.c) void;
-extern fn ghostty_key_event_set_unshifted_codepoint(?*anyopaque, u32) callconv(.c) void;
-extern fn ghostty_key_event_set_utf8(?*anyopaque, ?[*]const u8, usize) callconv(.c) void;
+extern fn ghostty_key_event_set_key(?*anyopaque, u32) callconv(.c) i32;
+extern fn ghostty_key_event_set_action(?*anyopaque, u32) callconv(.c) i32;
+extern fn ghostty_key_event_set_mods(?*anyopaque, u16) callconv(.c) i32;
+extern fn ghostty_key_event_set_consumed_mods(?*anyopaque, u16) callconv(.c) i32;
+extern fn ghostty_key_event_set_unshifted_codepoint(?*anyopaque, u32) callconv(.c) i32;
+extern fn ghostty_key_event_set_utf8(?*anyopaque, String) callconv(.c) i32;
 extern fn ghostty_mouse_encoder_new(?*anyopaque, *?*anyopaque) callconv(.c) i32;
 extern fn ghostty_mouse_encoder_free(?*anyopaque) callconv(.c) void;
-extern fn ghostty_mouse_encoder_setopt_from_terminal(?*anyopaque, ?*anyopaque) callconv(.c) void;
-extern fn ghostty_mouse_encoder_setopt(?*anyopaque, u32, ?*const anyopaque) callconv(.c) void;
+extern fn ghostty_mouse_encoder_set_from_terminal(?*anyopaque, ?*anyopaque) callconv(.c) i32;
+extern fn ghostty_mouse_encoder_set(?*anyopaque, u32, ?*const anyopaque) callconv(.c) i32;
 extern fn ghostty_mouse_encoder_encode(?*anyopaque, ?*anyopaque, [*]u8, usize, *usize) callconv(.c) i32;
 extern fn ghostty_mouse_event_new(?*anyopaque, *?*anyopaque) callconv(.c) i32;
 extern fn ghostty_mouse_event_free(?*anyopaque) callconv(.c) void;
-extern fn ghostty_mouse_event_set_action(?*anyopaque, u32) callconv(.c) void;
-extern fn ghostty_mouse_event_set_button(?*anyopaque, u32) callconv(.c) void;
-extern fn ghostty_mouse_event_clear_button(?*anyopaque) callconv(.c) void;
-extern fn ghostty_mouse_event_set_mods(?*anyopaque, u32) callconv(.c) void;
-extern fn ghostty_mouse_event_set_position(?*anyopaque, MousePosition) callconv(.c) void;
+extern fn ghostty_mouse_event_set_action(?*anyopaque, u32) callconv(.c) i32;
+extern fn ghostty_mouse_event_set_button(?*anyopaque, u32) callconv(.c) i32;
+extern fn ghostty_mouse_event_clear_button(?*anyopaque) callconv(.c) i32;
+extern fn ghostty_mouse_event_set_mods(?*anyopaque, u16) callconv(.c) i32;
+extern fn ghostty_mouse_event_set_position(?*anyopaque, MousePosition) callconv(.c) i32;
 extern fn ghostty_focus_encode(u32, [*]u8, usize, *usize) callconv(.c) i32;
 
 /// Bundle of callbacks that must be registered on every new terminal before any
@@ -922,7 +928,6 @@ pub const Runtime = struct {
     terminal_get: *const fn (?*anyopaque, u32, ?*anyopaque) callconv(.c) i32,
     terminal_set: *const fn (?*anyopaque, u32, ?*const anyopaque) callconv(.c) i32,
     terminal_grid_ref: *const fn (?*anyopaque, Point, *GridRef) callconv(.c) i32,
-    terminal_selection_format_buf: *const fn (?*anyopaque, TerminalSelectionFormatOptions, ?[*]u8, usize, *usize) callconv(.c) i32,
     terminal_scroll_viewport: *const fn (?*anyopaque, ScrollViewport) callconv(.c) void,
     terminal_compression_activity: *const fn (?*anyopaque, *u64) callconv(.c) i32,
     terminal_compress: *const fn (?*anyopaque, TerminalCompressionMode, *TerminalCompressionResult) callconv(.c) i32,
@@ -963,31 +968,31 @@ pub const Runtime = struct {
 
     key_encoder_new: *const fn (?*anyopaque, *?*anyopaque) callconv(.c) i32,
     key_encoder_free: *const fn (?*anyopaque) callconv(.c) void,
-    key_encoder_setopt_from_terminal: *const fn (?*anyopaque, ?*anyopaque) callconv(.c) void,
+    key_encoder_set_from_terminal: *const fn (?*anyopaque, ?*anyopaque) callconv(.c) i32,
     key_encoder_encode: *const fn (?*anyopaque, ?*anyopaque, [*]u8, usize, *usize) callconv(.c) i32,
 
     key_event_new: *const fn (?*anyopaque, *?*anyopaque) callconv(.c) i32,
     key_event_free: *const fn (?*anyopaque) callconv(.c) void,
-    key_event_set_key: *const fn (?*anyopaque, u32) callconv(.c) void,
-    key_event_set_action: *const fn (?*anyopaque, u32) callconv(.c) void,
-    key_event_set_mods: *const fn (?*anyopaque, u32) callconv(.c) void,
-    key_event_set_consumed_mods: *const fn (?*anyopaque, u32) callconv(.c) void,
-    key_event_set_unshifted_codepoint: *const fn (?*anyopaque, u32) callconv(.c) void,
-    key_event_set_utf8: *const fn (?*anyopaque, ?[*]const u8, usize) callconv(.c) void,
+    key_event_set_key: *const fn (?*anyopaque, u32) callconv(.c) i32,
+    key_event_set_action: *const fn (?*anyopaque, u32) callconv(.c) i32,
+    key_event_set_mods: *const fn (?*anyopaque, u16) callconv(.c) i32,
+    key_event_set_consumed_mods: *const fn (?*anyopaque, u16) callconv(.c) i32,
+    key_event_set_unshifted_codepoint: *const fn (?*anyopaque, u32) callconv(.c) i32,
+    key_event_set_utf8: *const fn (?*anyopaque, String) callconv(.c) i32,
 
     mouse_encoder_new: *const fn (?*anyopaque, *?*anyopaque) callconv(.c) i32,
     mouse_encoder_free: *const fn (?*anyopaque) callconv(.c) void,
-    mouse_encoder_setopt_from_terminal: *const fn (?*anyopaque, ?*anyopaque) callconv(.c) void,
-    mouse_encoder_setopt: *const fn (?*anyopaque, u32, ?*const anyopaque) callconv(.c) void,
+    mouse_encoder_set_from_terminal: *const fn (?*anyopaque, ?*anyopaque) callconv(.c) i32,
+    mouse_encoder_set: *const fn (?*anyopaque, u32, ?*const anyopaque) callconv(.c) i32,
     mouse_encoder_encode: *const fn (?*anyopaque, ?*anyopaque, [*]u8, usize, *usize) callconv(.c) i32,
 
     mouse_event_new: *const fn (?*anyopaque, *?*anyopaque) callconv(.c) i32,
     mouse_event_free: *const fn (?*anyopaque) callconv(.c) void,
-    mouse_event_set_action: *const fn (?*anyopaque, u32) callconv(.c) void,
-    mouse_event_set_button: *const fn (?*anyopaque, u32) callconv(.c) void,
-    mouse_event_clear_button: *const fn (?*anyopaque) callconv(.c) void,
-    mouse_event_set_mods: *const fn (?*anyopaque, u32) callconv(.c) void,
-    mouse_event_set_position: *const fn (?*anyopaque, MousePosition) callconv(.c) void,
+    mouse_event_set_action: *const fn (?*anyopaque, u32) callconv(.c) i32,
+    mouse_event_set_button: *const fn (?*anyopaque, u32) callconv(.c) i32,
+    mouse_event_clear_button: *const fn (?*anyopaque) callconv(.c) i32,
+    mouse_event_set_mods: *const fn (?*anyopaque, u16) callconv(.c) i32,
+    mouse_event_set_position: *const fn (?*anyopaque, MousePosition) callconv(.c) i32,
 
     focus_encode: *const fn (u32, [*]u8, usize, *usize) callconv(.c) i32,
 
@@ -1002,7 +1007,6 @@ pub const Runtime = struct {
             .terminal_get = ghostty_terminal_get,
             .terminal_set = ghostty_terminal_set,
             .terminal_grid_ref = ghostty_terminal_grid_ref,
-            .terminal_selection_format_buf = ghostty_terminal_selection_format_buf,
             .terminal_scroll_viewport = ghostty_terminal_scroll_viewport,
             .terminal_compression_activity = ghostty_terminal_compression_activity,
             .terminal_compress = ghostty_terminal_compress,
@@ -1034,7 +1038,7 @@ pub const Runtime = struct {
             .grid_ref_style = ghostty_grid_ref_style,
             .key_encoder_new = ghostty_key_encoder_new,
             .key_encoder_free = ghostty_key_encoder_free,
-            .key_encoder_setopt_from_terminal = ghostty_key_encoder_setopt_from_terminal,
+            .key_encoder_set_from_terminal = ghostty_key_encoder_set_from_terminal,
             .key_encoder_encode = ghostty_key_encoder_encode,
             .key_event_new = ghostty_key_event_new,
             .key_event_free = ghostty_key_event_free,
@@ -1046,8 +1050,8 @@ pub const Runtime = struct {
             .key_event_set_utf8 = ghostty_key_event_set_utf8,
             .mouse_encoder_new = ghostty_mouse_encoder_new,
             .mouse_encoder_free = ghostty_mouse_encoder_free,
-            .mouse_encoder_setopt_from_terminal = ghostty_mouse_encoder_setopt_from_terminal,
-            .mouse_encoder_setopt = ghostty_mouse_encoder_setopt,
+            .mouse_encoder_set_from_terminal = ghostty_mouse_encoder_set_from_terminal,
+            .mouse_encoder_set = ghostty_mouse_encoder_set,
             .mouse_encoder_encode = ghostty_mouse_encoder_encode,
             .mouse_event_new = ghostty_mouse_event_new,
             .mouse_event_free = ghostty_mouse_event_free,
@@ -1143,6 +1147,12 @@ pub const Runtime = struct {
         return false;
     }
 
+    pub fn kittyKeyboardFlags(self: *Runtime, terminal: ?*anyopaque) u8 {
+        var flags: u8 = 0;
+        if (terminal != null) _ = self.terminal_get(terminal, @backingInt(TerminalData.kitty_keyboard_flags), &flags);
+        return flags;
+    }
+
     pub fn terminalTitle(self: *Runtime, allocator: std.mem.Allocator, handle: ?*anyopaque) !?[]u8 {
         if (handle) |terminal| {
             var title = String{ .ptr = null, .len = 0 };
@@ -1208,21 +1218,19 @@ pub const Runtime = struct {
         }
     }
 
-    pub fn formatSelectionInto(self: *Runtime, handle: ?*anyopaque, selection: *const Selection, out: ?[]u8, written: *usize) i32 {
-        const options = TerminalSelectionFormatOptions{
-            .size = @sizeOf(TerminalSelectionFormatOptions),
-            .emit = .plain,
-            .unwrap = true,
-            .trim = true,
-            .selection = selection,
-        };
-        return self.terminal_selection_format_buf(
-            handle,
-            options,
-            if (out) |buf| buf.ptr else null,
-            if (out) |buf| buf.len else 0,
-            written,
-        );
+    pub fn formatSelectionInto(_: *Runtime, handle: ?*anyopaque, selection: *const Selection, out: ?[]u8, written: *usize) i32 {
+        const headers = @import("ghostty_c");
+        var formatter: ?*anyopaque = null;
+        const result = ghostty_formatter_terminal_new(null, &formatter, handle);
+        if (result != success) return result;
+        defer ghostty_formatter_free(formatter);
+
+        const unwrap = true;
+        const unwrap_result = ghostty_formatter_set(formatter, headers.GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap);
+        if (unwrap_result != success) return unwrap_result;
+        const selection_result = ghostty_formatter_set(formatter, headers.GHOSTTY_FORMATTER_OPT_SELECTION, selection);
+        if (selection_result != success) return selection_result;
+        return ghostty_formatter_format_buf(formatter, if (out) |buf| buf.ptr else null, if (out) |buf| buf.len else 0, written);
     }
 
     pub fn terminalCompressionActivity(self: *Runtime, handle: ?*anyopaque) !u64 {
@@ -1778,7 +1786,7 @@ pub const Runtime = struct {
     }
 
     pub fn syncKeyEncoder(self: *Runtime, encoder: ?*anyopaque, terminal: ?*anyopaque) void {
-        if (encoder != null and terminal != null) self.key_encoder_setopt_from_terminal(encoder, terminal);
+        if (encoder != null and terminal != null) _ = self.key_encoder_set_from_terminal(encoder, terminal);
     }
 
     pub fn createKeyEncoder(self: *Runtime) !?*anyopaque {
@@ -1801,18 +1809,22 @@ pub const Runtime = struct {
         if (handle) |event| self.key_event_free(event);
     }
 
-    pub fn encodeKey(self: *Runtime, encoder: ?*anyopaque, event: ?*anyopaque, key: Key, mods: u32, action: KeyAction, consumed_mods: u32, unshifted_codepoint: u32, utf8: ?[]const u8, out: []u8) ?[]const u8 {
+    pub fn encodeKey(self: *Runtime, encoder: ?*anyopaque, event: ?*anyopaque, key: Key, mods: u32, action: KeyAction, consumed_mods: u32, unshifted_codepoint: u32, utf8: ?[]const u8, win32: ?Win32KeyEvent, out: []u8) ?[]const u8 {
         if (encoder == null or event == null or out.len == 0) return null;
 
-        self.key_event_set_key(event, @backingInt(key));
-        self.key_event_set_action(event, @backingInt(action));
-        self.key_event_set_mods(event, mods);
-        self.key_event_set_consumed_mods(event, consumed_mods);
-        self.key_event_set_unshifted_codepoint(event, unshifted_codepoint);
+        const headers = @import("ghostty_c");
+        const win32_enabled = win32 != null;
+        _ = ghostty_key_encoder_set(encoder, headers.GHOSTTY_KEY_ENCODER_OPT_WIN32_INPUT, &win32_enabled);
+        _ = ghostty_key_event_set_win32(event, win32 orelse .{});
+        _ = self.key_event_set_key(event, @backingInt(key));
+        _ = self.key_event_set_action(event, @backingInt(action));
+        _ = self.key_event_set_mods(event, @truncate(mods));
+        _ = self.key_event_set_consumed_mods(event, @truncate(consumed_mods));
+        _ = self.key_event_set_unshifted_codepoint(event, unshifted_codepoint);
         if (utf8) |text| {
-            if (text.len > 0) self.key_event_set_utf8(event, text.ptr, text.len) else self.key_event_set_utf8(event, null, 0);
+            _ = self.key_event_set_utf8(event, .{ .ptr = text.ptr, .len = text.len });
         } else {
-            self.key_event_set_utf8(event, null, 0);
+            _ = self.key_event_set_utf8(event, .{ .ptr = null, .len = 0 });
         }
 
         var written: usize = 0;
@@ -1821,27 +1833,27 @@ pub const Runtime = struct {
     }
 
     pub fn syncMouseEncoder(self: *Runtime, encoder: ?*anyopaque, terminal: ?*anyopaque) void {
-        if (encoder != null and terminal != null) self.mouse_encoder_setopt_from_terminal(encoder, terminal);
+        if (encoder != null and terminal != null) _ = self.mouse_encoder_set_from_terminal(encoder, terminal);
     }
 
     pub fn setMouseEncoderSize(self: *Runtime, encoder: ?*anyopaque, size: MouseEncoderSize) void {
         if (encoder) |mouse_encoder| {
             var copy = size;
-            self.mouse_encoder_setopt(mouse_encoder, @backingInt(MouseEncOpt.size), &copy);
+            _ = self.mouse_encoder_set(mouse_encoder, @backingInt(MouseEncOpt.size), &copy);
         }
     }
 
     pub fn setMouseEncoderAnyButtonPressed(self: *Runtime, encoder: ?*anyopaque, pressed: bool) void {
         if (encoder) |mouse_encoder| {
             var copy = pressed;
-            self.mouse_encoder_setopt(mouse_encoder, @backingInt(MouseEncOpt.any_button_pressed), &copy);
+            _ = self.mouse_encoder_set(mouse_encoder, @backingInt(MouseEncOpt.any_button_pressed), &copy);
         }
     }
 
     pub fn setMouseEncoderTrackLastCell(self: *Runtime, encoder: ?*anyopaque, track: bool) void {
         if (encoder) |mouse_encoder| {
             var copy = track;
-            self.mouse_encoder_setopt(mouse_encoder, @backingInt(MouseEncOpt.track_last_cell), &copy);
+            _ = self.mouse_encoder_set(mouse_encoder, @backingInt(MouseEncOpt.track_last_cell), &copy);
         }
     }
 
@@ -1867,10 +1879,10 @@ pub const Runtime = struct {
 
     pub fn encodeMouse(self: *Runtime, encoder: ?*anyopaque, event: ?*anyopaque, action: MouseAction, button: ?MouseButton, mods: u32, position: MousePosition, out: []u8) ?[]const u8 {
         if (encoder == null or event == null or out.len == 0) return null;
-        self.mouse_event_set_action(event, @backingInt(action));
-        if (button) |value| self.mouse_event_set_button(event, @backingInt(value)) else self.mouse_event_clear_button(event);
-        self.mouse_event_set_mods(event, mods);
-        self.mouse_event_set_position(event, position);
+        _ = self.mouse_event_set_action(event, @backingInt(action));
+        _ = if (button) |value| self.mouse_event_set_button(event, @backingInt(value)) else self.mouse_event_clear_button(event);
+        _ = self.mouse_event_set_mods(event, @truncate(mods));
+        _ = self.mouse_event_set_position(event, position);
         var written: usize = 0;
         if (self.mouse_encoder_encode(encoder, event, out.ptr, out.len, &written) == success and written > 0) return out[0..written];
         return null;
@@ -1976,6 +1988,35 @@ test "synchronized output mode round trips through Ghostty" {
     try std.testing.expect(runtime.terminalMode(terminal, .synchronized_output));
     try std.testing.expect(runtime.setTerminalMode(terminal, .synchronized_output, false));
     try std.testing.expect(!runtime.terminalMode(terminal, .synchronized_output));
+}
+
+test "session pane Win32 key records use native metadata and respect Kitty keyboard mode" {
+    var runtime = try Runtime.init(std.testing.allocator, null);
+    defer runtime.deinit();
+    const terminal = try runtime.createTerminal(80, 24, 0);
+    defer runtime.freeTerminal(terminal);
+    const encoder = try runtime.createKeyEncoder();
+    defer runtime.freeKeyEncoder(encoder);
+    const key_event = try runtime.createKeyEvent();
+    defer runtime.freeKeyEvent(key_event);
+
+    var out: [128]u8 = undefined;
+    const enter: Win32KeyEvent = .{ .virtual_key = 13, .scan_code = 28 };
+    runtime.terminalWrite(terminal, "\x1b[?9001h");
+    try std.testing.expect(runtime.terminalMode(terminal, .win32_input));
+    runtime.syncKeyEncoder(encoder, terminal);
+    try std.testing.expectEqualStrings("\r", runtime.encodeKey(encoder, key_event, .enter, 0, .press, 0, 0, null, null, &out).?);
+    try std.testing.expectEqualStrings("\x1b[13;28;10;1;8;1_", runtime.encodeKey(encoder, key_event, .enter, Mods.ctrl, .press, 0, 0, null, enter, &out).?);
+    try std.testing.expectEqualStrings("\x1b[13;28;10;0;8;1_", runtime.encodeKey(encoder, key_event, .enter, Mods.ctrl, .release, 0, 0, null, enter, &out).?);
+    const ctrl_break: Win32KeyEvent = .{ .virtual_key = 3, .scan_code = 0x46, .extended = true };
+    try std.testing.expectEqualStrings("\x1b[3;70;3;1;264;1_", runtime.encodeKey(encoder, key_event, .unidentified, Mods.ctrl, .press, 0, 0, null, ctrl_break, &out).?);
+
+    runtime.terminalWrite(terminal, "\x1b[>3u");
+    runtime.syncKeyEncoder(encoder, terminal);
+    try std.testing.expectEqual(@as(u8, 3), runtime.kittyKeyboardFlags(terminal));
+    try std.testing.expectEqualStrings("\x1b[13;5u", runtime.encodeKey(encoder, key_event, .enter, Mods.ctrl, .press, 0, 0, null, enter, &out).?);
+    runtime.terminalWrite(terminal, "\x1b[?9001l");
+    try std.testing.expect(!runtime.terminalMode(terminal, .win32_input));
 }
 
 test {

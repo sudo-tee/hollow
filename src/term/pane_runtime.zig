@@ -46,14 +46,6 @@ const CombinedInput = struct {
         return self.byteAt(idx);
     }
 
-    fn startsWith(self: CombinedInput, idx: usize, needle: []const u8) bool {
-        if (idx + needle.len > self.len()) return false;
-        for (needle, 0..) |byte, offset| {
-            if (self.byteAt(idx + offset) != byte) return false;
-        }
-        return true;
-    }
-
     fn indexOfScalarPos(self: CombinedInput, start: usize, value: u8) ?usize {
         if (start < self.first.len) {
             if (std.mem.indexOfScalarPos(u8, self.first, start, value)) |idx| return idx;
@@ -800,11 +792,8 @@ pub const RuntimeContext = struct {
     }
 
     fn containsWindowsFilteredSequence(bytes: []const u8) bool {
-        const enable = "\x1b[?9001h";
-        const disable = "\x1b[?9001l";
         var search_from: usize = 0;
         while (std.mem.indexOfScalarPos(u8, bytes, search_from, 0x1b)) |esc_idx| {
-            if (std.mem.startsWith(u8, bytes[esc_idx..], enable) or std.mem.startsWith(u8, bytes[esc_idx..], disable)) return true;
             if (esc_idx + 1 < bytes.len and bytes[esc_idx + 1] == ']') return true;
             if (esc_idx + 1 < bytes.len and bytes[esc_idx + 1] == '[') {
                 var i = esc_idx + 2;
@@ -825,8 +814,6 @@ pub const RuntimeContext = struct {
 
         const pending = if (windows_mode) self.term.pty_pending_seq[0..self.term.pty_pending_len] else "";
         const input = CombinedInput{ .first = pending, .second = bytes };
-        const enable = "\x1b[?9001h";
-        const disable = "\x1b[?9001l";
         var read_idx: usize = 0;
         var write_idx: usize = 0;
 
@@ -990,14 +977,6 @@ pub const RuntimeContext = struct {
             }
 
             if (windows_mode) {
-                if (input.startsWith(read_idx, enable)) {
-                    read_idx += enable.len;
-                    continue;
-                }
-                if (input.startsWith(read_idx, disable)) {
-                    read_idx += disable.len;
-                    continue;
-                }
                 if (next.? == '[') {
                     var j = read_idx + 2;
                     var is_csi_t = false;
@@ -1038,8 +1017,6 @@ pub const RuntimeContext = struct {
     }
 
     fn sanitizePtyOutputBytesForPlatform(self: *RuntimeContext, bytes: []u8, windows_mode: bool) []const u8 {
-        const enable = "\x1b[?9001h";
-        const disable = "\x1b[?9001l";
         var read_idx: usize = 0;
         var write_idx: usize = 0;
         const has_active_filter = self.term.osc99_active or self.term.osc1337_active or self.term.htp_osc_active or self.term.osc_prefix_len > 0;
@@ -1225,14 +1202,6 @@ pub const RuntimeContext = struct {
                 }
 
                 if (windows_mode) {
-                    if (std.mem.startsWith(u8, bytes[read_idx..], enable)) {
-                        read_idx += enable.len;
-                        continue;
-                    }
-                    if (std.mem.startsWith(u8, bytes[read_idx..], disable)) {
-                        read_idx += disable.len;
-                        continue;
-                    }
                     if (next.? == '[') {
                         var j = read_idx + 2;
                         var is_csi_t = false;
@@ -1542,7 +1511,7 @@ fn sanitizeForTest(node: *Pane, bytes: []u8, windows_mode: bool) []const u8 {
     return context.sanitizePtyOutputForPlatform(bytes, windows_mode);
 }
 
-test "sanitizePtyOutput windows strips split 9001 mode sequence" {
+test "sanitizePtyOutput windows forwards split 9001 mode sequence" {
     var pane = Pane.init(std.testing.allocator);
     defer if (pane.cwd.len > 0) std.testing.allocator.free(pane.cwd);
 
@@ -1553,7 +1522,7 @@ test "sanitizePtyOutput windows strips split 9001 mode sequence" {
 
     var part2 = [_]u8{ '0', '0', '1', 'h', 'A' };
     const out2 = sanitizeForTest(&pane, part2[0..], true);
-    try std.testing.expectEqualStrings("A", out2);
+    try std.testing.expectEqualStrings("\x1b[?9001hA", out2);
     try std.testing.expectEqual(@as(usize, 0), pane.content.terminal.pty_pending_len);
 }
 

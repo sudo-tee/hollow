@@ -52,6 +52,7 @@ pub const TerminalPane = struct {
     /// A PTY poll already refreshed this frame's render state.
     render_state_fresh: bool = false,
     key_encoder: ?*anyopaque = null,
+    win32_keys_down: std.StaticBitSet(768) = .empty,
     key_event: ?*anyopaque = null,
     mouse_encoder: ?*anyopaque = null,
     mouse_event: ?*anyopaque = null,
@@ -517,8 +518,8 @@ pub const TerminalPane = struct {
         runtime.syncMouseEncoder(self.mouse_encoder, terminal);
     }
 
-    pub fn encodeKey(self: *TerminalPane, runtime: *ghostty.Runtime, key: ghostty.Key, mods: u32, action: ghostty.KeyAction, consumed_mods: u32, unshifted_codepoint: u32, utf8: ?[]const u8, out: []u8) ?[]const u8 {
-        return runtime.encodeKey(self.key_encoder, self.key_event, key, mods, action, consumed_mods, unshifted_codepoint, utf8, out);
+    pub fn encodeKey(self: *TerminalPane, runtime: *ghostty.Runtime, key: ghostty.Key, mods: u32, action: ghostty.KeyAction, consumed_mods: u32, unshifted_codepoint: u32, utf8: ?[]const u8, win32: ?ghostty.Win32KeyEvent, out: []u8) ?[]const u8 {
+        return runtime.encodeKey(self.key_encoder, self.key_event, key, mods, action, consumed_mods, unshifted_codepoint, utf8, win32, out);
     }
 
     pub fn encodeMouse(self: *TerminalPane, runtime: *ghostty.Runtime, action: ghostty.MouseAction, button: ?ghostty.MouseButton, mods: u32, position: ghostty.MousePosition, out: []u8) ?[]const u8 {
@@ -685,7 +686,7 @@ test "terminal input resources are owned and released independently of the pane 
     try std.testing.expect(content.mouse_encoder != null and content.mouse_event != null);
     content.syncInput(&runtime, terminal);
     var out: [128]u8 = undefined;
-    try std.testing.expectEqualStrings("\r", content.encodeKey(&runtime, .enter, 0, .press, 0, 0, null, &out).?);
+    try std.testing.expectEqualStrings("\r", content.encodeKey(&runtime, .enter, 0, .press, 0, 0, null, null, &out).?);
     content.deinitInput(&runtime);
     try std.testing.expect(content.key_encoder == null and content.key_event == null);
     try std.testing.expect(content.mouse_encoder == null and content.mouse_event == null);
