@@ -35,8 +35,37 @@ hollow.plugins.setup({
 })
 ```
 
-A failed clone never aborts startup — it logs a warning and Hollow
-continues with the rest of the config.
+A failed clone logs a warning, and Hollow continues loading the config.
+
+## Bundled plugins
+
+Bundled plugins ship with Hollow and are enabled by default.
+The Activity Center and Workspace Switcher still live in core, so adding their
+IDs to `bundled` has no effect until they migrate.
+
+Once bundled plugins are available, configure them by ID with `enabled` and
+`opts`:
+
+```lua
+hollow.plugins.setup({
+  bundled = {
+    -- Planned example; takes effect only when the plugin is shipped.
+    activity_center = { enabled = false },
+    workspace_switcher = { opts = { cache_ttl_ms = 5000 } },
+  },
+  plugins = { "user/repo" },
+})
+```
+
+Bundled plugins omitted from the table will be enabled with their default
+options.
+To replace a bundled plugin, disable it and add the replacement to `plugins`.
+Register the same action names in the replacement to keep existing bindings.
+The existing `plugins` list continues to load external git and local plugins
+immediately; bundled setup is applied during boot and configuration reload.
+Use `hollow.plugins.list()` to inspect plugin source, enabled state, and status.
+`hollow.plugins.sync()` updates external git plugins only and never bundled
+plugins.
 
 ## Plugin layout
 

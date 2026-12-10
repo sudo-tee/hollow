@@ -3529,10 +3529,24 @@ function fs.mkdir_p(path) end
 ---@class HollowPluginsNamespace
 local plugins = {}
 
----@param config { plugins?: (string|{[1]: string, opts?: table})[] }|nil
+---@class HollowBundledPluginConfig
+---@field enabled? boolean Whether the bundled plugin is enabled. Omitted means enabled.
+---@field opts? table Options passed to the bundled plugin's setup(opts).
+
+---@class HollowPluginInfo
+---@field id string Plugin identifier.
+---@field source "bundled"|"git"|"local"
+---@field enabled boolean Whether the plugin is configured as enabled.
+---@field status "loaded"|"disabled"|"error"|"missing"
+---@field error? string Error message when loading failed.
+
+---@param config { plugins?: (string|{[1]: string, opts?: table})[], bundled?: table<string, HollowBundledPluginConfig> }|nil
 function plugins.setup(config) end
 
 function plugins.sync() end
+
+---@return HollowPluginInfo[]
+function plugins.list() end
 
 ---@class HollowPlatformInfo
 ---@field os string

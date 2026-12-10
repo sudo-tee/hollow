@@ -1,6 +1,25 @@
+local lfs = require("lfs")
+local roots = { "src/lua/tests" }
+
+if lfs.attributes("plugins", "mode") == "directory" then
+  local plugin_tests = {}
+  for id in lfs.dir("plugins") do
+    if id ~= "." and id ~= ".." then
+      local path = "plugins/" .. id .. "/tests"
+      if lfs.attributes(path, "mode") == "directory" then
+        plugin_tests[#plugin_tests + 1] = path
+      end
+    end
+  end
+  table.sort(plugin_tests)
+  for _, path in ipairs(plugin_tests) do
+    roots[#roots + 1] = path
+  end
+end
+
 return {
   default = {
-    ROOT = { "src/lua/tests" },
+    ROOT = roots,
     pattern = "^test_.*%.lua$",
     lpath = "./src/lua/?.lua;./src/lua/?/?.lua;./src/lua/?/init.lua",
     output = "plainTerminal",

@@ -5,6 +5,10 @@ local M = {
   _specs = {},
 }
 
+local bundled_config = {}
+local bundled_specs = {}
+local finalized = false
+
 local function runtime_dir()
   return util.join_path(hollow.fs.data_dir(), "plugins")
 end
@@ -112,34 +116,50 @@ local function autoload(plugin_path)
   local files = hollow.fs.glob(util.join_path(autoload_dir, "*.lua"))
   table.sort(files)
 
+  local first_error
   for _, file in ipairs(files) do
     local ok, err = pcall(dofile, file)
     if not ok then
-      log("autoload error in " .. file .. ": " .. tostring(err))
+      local message = "autoload error in " .. file .. ": " .. tostring(err)
+      log(message)
+      first_error = first_error or message
     end
   end
+  return first_error
 end
 
 local function call_setup(spec)
-  local name = util.basename(spec.path)
-  if type(name) ~= "string" or name == "" then
-    return
+  local ok, mod = pcall(require, spec.id)
+  if not ok then
+    local message = tostring(mod)
+    -- External plugins may consist solely of autoload scripts or library modules.
+    if message:find("module '" .. spec.id .. "' not found:", 1, true) == 1 then
+      return
+    end
+    message = "load error in " .. spec.id .. ": " .. message
+    log(message)
+    return message
   end
-
-  local ok, mod = pcall(require, name)
-  if not ok or type(mod) ~= "table" or type(mod.setup) ~= "function" then
+  if type(mod) ~= "table" or type(mod.setup) ~= "function" then
     return
   end
 
   local setup_ok, err = pcall(mod.setup, spec.opts or {})
   if not setup_ok then
-    log("setup error in " .. name .. ": " .. tostring(err))
+    local message = "setup error in " .. spec.id .. ": " .. tostring(err)
+    log(message)
+    return message
   end
 end
 
 local function ensure_plugin(spec)
-  if spec.source ~= "git" then
-    return true
+  if spec.source == "local" then
+    if hollow.fs.is_dir(spec.path) then
+      return true
+    end
+    local message = "missing local plugin path: " .. spec.path
+    log(message)
+    return false, message
   end
 
   if hollow.fs.is_dir(util.join_path(spec.path, ".git")) then
@@ -155,11 +175,26 @@ local function ensure_plugin(spec)
     spec.path,
   })
   if result.code ~= 0 then
-    log("clone failed for " .. spec.url .. ": " .. tostring(result.stderr))
-    return false
+    local message = "clone failed for " .. spec.url .. ": " .. tostring(result.stderr)
+    log(message)
+    return false, message
   end
 
   return true
+end
+
+local function load_external(spec)
+  local ready, err = ensure_plugin(spec)
+  if not ready then
+    spec.status, spec.error = spec.source == "local" and "missing" or "error", err
+    return
+  end
+
+  add_to_path(spec.path)
+  local autoload_error = autoload(spec.path)
+  local setup_error = call_setup(spec)
+  spec.error = autoload_error or setup_error
+  spec.status = spec.error and "error" or "loaded"
 end
 
 function M.setup(config)
@@ -167,6 +202,17 @@ function M.setup(config)
   local plugins = config.plugins or {}
   if type(plugins) ~= "table" then
     error("hollow.plugins.setup(config) expects config.plugins to be a table")
+  end
+
+  if config.bundled ~= nil then
+    assert(
+      type(config.bundled) == "table",
+      "hollow.plugins.setup(config) expects config.bundled to be a table"
+    )
+    bundled_config = config.bundled
+    if config.plugins == nil then
+      return
+    end
   end
 
   M._specs = {}
@@ -177,24 +223,77 @@ function M.setup(config)
       log("invalid plugin spec: " .. tostring(spec_or_err))
     else
       local spec = spec_or_err
+      spec.id = util.basename(spec.path) or spec.path
+      spec.enabled = true
       M._specs[#M._specs + 1] = spec
-
-      local proceed = false
-      if spec.source == "local" then
-        proceed = hollow.fs.is_dir(spec.path)
-        if not proceed then
-          log("missing local plugin path: " .. spec.path)
-        end
-      else
-        proceed = ensure_plugin(spec)
-      end
-      if proceed then
-        add_to_path(spec.path)
-        autoload(spec.path)
-        call_setup(spec)
+      local loaded, err = pcall(load_external, spec)
+      if not loaded then
+        spec.status, spec.error = "error", tostring(err)
+        log("could not load " .. spec.id .. ": " .. spec.error)
       end
     end
   end
+end
+
+function M.list()
+  local plugins = {}
+  for _, specs in ipairs({ bundled_specs, M._specs }) do
+    for _, spec in ipairs(specs) do
+      if spec.status then
+        plugins[#plugins + 1] = {
+          id = spec.id,
+          source = spec.source,
+          enabled = spec.enabled,
+          status = spec.status,
+          error = spec.error,
+        }
+      end
+    end
+  end
+  return plugins
+end
+
+local function activate_bundled(entry, config)
+  assert(type(config) == "table", "bundled plugin config must be a table")
+  assert(config.enabled == nil or type(config.enabled) == "boolean", "enabled must be a boolean")
+  assert(config.opts == nil or type(config.opts) == "table", "opts must be a table")
+
+  for _, name in ipairs(entry.autoload or {}) do
+    require(name)
+  end
+  local mod = require(entry.module)
+  assert(
+    type(mod) == "table" and type(mod.setup) == "function",
+    "entrypoint must export setup(opts)"
+  )
+  mod.setup(config.opts or {})
+end
+
+function M._finalize()
+  if finalized then
+    return
+  end
+  finalized = true
+
+  for _, entry in ipairs(M._bundled or {}) do
+    local config = bundled_config[entry.id]
+    if config == nil then
+      config = {}
+    end
+    local enabled = type(config) ~= "table" or config.enabled ~= false
+    local spec = { id = entry.id, source = "bundled", enabled = enabled, status = "disabled" }
+    if enabled then
+      local ok, err = pcall(activate_bundled, entry, config)
+      spec.status = ok and "loaded" or "error"
+      if not ok then
+        spec.error = tostring(err)
+        log("could not load bundled plugin " .. entry.id .. ": " .. spec.error)
+      end
+    end
+    bundled_specs[#bundled_specs + 1] = spec
+  end
+
+  hollow.keymap.apply_defaults()
 end
 
 function M.sync()

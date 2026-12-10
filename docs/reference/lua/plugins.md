@@ -10,13 +10,19 @@ For a working example see
 
 ```lua
 hollow.plugins.setup(config?)   -- install + autoload + call setup()
-hollow.plugins.sync()           -- git pull --ff-only for all git plugins
+hollow.plugins.sync()           -- git pull --ff-only for external git plugins
+hollow.plugins.list()           -- plugin status records
 ```
 
 ## `setup`
 
 ```lua
 hollow.plugins.setup({
+  bundled = {
+    -- Bundled UI migrations are planned, not currently shipped.
+    activity_center = { enabled = false },
+    workspace_switcher = { opts = { cache_ttl_ms = 5000 } },
+  },
   plugins = {
     "user/repo",                                                -- github short form
     { "user/repo", opts = { ... } },                            -- with opts
@@ -27,7 +33,21 @@ hollow.plugins.setup({
 })
 ```
 
-For each entry, the loader:
+The `bundled` table is keyed by bundled plugin ID. Each value accepts
+`enabled` (default `true`) and `opts` (passed to that plugin's required
+`setup(opts)` entrypoint). These examples describe the intended configuration
+once the corresponding plugins are available; configuring these IDs does not
+currently enable or disable the core Activity Center or Workspace Switcher.
+
+External `plugins` specs retain their existing behavior and load immediately
+when `setup` is called. Bundled configuration takes effect at boot and on
+configuration reload: enabled bundled entrypoints load after user config and
+before default keymaps.
+
+A call with only `bundled` keeps the most recent external plugin list.
+A call with only `plugins` keeps the most recent bundled settings.
+
+For each external entry, the loader:
 
 1. Normalizes the spec (path, source, opts, url).
 2. For git specs: clones into `data_dir()/plugins/<repo>` if missing.
@@ -36,8 +56,21 @@ For each entry, the loader:
 5. Calls `M.setup(opts)` on the module named by the last path
    component, if it exists.
 
-A failed clone or autoload file never aborts startup; the loader
-logs and continues.
+## `list`
+
+`hollow.plugins.list()` returns an array of records.
+Bundled entries are listed once Hollow has processed them during startup.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id` | `string` | Plugin identifier. |
+| `source` | `"bundled"`, `"git"`, or `"local"` | Where the plugin comes from. |
+| `enabled` | `boolean` | Whether the plugin is configured as enabled. |
+| `status` | `loaded`, `disabled`, `error`, or `missing` | Load state. |
+| `error` | `string?` | Error information when loading failed. |
+
+`missing` indicates a missing local plugin directory.
+`error` indicates a failed install or an error during loading or setup.
 
 ## `sync`
 
@@ -45,8 +78,9 @@ logs and continues.
 hollow.plugins.sync()
 ```
 
-For each plugin with a `.git` directory, runs
+For each external git plugin with a `.git` directory, runs
 `git pull --ff-only --recurse-submodules` and logs the result.
+Bundled plugins are embedded with Hollow and are skipped.
 Restart Hollow to pick up new code.
 
 ## Plugin layout
@@ -65,14 +99,19 @@ my-plugin/
   registration. Sourced unconditionally in alphabetical order.
 - `setup()` is optional.
 
+Bundled plugins live under `plugins/<id>/` in the Hollow source tree.
+Their `lua/<id>/init.lua` entrypoint must return a module with `setup(opts)`.
+`zig build test-lua` runs `test_*.lua` files under each plugin's `tests/`.
+
 ## Errors and recovery
 
 | Situation | Behaviour |
 | --- | --- |
 | Git clone fails | Logged, plugin skipped, others continue |
-| `hollow_plugin/*.lua` errors | Logged, loader continues with the next file |
-| `require()` of the module fails | Silently skipped (plugin may be autoload-only) |
-| `setup()` throws | Logged with traceback, loader continues |
+| External `hollow_plugin/*.lua` errors | Logged, next file still loads |
+| Bundled `hollow_plugin/*.lua` errors | Logged, other plugins still load |
+| External entrypoint module is absent | Skipped (plugin may be autoload-only) |
+| Entrypoint load or `setup()` throws | Logged, other plugins still load |
 | Local path missing | Logged, plugin skipped |
 
 ## Out of scope (v1)

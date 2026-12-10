@@ -1432,6 +1432,9 @@ pub const App = struct {
         lua.runEmbeddedLuaFile("core.lua", core_lua, "core.lua") catch |err| {
             std.log.warn("failed to bootstrap lua core, scripting may be broken: {s}", .{@errorName(err)});
         };
+        lua.exposeBundledPlugins() catch |err| {
+            std.log.warn("failed to expose bundled plugins: {s}", .{@errorName(err)});
+        };
 
         if (self.using_embedded_base_config) {
             lua.runEmbeddedProjectFile("conf/init.lua", embedded_base_config, "conf/init.lua") catch |err| {
@@ -1449,7 +1452,7 @@ pub const App = struct {
             };
         }
 
-        lua.runString("if type(hollow) == 'table' and type(hollow.keymap) == 'table' and type(hollow.keymap.apply_defaults) == 'function' then hollow.keymap.apply_defaults() end") catch {};
+        lua.runString("if type(hollow) == 'table' and type(hollow.plugins) == 'table' and type(hollow.plugins._finalize) == 'function' then hollow.plugins._finalize() end") catch {};
 
         self.lua = lua;
     }

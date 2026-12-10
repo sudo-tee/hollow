@@ -32,10 +32,16 @@ Refine everyday visual and interaction details across Hollow's native chrome:
 
 Move higher-level UI features out of core boot and into bundled default plugins that users can configure, disable, or replace:
 
-- Extend `hollow.plugins` with a first-class bundled plugin source, per-plugin `enabled` toggles, option overrides, and `hollow.plugins.list()`.
-- Decouple **Activity Center** onto public events and hooks, then move it to a bundled default plugin.
-- Decouple **Workspace Switcher** (domain-grouped picker, git branch display, project/session sources, top-bar button helper) from core state and move it to a bundled default plugin.
+- Extend `hollow.plugins` with a bundled source, per-plugin `enabled` toggles,
+  option overrides, and `hollow.plugins.list()`.
+- Decouple **Activity Center** onto public events and hooks, then move it to a
+  bundled default plugin.
+- Decouple **Workspace Switcher** from core state and move it to a bundled
+  default plugin, including the picker, row sources, and top-bar button.
 - Preserve backward compatibility for existing `init.lua` configs while ensuring Hollow boots cleanly with any bundled plugin disabled.
+
+See the [bundled plugins implementation plan](bundled-plugins-plan.md) for
+phases and boundaries.
 
 ### 3. First-party plugins and authoring template
 

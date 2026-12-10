@@ -103,6 +103,7 @@ pub const Api = struct {
 const LuaModule = struct {
     name: []const u8,
     source: [:0]const u8,
+    project_path: ?[]const u8 = null,
 };
 
 const RuntimeLuaSources = struct {
@@ -117,9 +118,7 @@ const RuntimeLuaSources = struct {
     }
 };
 
-// Generated from the files under src/lua/hollow by build.zig, so new modules need
-// no registration. `hollow/a/b.lua` becomes `hollow.a.b`; `hollow/a/init.lua` is
-// registered as both `hollow.a` and `hollow.a.init`.
+// Generated from src/lua/hollow and plugins by build.zig.
 const embedded_lua_modules = blk: {
     @setEvalBranchQuota(100_000);
     const paths = @import("build_options").lua_modules;
@@ -132,15 +131,125 @@ const embedded_lua_modules = blk: {
             modules = modules ++ [_]LuaModule{.{ .name = name[0 .. name.len - ".init".len], .source = source }};
         }
     }
+    for (@import("build_options").bundled_plugin_modules, 0..) |path, i| {
+        modules = modules ++ [_]LuaModule{.{
+            .name = luaModuleName(path),
+            .source = @import("bundled_plugins").sources[i],
+            .project_path = path,
+        }};
+    }
     break :blk modules;
 };
 
 fn luaModuleName(comptime path: []const u8) []const u8 {
-    const stem = path["lua/".len .. path.len - ".lua".len];
-    var name: [stem.len]u8 = stem[0..stem.len].*;
-    std.mem.replaceScalar(u8, &name, '/', '.');
-    const final = name;
-    return &final;
+    return comptime blk: {
+        if (std.mem.startsWith(u8, path, "plugins/")) {
+            const rest = path["plugins/".len..];
+            const slash = std.mem.indexOfScalar(u8, rest, '/') orelse unreachable;
+            const id = rest[0..slash];
+            if (std.mem.startsWith(u8, rest[slash + 1 ..], "hollow_plugin/")) {
+                const file = rest[slash + 1 + "hollow_plugin/".len .. rest.len - ".lua".len];
+                break :blk std.fmt.comptimePrint("hollow.bundled.{s}.__autoload.{s}", .{ id, file });
+            }
+            if (!std.mem.startsWith(u8, rest[slash + 1 ..], "lua/")) unreachable;
+            const raw_stem = rest[slash + 1 + "lua/".len .. rest.len - ".lua".len];
+            const stem = if (std.mem.endsWith(u8, raw_stem, "/init"))
+                raw_stem[0 .. raw_stem.len - "/init".len]
+            else if (std.mem.eql(u8, raw_stem, "init"))
+                ""
+            else
+                raw_stem;
+            const dotted_stem = dots: {
+                const stem_len = stem.len;
+                var value: [stem_len]u8 = undefined;
+                @memcpy(&value, stem);
+                std.mem.replaceScalar(u8, &value, '/', '.');
+                break :dots value;
+            };
+            break :blk std.fmt.comptimePrint("hollow.bundled.{s}.{s}", .{ id, dotted_stem[0..] });
+        }
+        const stem = path["lua/".len .. path.len - ".lua".len];
+        var name: [stem.len]u8 = stem[0..stem.len].*;
+        std.mem.replaceScalar(u8, &name, '/', '.');
+        break :blk std.fmt.comptimePrint("{s}", .{name});
+    };
+}
+
+fn bundledEntrypointId(comptime path: []const u8) ?[]const u8 {
+    return comptime blk: {
+        if (!std.mem.startsWith(u8, path, "plugins/")) break :blk null;
+        const rest = path["plugins/".len..];
+        const slash = std.mem.indexOfScalar(u8, rest, '/') orelse break :blk null;
+        const id = rest[0..slash];
+        if (std.mem.eql(u8, rest[slash + 1 ..], std.fmt.comptimePrint("lua/{s}/init.lua", .{id}))) break :blk id;
+        break :blk null;
+    };
+}
+
+fn isBundledAutoload(comptime id: []const u8, comptime path: []const u8) bool {
+    return comptime blk: {
+        const prefix = std.fmt.comptimePrint("plugins/{s}/hollow_plugin/", .{id});
+        if (!std.mem.startsWith(u8, path, prefix) or !std.mem.endsWith(u8, path, ".lua")) break :blk false;
+        break :blk std.mem.indexOfScalar(u8, path[prefix.len..], '/') == null;
+    };
+}
+
+test "bundled plugin modules use reserved names without entrypoint aliases" {
+    try std.testing.expectEqualStrings(
+        "hollow.bundled.activity_center.activity_center",
+        luaModuleName("plugins/activity_center/lua/activity_center/init.lua"),
+    );
+    try std.testing.expectEqualStrings(
+        "hollow.bundled.sample.lib.deep",
+        luaModuleName("plugins/sample/lua/lib/deep.lua"),
+    );
+    try std.testing.expectEqualStrings("sample", bundledEntrypointId("plugins/sample/lua/sample/init.lua").?);
+    try std.testing.expect(isBundledAutoload("sample", "plugins/sample/hollow_plugin/start.lua"));
+    try std.testing.expect(!isBundledAutoload("sample", "plugins/sample/hollow_plugin/nested/start.lua"));
+}
+
+test "bundled manifest exposes modules with disk and embedded sources" {
+    const allocator = std.testing.allocator;
+    var cfg = config.Config.init(allocator);
+    defer cfg.deinit();
+    var runtime = try Runtime.initForTests(allocator, &cfg);
+    defer runtime.deinit();
+    // Exercise the embedded fallback even in a source checkout.
+    if (runtime.lua_sources) |*sources| sources.deinit(allocator);
+    runtime.context.lua_sources = null;
+    runtime.lua_sources = null;
+    const entrypoint = "plugins/fixture/lua/fixture/init.lua";
+    try runtime.preloadLuaModule(.{
+        .name = "hollow.bundled.fixture.fixture",
+        .source = "return { value = 42 }",
+        .project_path = entrypoint,
+    });
+    try runtime.runString("hollow = { plugins = {} }");
+    try runtime.installBundledManifest(&.{
+        "plugins/fixture/hollow_plugin/start.lua",
+        entrypoint,
+    });
+    try runtime.runString(
+        \\local manifest = hollow.plugins._bundled
+        \\assert(#manifest == 1)
+        \\assert(manifest[1].id == 'fixture')
+        \\assert(manifest[1].autoload[1] == 'hollow.bundled.fixture.__autoload.start')
+        \\assert(require(manifest[1].module).value == 42)
+    );
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io.get(), "plugins/fixture/lua/fixture");
+    try tmp.dir.writeFile(io.get(), .{ .sub_path = entrypoint, .data = "return { value = 43 }" });
+    const root = try tmp.dir.realPathFileAlloc(io.get(), ".", allocator);
+    defer allocator.free(root);
+    runtime.lua_sources = .{ .root_dir = try std.fs.path.join(allocator, &.{ root, "src", "lua" }) };
+    runtime.context.lua_sources = runtime.lua_sources;
+    try runtime.runString(
+        \\local module = hollow.plugins._bundled[1].module
+        \\package.loaded[module] = nil
+        \\assert(require(module).value == 43)
+    );
 }
 
 /// Callbacks from Lua into the App layer.
@@ -3118,6 +3227,52 @@ pub const Runtime = struct {
         }
     }
 
+    /// Install the build-time inventory after core.lua has created hollow.plugins.
+    pub fn exposeBundledPlugins(self: *Runtime) !void {
+        return self.installBundledManifest(@import("build_options").bundled_plugin_modules);
+    }
+
+    fn installBundledManifest(self: *Runtime, comptime paths: []const []const u8) !void {
+        const api = self.context.api;
+        api.get_field(self.state, LUA_GLOBALSINDEX, "hollow");
+        if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(self.state, -1)))) != .table) {
+            pop(api, self.state, 1);
+            return error.LuaRuntimeFailed;
+        }
+        api.get_field(self.state, -1, "plugins");
+        if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(self.state, -1)))) != .table) {
+            pop(api, self.state, 2);
+            return error.LuaRuntimeFailed;
+        }
+        api.create_table(self.state, 0, 0);
+        var index: c_int = 1;
+        inline for (paths) |path| {
+            if (comptime bundledEntrypointId(path)) |id| {
+                api.create_table(self.state, 0, 3);
+                api.push_lstring(self.state, id.ptr, id.len);
+                api.set_field(self.state, -2, "id");
+                const module = comptime luaModuleName(path);
+                api.push_lstring(self.state, module.ptr, module.len);
+                api.set_field(self.state, -2, "module");
+                api.create_table(self.state, 0, 0);
+                var auto_index: c_int = 1;
+                inline for (paths) |auto_path| {
+                    if (comptime isBundledAutoload(id, auto_path)) {
+                        const name = comptime luaModuleName(auto_path);
+                        api.push_lstring(self.state, name.ptr, name.len);
+                        api.rawseti(self.state, -2, auto_index);
+                        auto_index += 1;
+                    }
+                }
+                api.set_field(self.state, -2, "autoload");
+                api.rawseti(self.state, -2, index);
+                index += 1;
+            }
+        }
+        api.set_field(self.state, -2, "_bundled");
+        pop(api, self.state, 2);
+    }
+
     fn preloadLuaModule(self: *Runtime, module: LuaModule) !void {
         const api = self.context.api;
 
@@ -3137,7 +3292,12 @@ pub const Runtime = struct {
         api.push_light_userdata(self.state, self.context);
         api.push_light_userdata(self.state, @ptrCast(@constCast(module.source.ptr)));
         api.push_integer(self.state, @as(isize, @intCast(module.source.len)));
-        api.push_cclosure(self.state, l_preloaded_module_loader, 4);
+        if (module.project_path) |path| {
+            api.push_lstring(self.state, path.ptr, path.len);
+        } else {
+            api.push_nil(self.state);
+        }
+        api.push_cclosure(self.state, l_preloaded_module_loader, 5);
 
         const zname = try self.allocator.dupeSentinel(u8, module.name, 0);
         defer self.allocator.free(zname);
@@ -3198,8 +3358,17 @@ fn l_preloaded_module_loader(state: *State) callconv(.c) c_int {
     var module_name_len: usize = 0;
     const module_name_ptr = api.to_lstring(state, module_name_index, &module_name_len) orelse "(unknown)";
     const module_name = module_name_ptr[0..module_name_len];
+    var project_path_len: usize = 0;
+    const project_path = if (api.to_lstring(state, luaUpvalueIndex(5), &project_path_len)) |ptr|
+        ptr[0..project_path_len]
+    else
+        null;
 
-    loadLuaModuleIntoState(module_ctx, state, .{ .name = module_name, .source = source[0..source_len :0] }) catch {
+    loadLuaModuleIntoState(module_ctx, state, .{
+        .name = module_name,
+        .source = source[0..source_len :0],
+        .project_path = project_path,
+    }) catch {
         return api.raise_error(state, "failed to load module");
     };
 
@@ -3289,7 +3458,10 @@ fn loadLuaChunkFromSource(api: Api, state: *State, source: []const u8, chunk_nam
 fn loadLuaModuleIntoState(ctx: *BridgeContext, state: *State, module: LuaModule) !void {
     const api = ctx.api;
     if (ctx.lua_sources) |sources| {
-        const disk_path = luaModuleDiskPath(ctx.allocator, sources, module.name) catch null;
+        const disk_path = if (module.project_path) |path|
+            std.fs.path.join(ctx.allocator, &.{ std.fs.path.dirname(sources.rootParent()) orelse ".", path }) catch null
+        else
+            luaModuleDiskPath(ctx.allocator, sources, module.name) catch null;
         if (disk_path) |path| {
             defer ctx.allocator.free(path);
             if (std.Io.Dir.accessAbsolute(io.get(), path, .{})) |_| {
