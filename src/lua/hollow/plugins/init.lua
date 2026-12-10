@@ -8,6 +8,23 @@ local M = {
 local bundled_config = {}
 local bundled_specs = {}
 local finalized = false
+local bundled_actions = {
+  activity_center = "activity_center",
+  notification_history = "activity_center",
+}
+
+-- Copied configs may override an action before the bundled plugin registers it.
+function M._awaits_action(name)
+  local id = bundled_actions[name]
+  if not finalized and id then
+    for _, entry in ipairs(M._bundled or {}) do
+      if entry.id == id then
+        return true
+      end
+    end
+  end
+  return false
+end
 
 local function runtime_dir()
   return util.join_path(hollow.fs.data_dir(), "plugins")

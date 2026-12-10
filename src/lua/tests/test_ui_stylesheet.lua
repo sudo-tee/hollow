@@ -105,7 +105,6 @@ describe("ui stylesheets", function()
         "panel",
         "palette",
         "mux_navigator",
-        "activity",
         "notify",
       }) do
         -- mux_navigator derives `subtle` when the theme omits it.

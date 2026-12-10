@@ -1,6 +1,14 @@
 -- REPL-only inspection/introspection. Never evaluate code or invoke metamethods.
 local signatures = require("hollow.ui.widgets.lua_repl.signatures")
 local M = {}
+local plugin_signatures = setmetatable({}, { __mode = "k" })
+
+function M.register_signature(fn, signature)
+  assert(type(fn) == "function", "expected a function for the REPL signature")
+  assert(type(signature) == "string" and signature:match("^fun%("), "expected a fun(...) signature")
+  plugin_signatures[fn] = signature
+end
+
 local keywords = {}
 for name in
   ("and break do else elseif end false for function if in local nil not or repeat return then true until while"):gmatch(
@@ -276,7 +284,7 @@ local function signature(path, env)
   if type(fn) ~= "function" then
     return
   end
-  local annotation = signatures[path:gsub(":", ".")]
+  local annotation = plugin_signatures[fn] or signatures[path:gsub(":", ".")]
   if not annotation then
     -- Match aliases by function identity, never by invoking their contents.
     for canonical, hint in pairs(signatures) do

@@ -101,7 +101,7 @@ describe("plugins test suite", function()
 
       assert.same({}, hollow.plugins.list())
       assert.equal("workspace_switcher", hollow.keymap.get("<C-S-p>"))
-      assert.equal("activity_center", hollow.keymap.get("<C-S-.>"))
+      assert.is_nil(hollow.keymap.get("<C-S-.>"))
     end)
 
     it("skips disabled plugins, isolates errors, and applies keys after activation", function()

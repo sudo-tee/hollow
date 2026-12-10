@@ -34,8 +34,7 @@ Move higher-level UI features out of core boot and into bundled default plugins 
 
 - Extend `hollow.plugins` with a bundled source, per-plugin `enabled` toggles,
   option overrides, and `hollow.plugins.list()`.
-- Decouple **Activity Center** onto public events and hooks, then move it to a
-  bundled default plugin.
+- The **Activity Center** now ships as a bundled default plugin.
 - Decouple **Workspace Switcher** from core state and move it to a bundled
   default plugin, including the picker, row sources, and top-bar button.
 - Preserve backward compatibility for existing `init.lua` configs while ensuring Hollow boots cleanly with any bundled plugin disabled.

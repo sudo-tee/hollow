@@ -138,7 +138,10 @@ function M.setup(hollow, host_api)
   end
 
   local function override(name, fn)
-    if type(name) ~= "string" or not registry[name] then
+    if
+      type(name) ~= "string"
+      or (not registry[name] and not hollow.plugins._awaits_action(name))
+    then
       error("hollow.action.override: unknown action " .. tostring(name))
     end
     if type(fn) ~= "function" then
@@ -985,22 +988,6 @@ function M.setup(hollow, host_api)
     end,
     desc = "Jump to panes with pending attention (bells or status)",
     category = "pane",
-  })
-
-  register(hollow, "activity_center", {
-    run = function()
-      hollow.ui.activity.open()
-    end,
-    desc = "Open activity inbox and running programs",
-    category = "general",
-  })
-
-  register(hollow, "notification_history", {
-    run = function()
-      hollow.ui.activity.open({ view = "history" })
-    end,
-    desc = "Open session notification and activity history",
-    category = "general",
   })
 
   register(hollow, "allow_clipboard_read", {

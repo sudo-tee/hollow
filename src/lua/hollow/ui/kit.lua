@@ -6,6 +6,7 @@ local list_row = require("hollow.ui.recipes.list_row")
 local select_styles = require("hollow.ui.recipes.select")
 local shared = require("hollow.ui.shared")
 local sheet = require("hollow.ui.style.sheet")
+local topbar_styles = require("hollow.ui.recipes.topbar")
 
 local ui = _G.hollow.ui
 local kit = {}
@@ -17,6 +18,17 @@ kit.icons = icons
 kit.highlight = shared.highlight_inline_nodes
 kit.match = shared.select_item_matches
 kit.printable_char = shared.printable_char_for_key
+kit.program_status = {
+  badge = require("hollow.program_status").badge,
+  color = require("hollow.program_status").color,
+  attention_style = function(level)
+    return topbar_styles(shared.palette("select"), { variant = level }).attention
+  end,
+}
+
+function kit.rich_height(children, ctx)
+  return require("hollow.ui.components.rich").height(children, ctx)
+end
 kit.stylesheet = {
   define = sheet.define,
   merge = sheet.merge,

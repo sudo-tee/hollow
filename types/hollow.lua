@@ -2519,6 +2519,11 @@ function lua_repl.open(opts) end
 
 function lua_repl.close() end
 
+--- Add a LuaLS-style `fun(...)` completion hint for a plugin function.
+---@param fn function
+---@param signature string
+function lua_repl.register_signature(fn, signature) end
+
 ---Toggle the console docked in a split Lua pane; nil when closing or unavailable.
 ---@param opts? { direction?: "horizontal"|"vertical", ratio?: number }
 ---@return HollowUiPane|nil
@@ -2576,6 +2581,7 @@ function mux_navigator.close() end
 ---@field dismiss fun(id: integer): boolean Acknowledge an entry without changing program state.
 ---@field dismiss_all fun()
 ---@field clear_history fun() Remove acknowledged history, preserving pending entries.
+---@field classify fun(pane: HollowPane): "task"|"command"|"ignore"|nil
 
 ---@alias HollowActivitySoundCue "notification"|"done"|"error"|"question"|"blocked"
 
@@ -3156,6 +3162,11 @@ function leader_preview.configure(opts) end
 ---@field tooltip? string|boolean|fun(): string|nil
 ---@field tooltip_shortcut? boolean
 
+---@class HollowUiKitProgramStatus
+---@field badge fun(panes?: HollowPane[], now_ms?: number): string|nil, "working"|"blocked"|"done"|"error"|nil, number|nil
+---@field color fun(state?: "idle"|"working"|"blocked"|"done"|"error"): HollowColor|nil
+---@field attention_style fun(level?: HollowNotifyLevel): HollowUiNodeStyle
+
 ---@class HollowUiKit
 ---@field theme fun(kind: string, overrides?: HollowUiTheme, decorate?: fun(theme: HollowUiTheme)): HollowUiTheme
 ---@field overlay_chrome fun(theme: HollowUiTheme, border?: HollowColor, border_size?: integer): HollowUiChrome|nil
@@ -3163,6 +3174,8 @@ function leader_preview.configure(opts) end
 ---@field workspace_color fun(name: string): HollowUiWorkspaceColor
 ---@field icons table<string, string>
 ---@field cell_size fun(ctx?: HollowUiLayoutContext): { width: number, height: number }
+---@field rich_height fun(children: HollowUiChild[], ctx?: HollowUiLayoutContext): number
+---@field program_status HollowUiKitProgramStatus
 ---@field stylesheet HollowUiKitStylesheet
 ---@field hover fun(style: HollowUiNodeStyle, hovered_id?: string): HollowUiNodeStyle
 ---@field highlight fun(nodes: HollowUiRenderableNode[]|nil, query: string, match_style: HollowUiNodeStyle): HollowUiRenderableNode[]
@@ -3178,6 +3191,7 @@ function leader_preview.configure(opts) end
 ---@field components HollowUiComponents Clay node constructors and components for overlays and Lua panes.
 ---@field styles HollowUiStylePresets Shared presets; do not mutate. Clone with ui.style before modifying.
 ---@field kit HollowUiKit
+---@field activity? HollowUiActivityNamespace Present when the Activity Center plugin is loaded.
 local ui = {}
 
 ---@param name string
@@ -3352,8 +3366,6 @@ ui.command_line = command_line
 ui.find = find
 ui.lua_repl = lua_repl
 ui.mux_navigator = mux_navigator
----@type HollowUiActivityNamespace
-ui.activity = {}
 ui.select = select
 ui.confirm = confirm
 ui.workspace = workspace

@@ -14,7 +14,7 @@ describe("activity composition", function()
   }
 
   before_each(function()
-    env = harness.boot()
+    env = harness.boot_activity_center()
     hollow = env.hollow
     env.recorded.now_ms = 3601234
     local entries = {
@@ -63,6 +63,13 @@ describe("activity composition", function()
     end
     error("missing text: " .. value)
   end
+
+  it("keeps the Activity Center stylesheet valid against bundled themes", function()
+    local styles = require("hollow.bundled.activity_center.activity_center.styles")
+    for _, name in ipairs({ "hollow", "kanagawa-wave", "nord", "rose-pine" }) do
+      styles:check(hollow.theme.resolve_widget("select", hollow.theme.get(name)))
+    end
+  end)
 
   it("preserves read, selected and stale style precedence", function()
     hollow.ui.activity.open({ theme = theme })

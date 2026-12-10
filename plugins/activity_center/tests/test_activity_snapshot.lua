@@ -4,7 +4,8 @@ local json = require("dkjson")
 
 describe("activity snapshots", function()
   it("preserves list and detail hint nodes", function()
-    local hollow = harness.boot().hollow
+    local env = harness.boot_activity_center()
+    local hollow = env.hollow
     local ui = hollow.ui
     local entries = {
       {
@@ -26,7 +27,7 @@ describe("activity snapshots", function()
       return { count = 1 }
     end
     ui.activity.open()
-    local surface = require("hollow.state").get().ui.overlay_stack[1]._layout_surface
+    local surface = env.state.get().ui.overlay_stack[1]._layout_surface
     local function snapshot()
       local nodes = surface:snapshot({ width = 800, height = 600, cell_w = 8, cell_h = 19 })
       local normalized = json.decode(json.encode(nodes))
@@ -42,11 +43,12 @@ describe("activity snapshots", function()
     local snapshots = { snapshot() }
     ui.dispatch_overlay_key("v", 0)
     snapshots[2] = snapshot()
-    harness.fixture("src/lua/tests/fixtures/activity_snapshot.json", snapshots)
+    harness.fixture("plugins/activity_center/tests/fixtures/activity_snapshot.json", snapshots)
   end)
 
   it("preserves list and details scrollbar paint", function()
-    local hollow = harness.boot().hollow
+    local env = harness.boot_activity_center()
+    local hollow = env.hollow
     local ui = hollow.ui
     local entries = {}
     for i = 1, 30 do
@@ -69,7 +71,7 @@ describe("activity snapshots", function()
       return { count = #entries }
     end
     ui.activity.open({ height = 1000 })
-    local surface = require("hollow.state").get().ui.overlay_stack[1]._layout_surface
+    local surface = env.state.get().ui.overlay_stack[1]._layout_surface
     local ctx = { width = 800, height = 600, cell_w = 10, cell_h = 20 }
     local function snapshot()
       local nodes = json.decode(json.encode(surface:snapshot(ctx)))
@@ -93,6 +95,9 @@ describe("activity snapshots", function()
     local snapshots = { snapshot() }
     ui.dispatch_overlay_key("v", 0)
     snapshots[2] = snapshot()
-    harness.fixture("src/lua/tests/fixtures/activity_scroll_snapshots.json", snapshots)
+    harness.fixture(
+      "plugins/activity_center/tests/fixtures/activity_scroll_snapshots.json",
+      snapshots
+    )
   end)
 end)

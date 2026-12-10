@@ -5,7 +5,7 @@ local harness = require("tests.harness")
 describe("unified component styling", function()
   local env, hollow, ui, shared
   before_each(function()
-    env = harness.boot()
+    env = harness.boot_activity_center()
     hollow = env.hollow
     ui = hollow.ui
     shared = require("hollow.ui.shared")

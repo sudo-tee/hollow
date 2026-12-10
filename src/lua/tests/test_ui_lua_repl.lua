@@ -4,7 +4,7 @@ local harness = require("tests.harness")
 describe("Clay Lua REPL", function()
   local env, ui, stack
   before_each(function()
-    env = harness.boot()
+    env = harness.boot_activity_center()
     ui = env.hollow.ui
     stack = require("hollow.state").get().ui.overlay_stack
   end)
@@ -227,7 +227,7 @@ describe("Clay Lua REPL", function()
     end
     assert.equals("1 + 1\nif true then\\n  print('two')\\nend\n", saved)
 
-    env = harness.boot()
+    env = harness.boot_activity_center()
     ui = env.hollow.ui
     env.recorded.files[path] = saved
     ui.lua_repl.open()

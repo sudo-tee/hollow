@@ -322,9 +322,6 @@ hollow.keymap.default(
   "toggle_pane_minimized",
   { desc = "minimize or restore floating pane" }
 )
-hollow.keymap.default("<leader>a", "activity_center", { desc = "activity center" })
-hollow.keymap.default("<C-S-.>", "activity_center", { desc = "activity center" })
-hollow.keymap.default("<leader>h", "notification_history", { desc = "notification history" })
 
 -- Load local plugin for demo purposes
 -- hollow.plugins.setup({

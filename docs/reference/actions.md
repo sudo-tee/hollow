@@ -136,7 +136,7 @@ Bind these with `{ mode = "copy_mode" }`. See [Copy mode](../copy-mode.md).
 | --- | --- |
 | `command_palette` | Open the command palette |
 | `command_line` | Run an action or `=Lua` in a compact bottom prompt (default `<leader>c`); see [Command line](../command-line.md) |
-| `activity_center` | Open the activity inbox and running programs (`<leader>a`) |
+| `activity_center` | Open the inbox (`<leader>a`, `<C-S-.>`) |
 | `notification_history` | Open session activity history (`<leader>h`) |
 | `mux_navigator` | Navigate workspaces, tabs, and panes (`<leader>n`) |
 | `attention_navigator` | Open the existing pane-attention filter |
@@ -144,6 +144,9 @@ Bind these with `{ mode = "copy_mode" }`. See [Copy mode](../copy-mode.md).
 | `font_size_increase` | Increase font size by 0.5 |
 | `font_size_decrease` | Decrease font size by 0.5 |
 | `font_size_reset` | Reset font size to the default |
+
+The [Activity Center plugin](lua/activity.md) provides `activity_center` and
+`notification_history` when enabled.
 
 ## Debug actions
 

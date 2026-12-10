@@ -48,6 +48,7 @@ extern fn luaL_ref(*State, c_int) callconv(.c) c_int;
 extern fn lua_rawgeti(*State, c_int, c_int) callconv(.c) void;
 extern fn luaL_unref(*State, c_int, c_int) callconv(.c) void;
 extern fn luaL_error(*State, [*:0]const u8, ...) callconv(.c) c_int;
+extern fn lua_error(*State) callconv(.c) c_int;
 
 pub const State = opaque {};
 
@@ -224,6 +225,10 @@ test "bundled manifest exposes modules with disk and embedded sources" {
         .source = "return { value = 42 }",
         .project_path = entrypoint,
     });
+    try runtime.preloadLuaModule(.{
+        .name = "hollow.bundled.fixture.broken",
+        .source = "error('fixture module failed')",
+    });
     try runtime.runString("hollow = { plugins = {} }");
     try runtime.installBundledManifest(&.{
         "plugins/fixture/hollow_plugin/start.lua",
@@ -235,6 +240,8 @@ test "bundled manifest exposes modules with disk and embedded sources" {
         \\assert(manifest[1].id == 'fixture')
         \\assert(manifest[1].autoload[1] == 'hollow.bundled.fixture.__autoload.start')
         \\assert(require(manifest[1].module).value == 42)
+        \\local ok, err = pcall(require, "hollow.bundled.fixture.broken")
+        \\assert(not ok and err:find("fixture module failed", 1, true))
     );
 
     var tmp = std.testing.tmpDir(.{});
@@ -250,6 +257,60 @@ test "bundled manifest exposes modules with disk and embedded sources" {
         \\package.loaded[module] = nil
         \\assert(require(module).value == 43)
     );
+}
+
+test "packaged Activity Center honors bundled configuration at boot" {
+    const allocator = std.testing.allocator;
+    for ([_]bool{ true, false }) |enabled| {
+        var cfg = config.Config.init(allocator);
+        defer cfg.deinit();
+        var runtime = try Runtime.initForTests(allocator, &cfg);
+        defer runtime.deinit();
+        if (runtime.lua_sources) |*sources| sources.deinit(allocator);
+        runtime.context.lua_sources = null;
+        runtime.lua_sources = null;
+        try runtime.runEmbeddedLuaFile("core.lua", @embedFile("lua/core.lua"), "core.lua");
+        try runtime.exposeBundledPlugins();
+        try runtime.runString(
+            \\hollow.action.override("activity_center", function()
+            \\  activity_override_called = true
+            \\  return true
+            \\end)
+        );
+        if (!enabled) {
+            try runtime.runString("hollow.plugins.setup({ bundled = { activity_center = { enabled = false } } })");
+        }
+        try runtime.runString(
+            \\hollow.plugins._finalize()
+            \\assert(type(hollow.activity.list) == "function")
+            \\for _, plugin in ipairs(hollow.plugins.list()) do
+            \\  if plugin.id == "activity_center" then
+            \\    activity_status = plugin.status
+            \\    activity_error = plugin.error
+            \\  end
+            \\end
+        );
+        if (enabled) {
+            try runtime.runString(
+                \\assert(activity_status == "loaded", activity_error or activity_status)
+                \\assert(type(hollow.ui.activity.open) == "function")
+                \\hollow.action.activity_center()
+                \\assert(activity_override_called)
+                \\assert(hollow.keymap.get("<C-S-.>") == "activity_center")
+                \\local tools = require("hollow.ui.widgets.lua_repl.tools")
+                \\local name = "hollow.ui.activity.open"
+                \\assert(tools.hint(name, #name, _G, name):find("HollowUiActivityOptions", 1, true))
+                \\assert(type(hollow.ui.activity.open()) == "table")
+            );
+        } else {
+            try runtime.runString(
+                \\assert(activity_status == "disabled")
+                \\assert(hollow.ui.activity == nil)
+                \\assert(hollow.action.activity_center == nil)
+                \\assert(hollow.keymap.get("<C-S-.>") == nil)
+            );
+        }
+    }
 }
 
 /// Callbacks from Lua into the App layer.
@@ -3374,11 +3435,7 @@ fn l_preloaded_module_loader(state: *State) callconv(.c) c_int {
 
     api.push_value(state, 1);
     if (api.pcall(state, 1, 1, 0) != 0) {
-        var failed_module_name_len: usize = 0;
-        const failed_module_name_ptr = api.to_lstring(state, module_name_index, &failed_module_name_len);
-        const failed_module_name = if (failed_module_name_ptr) |ptr| ptr[0..failed_module_name_len] else "(unknown)";
-        std.log.err("lua preload error in {s}", .{failed_module_name});
-        return api.raise_error(state, "failed to run embedded module");
+        return lua_error(state);
     }
     return 1;
 }

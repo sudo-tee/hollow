@@ -1,15 +1,14 @@
-local color = require("hollow.color")
-local icons = require("hollow.ui.icons")
-local list_row = require("hollow.ui.recipes.list_row")
-local program_status = require("hollow.program_status")
-local rich = require("hollow.ui.components.rich")
-local shared = require("hollow.ui.shared")
-local styles = require("hollow.ui.recipes.activity")
-local util = require("hollow.util")
-local hollow = _G.hollow
+local hollow = require("hollow")
 local ui = hollow.ui
+local kit = ui.kit
+local color = hollow.color
+local icons = kit.icons
+local list_row = kit.stylesheet.list_row
+local program_status = kit.program_status
+local styles = require("hollow.bundled.activity_center.activity_center.styles")
+local util = hollow.util
 
-ui.activity = {}
+local M = {}
 local active
 
 local DEFAULT_WIDTH = 100
@@ -149,17 +148,17 @@ end
 
 ---@param opts? HollowUiActivityOptions
 ---@return HollowUiModalHandle | nil
-function ui.activity.open(opts)
+function M.open(opts)
   if active then
     return active
   end
   opts = opts or {}
   local view = opts.view or "inbox"
   assert(view == "inbox" or view == "history", "activity view must be inbox or history")
-  local theme = shared.widget_theme("select", opts.theme)
+  local theme = kit.theme("select", opts.theme)
   local chrome = opts.chrome
   if chrome == nil then
-    chrome = shared.theme_overlay_chrome(theme)
+    chrome = kit.overlay_chrome(theme)
   end
   local backdrop = opts.backdrop
   if backdrop == nil then
@@ -214,7 +213,7 @@ function ui.activity.open(opts)
       for _, entry in ipairs(items) do
         local text =
           util.words(row_label(entry), title(entry), entry.message, location(entry), entry.state)
-        if filter.value == "" or shared.select_item_matches(filter.value, text, fuzzy) then
+        if filter.value == "" or kit.match(filter.value, text, fuzzy) then
           matches[#matches + 1] = entry
         end
       end
@@ -666,7 +665,7 @@ function ui.activity.open(opts)
         or entry_nodes(entry, row_state, columns)
     end
     local row_height = rows[1]
-        and rich.height(
+        and kit.rich_height(
           row_nodes(rows[1], { selected = false, hovered = false, fg = theme.fg }),
           ctx
         )
@@ -714,7 +713,7 @@ function ui.activity.open(opts)
     if searching then
       filter_node = c.row({
         c.text("/ ", styles(theme).label),
-        require("hollow.ui.components.input")({
+        c.input({
           behavior = filter,
           theme = theme,
           boxed = false,
@@ -855,7 +854,7 @@ function ui.activity.open(opts)
         if searching then
           return search_keys(key, mods)
         end
-        if shared.printable_char_for_key(key, mods) == "/" then
+        if kit.printable_char(key, mods) == "/" then
           searching = true
           return true
         end
@@ -876,4 +875,4 @@ function ui.activity.open(opts)
   return modal
 end
 
-return ui.activity
+return M

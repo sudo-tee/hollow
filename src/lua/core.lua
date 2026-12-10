@@ -45,6 +45,7 @@ local workspace = require("hollow.workspace")
 
 hollow.tbl = tbl
 hollow.util = util
+hollow.color = require("hollow.color")
 function hollow.time.now_ms()
   return util.host_now_ms(host_api)
 end

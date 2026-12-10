@@ -6,7 +6,7 @@ describe("widget style recipes", function()
   local hollow
 
   before_each(function()
-    hollow = harness.boot().hollow
+    hollow = harness.boot_activity_center().hollow
   end)
 
   local function segment(text)

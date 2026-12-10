@@ -1,4 +1,3 @@
-local attention = require("hollow.ui.widgets.attention")
 local hidden_panes = require("hollow.ui.widgets.hidden_panes")
 local icons = require("hollow.ui.icons")
 local keycap = require("hollow.ui.keycap")
@@ -311,13 +310,6 @@ function M.with_tooltip(node, options, label, action)
   end
   return node
 end
-
-slots.right[1] = {
-  id = "activity_center",
-  render = function()
-    return M.with_tooltip(attention.topbar_button(), {}, "Activity Center", "activity_center")
-  end,
-}
 
 function ui._topbar_tooltip()
   if

@@ -90,9 +90,7 @@ function M.setup(hollow, host_api)
   end
 
   -- Shared by task badges without changing native program-status records.
-  function api._shell_task(pane)
-    return shell_category(pane) == "task"
-  end
+  api.classify = shell_category
 
   local function background(pane)
     return not hollow.ui.is_focused() or (pane ~= nil and pane.is_focused ~= true)

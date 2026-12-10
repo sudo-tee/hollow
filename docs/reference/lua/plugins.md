@@ -19,9 +19,7 @@ hollow.plugins.list()           -- plugin status records
 ```lua
 hollow.plugins.setup({
   bundled = {
-    -- Bundled UI migrations are planned, not currently shipped.
     activity_center = { enabled = false },
-    workspace_switcher = { opts = { cache_ttl_ms = 5000 } },
   },
   plugins = {
     "user/repo",                                                -- github short form
@@ -35,9 +33,9 @@ hollow.plugins.setup({
 
 The `bundled` table is keyed by bundled plugin ID. Each value accepts
 `enabled` (default `true`) and `opts` (passed to that plugin's required
-`setup(opts)` entrypoint). These examples describe the intended configuration
-once the corresponding plugins are available; configuring these IDs does not
-currently enable or disable the core Activity Center or Workspace Switcher.
+`setup(opts)` entrypoint).
+Disable `activity_center` to remove the Activity Center UI and its default keys
+while keeping the [core activity API](activity.md).
 
 External `plugins` specs retain their existing behavior and load immediately
 when `setup` is called. Bundled configuration takes effect at boot and on

@@ -5,7 +5,9 @@ The same widget model powers the top bar, the bottom bar, sidebars,
 overlays (modals, prompts, pickers, notifications), and Lua pane content.
 
 The [Activity Center](activity.md) combines an inbox, session history, and running
-programs. `hollow.ui.activity.open({ view = "inbox" | "history" })` opens it.
+programs.
+When its bundled plugin is enabled, use `hollow.ui.activity.open` to open it
+with `view = "inbox"` or `view = "history"`.
 
 The [Find bar](../../find.md) searches the current terminal pane independently
 of copy mode: `hollow.ui.find.open({ query = "error.log", width = 60 })`.
@@ -1122,6 +1124,10 @@ These helpers are subject to change before 1.0.
 | `kit.workspace_color(name)` | Same as `hollow.ui.workspace_color(name)`. |
 | `kit.icons` | Read named icon glyphs. |
 | `kit.cell_size(ctx?)` | Read UI cell `{ width, height }` in pixels. |
+| `kit.rich_height(children, ctx?)` | Measure a rich text row in pixels. |
+| `kit.program_status.badge(...)` | Read the label, state, and deadline. |
+| `kit.program_status.color(state?)` | Read the state color. |
+| `kit.program_status.attention_style(level?)` | Style an attention label. |
 | `kit.stylesheet.define(name, slots)` | Define a callable stylesheet. |
 | `kit.stylesheet.merge(...)` | Merge style layers into a new table. |
 | `kit.stylesheet.common`, `kit.stylesheet.list_row` | Read shared presets. |
@@ -1133,12 +1139,18 @@ These helpers are subject to change before 1.0.
 | `kit.tooltip(node, options, label, action?)` | Add a tooltip to a clickable bar node. |
 
 Treat shared palettes, icons, and presets as read-only.
+`kit.program_status.badge(panes?, now_ms?)` reads badge state from pane snapshots.
+The deadline is the next time to advance the working animation, when applicable.
 When `hovered_id` is omitted, `kit.hover` uses the current top-bar hover target.
 Use the public namespaces on `require("hollow")` when writing plugins.
 `hollow.ui.workspace_color(name)` returns a color pair for that name under the
 current theme, with an accent when available.
 Existing `hollow.ui.workspace.configure({ workspace_color_fn = ... })` calls
 still customize these colors.
+
+Plugins can add Lua REPL hints for their exported functions with
+`hollow.ui.lua_repl.register_signature(fn, "fun(...)")`.
+Hints follow the function even when it is referenced by an alias.
 
 ## Widget context
 
