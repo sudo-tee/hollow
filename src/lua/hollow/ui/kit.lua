@@ -1,0 +1,52 @@
+-- Small public UI helpers shared by bundled and external plugins.
+local common = require("hollow.ui.recipes.common")
+local components = require("hollow.ui.components.props")
+local icons = require("hollow.ui.icons")
+local list_row = require("hollow.ui.recipes.list_row")
+local select_styles = require("hollow.ui.recipes.select")
+local shared = require("hollow.ui.shared")
+local sheet = require("hollow.ui.style.sheet")
+
+local ui = _G.hollow.ui
+local kit = {}
+
+kit.theme = shared.widget_theme
+kit.overlay_chrome = shared.theme_overlay_chrome
+kit.bar_palette = shared.bar_palette
+kit.icons = icons
+kit.highlight = shared.highlight_inline_nodes
+kit.match = shared.select_item_matches
+kit.printable_char = shared.printable_char_for_key
+kit.stylesheet = {
+  define = sheet.define,
+  merge = sheet.merge,
+  common = common,
+  list_row = list_row,
+}
+
+function kit.cell_size(ctx)
+  ctx = ctx or components.ctx()
+  return { width = components.cell_w(ctx), height = components.cell_h(ctx) }
+end
+
+function kit.hover(style, hovered_id)
+  if hovered_id == nil then
+    hovered_id = require("hollow.state").get().ui.topbar_hovered_id
+  end
+  return shared.apply_hover(style, hovered_id)
+end
+
+function kit.match_style(theme)
+  return select_styles(theme).match
+end
+
+function kit.tooltip(node, options, label, action)
+  return require("hollow.ui.widgets.bars.topbar").with_tooltip(node, options, label, action)
+end
+
+ui.workspace_color = require("hollow.ui.workspace_color").get
+
+function kit.workspace_color(name)
+  return ui.workspace_color(name)
+end
+ui.kit = kit

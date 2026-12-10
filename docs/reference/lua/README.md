@@ -17,6 +17,7 @@ namespace you need. The full type schema lives in
 | `hollow.inspect(value)` | [overview.md](overview.md#log-and-inspect) | Pretty-print a value |
 | `hollow.read_dir(path)` | [overview.md](overview.md#filesystem-helpers) | List directory entries |
 | `hollow.strftime(fmt)` | [overview.md](overview.md#date-and-time) | Format a timestamp |
+| `hollow.time.now_ms()` | [overview.md](overview.md#date-and-time) | Read the monotonic clock in milliseconds |
 | `hollow.schedule(fn)` | [overview.md](overview.md#scheduling) | Run a function on the next frame |
 | `hollow.defer(fn, timeout_ms?)` | [overview.md](overview.md#scheduling) | Same, with optional delay |
 | `hollow.on_gui_ready(handler)` | [overview.md](overview.md#scheduling) | Run after the GUI is up |

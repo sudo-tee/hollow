@@ -186,6 +186,9 @@
 ---| "workspace:new"
 ---| "workspace:changed"
 ---| "workspace:closed"
+---| "workspace:items_changed"
+---| "activity:changed"
+---| "activity:dismissed"
 ---| "session:handoff"
 ---| "session:notice"
 ---| "session:takeover"
@@ -244,6 +247,9 @@
 ---@field ["workspace:new"] { workspace: HollowWorkspace, index: integer }
 ---@field ["workspace:changed"] { workspace: HollowWorkspace, index: integer }
 ---@field ["workspace:closed"] { name?: string, session_id?: string, session_host?: string, session_ended?: boolean } `session_ended` is true only when the owner ended the session, false when just this client's views closed
+---@field ["workspace:items_changed"] { revision?: integer } Discoverable workspace or session rows changed.
+---@field ["activity:changed"] {} The activity store or live tasks changed.
+---@field ["activity:dismissed"] { id: integer } One retained activity was acknowledged.
 ---@field ["session:handoff"] { from: string, to: string, ok: boolean } The persistent-session owner replaced its runtime in place (`ok`), or the attempt failed and `from` kept serving; builds are 12-digit IDs
 ---@field ["session:notice"] { id: integer, close?: boolean, connecting?: boolean, level?: HollowNotifyLevel, title?: string, message?: string } A persistent-session connect or failure notice changed; `close` events carry only `id`. Call `host_api.activate_session_notice(id)` to cancel a connect or dismiss a failure
 ---@field ["session:takeover"] { workspace_id: integer, phase: "none"|"idle"|"confirming"|"connecting"|"failed", reason?: string } The active workspace's session moved to another window (`phase` other than `"none"`) and its reclaim progressed; `reason` names a failure
@@ -2341,6 +2347,22 @@ function topbar.invalidate() end
 ---@param opts? HollowUiTopbarConfigureOptions
 function topbar.configure(opts) end
 
+---@alias HollowUiTopbarSlot "right"|"workspace_menu"
+---@alias HollowUiTopbarRight fun(ctx: HollowWidgetCtx): HollowUiRenderableNode|HollowUiBarCustomNode|false|nil
+---@alias HollowUiTopbarWorkspaceMenu fun(workspace: HollowWorkspace, switch?: fun()): HollowUiMenuItem[]|false|nil
+
+---@overload fun(slot: "right", id: string, callback: HollowUiTopbarRight)
+---@overload fun(slot: "workspace_menu", id: string, callback: HollowUiTopbarWorkspaceMenu)
+---@param slot HollowUiTopbarSlot
+---@param id string
+---@param callback HollowUiTopbarRight|HollowUiTopbarWorkspaceMenu
+function topbar.register(slot, id, callback) end
+
+---@param slot HollowUiTopbarSlot
+---@param id string
+---@return boolean
+function topbar.unregister(slot, id) end
+
 ---@alias HollowUiTopbarNamespace HollowUiWidgetSurfaceNamespace
 
 ---@class HollowUiBottombarNamespace
@@ -3116,13 +3138,51 @@ local leader_preview = {}
 ---@param opts HollowLeaderPreviewOptions|false
 function leader_preview.configure(opts) end
 
+---@class HollowUiWorkspaceColor: HollowUiColorPair
+---@field accent? HollowStyleColor
+
+---@class HollowUiKitSheet
+---@field name string
+---@field slots table<string, table>
+---@overload fun(palette: table, props?: table): table<string, HollowUiNodeStyle>
+
+---@class HollowUiKitStylesheet
+---@field define fun(name: string, slots: table<string, table>): HollowUiKitSheet
+---@field merge fun(...: HollowStyleLayer): HollowUiNodeStyle
+---@field common HollowUiStylePresets Read-only shared style presets.
+---@field list_row HollowUiKitSheet
+
+---@class HollowUiKitTooltipOptions
+---@field tooltip? string|boolean|fun(): string|nil
+---@field tooltip_shortcut? boolean
+
+---@class HollowUiKit
+---@field theme fun(kind: string, overrides?: HollowUiTheme, decorate?: fun(theme: HollowUiTheme)): HollowUiTheme
+---@field overlay_chrome fun(theme: HollowUiTheme, border?: HollowColor, border_size?: integer): HollowUiChrome|nil
+---@field bar_palette fun(): HollowUiTheme
+---@field workspace_color fun(name: string): HollowUiWorkspaceColor
+---@field icons table<string, string>
+---@field cell_size fun(ctx?: HollowUiLayoutContext): { width: number, height: number }
+---@field stylesheet HollowUiKitStylesheet
+---@field hover fun(style: HollowUiNodeStyle, hovered_id?: string): HollowUiNodeStyle
+---@field highlight fun(nodes: HollowUiRenderableNode[]|nil, query: string, match_style: HollowUiNodeStyle): HollowUiRenderableNode[]
+---@field match fun(query: string, searchable: string, fuzzy?: boolean): boolean, number|nil
+---@field match_style fun(theme: HollowUiTheme): HollowUiNodeStyle
+---@field printable_char fun(key: string, mods?: string): string|nil
+---@field tooltip fun(node: HollowUiBarCustomNode, options: HollowUiKitTooltipOptions, label: string|fun(): string, action?: string|fun(): string): HollowUiBarCustomNode
+
 ---@class HollowUi
 ---@field leader_preview HollowLeaderPreviewNamespace Passive, delayed leader-key hints
 ---@field pane HollowUiPaneNamespace GUI-only native split/floating panes backed by Clay surfaces.
 ---@field layout HollowUiLayout Clay-backed surface engine behind overlays and Lua panes.
 ---@field components HollowUiComponents Clay node constructors and components for overlays and Lua panes.
 ---@field styles HollowUiStylePresets Shared presets; do not mutate. Clone with ui.style before modifying.
+---@field kit HollowUiKit
 local ui = {}
+
+---@param name string
+---@return HollowUiWorkspaceColor
+function ui.workspace_color(name) end
 
 --- Open a flat menu, unless an exclusive modal already owns input.
 ---@param opts HollowUiMenuOptions
@@ -3685,6 +3745,9 @@ function plugins.list() end
 ---@class HollowClipboardNamespace
 ---@field write fun(text:string):boolean Queue a clipboard write; false if unavailable or rejected. Embedded NUL is unsupported.
 
+---@class HollowTimeNamespace
+---@field now_ms fun(): integer
+
 ---@class Hollow
 ---@field clipboard HollowClipboardNamespace
 ---@field activity HollowActivityNamespace
@@ -3706,6 +3769,7 @@ function plugins.list() end
 ---@field host HollowHostNamespace
 ---@field plugins HollowPluginsNamespace
 ---@field platform HollowPlatformInfo
+---@field time HollowTimeNamespace
 ---@field on_gui_ready fun(handler: fun())
 ---@field on_file_drop fun(handler: HollowFileDropHandler|nil)
 ---@field log fun(...: any)

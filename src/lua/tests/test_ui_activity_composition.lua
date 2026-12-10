@@ -83,7 +83,7 @@ describe("activity composition", function()
 
   it("keeps blank workspace and dismiss slots aligned", function()
     local calls = {}
-    require("hollow.ui.workspace.source").switcher_state().workspace_color_fn = function(name)
+    hollow.ui.workspace_color = function(name)
       calls[#calls + 1] = name
       return { fg = "#abcdef", bg = "#123456" }
     end

@@ -2,6 +2,7 @@
 -- Modules mutate `hollow.ui` directly, so loading them is enough.
 
 require("hollow.ui.shared")
+require("hollow.ui.kit")
 require("hollow.ui.inline")
 require("hollow.ui.layout")
 require("hollow.ui.components")

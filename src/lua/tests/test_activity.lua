@@ -880,11 +880,12 @@ describe("activity center", function()
   end)
 
   it("uses workspace selector custom colors for activity pills", function()
-    local switcher = require("hollow.ui.workspace.source").switcher_state()
-    switcher.workspace_color_fn = function(name)
-      assert.equals("main", name)
-      return { bg = "#123456", fg = "#fedcba" }
-    end
+    hollow.ui.workspace.configure({
+      workspace_color_fn = function(name)
+        assert.equals("main", name)
+        return { bg = "#123456", fg = "#fedcba" }
+      end,
+    })
     report("working")
     hollow.ui.activity.open()
     for _, segment in ipairs(clay.nodes(hollow.ui)) do

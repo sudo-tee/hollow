@@ -4,7 +4,6 @@ local git = require("hollow.ui.workspace.git")
 local icons = require("hollow.ui.icons")
 local program_status = require("hollow.program_status")
 local projects = require("hollow.ui.workspace.projects")
-local props = require("hollow.ui.components.props")
 local sessions = require("hollow.ui.workspace.sessions")
 local shared = require("hollow.ui.shared")
 local source = require("hollow.ui.workspace.source")
@@ -56,7 +55,7 @@ end
 ---@param name string
 ---@return HollowUiColorPair
 local function workspace_name_color(name)
-  return shared.workspace_colors(name, switcher_state().workspace_color_fn)
+  return ui.workspace_color(name)
 end
 
 ---@return HollowWorkspaceItemPalette
@@ -197,9 +196,9 @@ local function layout_format_item(workspace, domain_width, leading_width, cwd_co
   local palette = ctx._workspace_palette
   local variant = workspace.is_active and "active" or (workspace.is_open and "open" or "known")
   local s = styles(palette, { variant = variant })
-  local match = require("hollow.ui.recipes.select")(view.theme).match
-  local cell_h = props.cell_h(ctx)
-  local cell_w = props.cell_w(ctx)
+  local match = ui.kit.match_style(view.theme)
+  local cell = ui.kit.cell_size(ctx)
+  local cell_h, cell_w = cell.height, cell.width
   local viewport = ctx.metrics and ctx.metrics["select:viewport"]
   local available = math.max(
     1,
@@ -639,8 +638,7 @@ function ui.workspace.open_switcher(opts)
     semantic_hover = false,
     layout_events = events,
     layout_refresh_after = function()
-      return deadline
-        and math.max(1, deadline - util.host_now_ms(require("hollow.state").get().host_api))
+      return deadline and math.max(1, deadline - hollow.time.now_ms())
     end,
     on_mount = function()
       for _, name in ipairs(events) do
@@ -678,7 +676,7 @@ function ui.workspace.open_switcher(opts)
       local attention_levels = {}
       deadline = nil
       if sessions.loading() or projects.loading() then
-        deadline = util.host_now_ms(require("hollow.state").get().host_api) + 1000
+        deadline = hollow.time.now_ms() + 1000
       end
       for _, workspace in ipairs(hollow.term.mux_tree()) do
         local next_frame
@@ -795,7 +793,7 @@ function ui.workspace.topbar_button(opts)
     fg = color.brighten_hex_color(style.fg, 0.25, palette.tab_hover_fg),
   }, style.hover)
   style.id = id
-  style = shared.apply_hover(style, require("hollow.state").get().ui.topbar_hovered_id)
+  style = ui.kit.hover(style)
 
   local function button(text, button_style)
     local topbar = require("hollow.ui.widgets.bars.topbar")

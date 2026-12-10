@@ -9,10 +9,8 @@ local hollow = _G.hollow
 
 local domains = {}
 local revision = 0
-local util = require("hollow.util")
-
 local function now()
-  return util.host_now_ms(require("hollow.state").get().host_api)
+  return hollow.time.now_ms()
 end
 
 local function timeout()

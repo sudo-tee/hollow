@@ -114,6 +114,9 @@ for an observational event does not change its host behavior.
 | `config:ready` | (empty) — emitted once after config loading completes (including deferred defaults) |
 | `workspace:new` | `{ workspace, index }` |
 | `workspace:changed` | `{ workspace, index }` |
+| `workspace:items_changed` | `{ revision? }` — discoverable workspace or session rows changed. Treat `revision` as optional; different sources report their own revisions |
+| `activity:changed` | (empty) — the activity store or live tasks changed |
+| `activity:dismissed` | `{ id }` — one retained activity was acknowledged |
 | `workspace:closed` | `{ name?, session_id?, session_host?, session_ended? }` — emitted when a named or persistent workspace closes. `session_ended` is true only when the owner ended the session, and false when only this client's views closed |
 | `session:handoff` | `{ from, to, ok }` — emitted once when a Linux or WSL session owner reports an in-place handoff from build `from` to build `to`. `ok` is false when the new build could not take over and `from` kept serving. The default handler shows a toast |
 | `session:notice` | `{ id, close, connecting, level, title, message }` — emitted when a persistent-session connect or failure notice appears, changes, or goes away. `close` events carry only `id`. The default handler shows it as a notification that stays until it is clicked, so it lands in the attention history. Clicking cancels a connect or dismisses a failure. When Lua cannot show it, Hollow draws a native panel instead |

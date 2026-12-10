@@ -155,6 +155,10 @@ describe("bootstrap test suite", function()
   end)
 
   describe("util helpers", function()
+    it("exposes the host clock through the public time namespace", function()
+      assert.equal(env.recorded.now_ms, hollow.time.now_ms())
+    end)
+
     it("prefers the host clock", function()
       harness.assert_equal(
         util.host_now_ms(host_api),

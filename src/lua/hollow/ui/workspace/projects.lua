@@ -4,7 +4,6 @@ local M = {}
 local hollow = _G.hollow
 local git = require("hollow.ui.workspace.git")
 local hosts = require("hollow.workspace.hosts")
-local util = require("hollow.util")
 ---@class HollowWorkspaceProjectLoad
 ---@field status "idle"|"loading"|"ready"|"failed"
 ---@field generation integer
@@ -32,7 +31,7 @@ local function source()
 end
 
 local function now()
-  return util.host_now_ms(require("hollow.state").get().host_api)
+  return hollow.time.now_ms()
 end
 
 local function changed()

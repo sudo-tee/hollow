@@ -273,12 +273,8 @@ local function start_host_scan(sources, signature)
       and host_signature(configured_sources()) == signature
   end
   local function defer(fn)
-    local api = state.host_api
-    if type(api) == "table" and type(api.defer) == "function" then
-      local ok = pcall(api.defer, fn)
-      if ok then return end
-    end
-    fn()
+    local ok = pcall(hollow.defer, fn)
+    if not ok then fn() end
   end
   local function observe(promise, resolve, reject)
     if type(promise) == "table" then switcher_state().host_scan_active[promise] = true end
@@ -297,7 +293,7 @@ local function start_host_scan(sources, signature)
     if not scan then
       local s = switcher_state()
       s.host_scan_cache = { generation = generation, signature = signature,
-        loaded_at = util.host_now_ms(state.host_api), items = combined }
+        loaded_at = hollow.time.now_ms(), items = combined }
       s.host_scan_pending = nil
       s.host_scan_revision = (s.host_scan_revision or 0) + 1
       hollow.events.emit("workspace:items_changed", { revision = s.host_scan_revision })
@@ -521,7 +517,7 @@ local function ensure_last_opened(name, timestamp)
   end
 
   local switcher = switcher_state()
-  local value = tonumber(timestamp) or util.host_now_ms(state.host_api)
+  local value = tonumber(timestamp) or hollow.time.now_ms()
   local existing = switcher.last_opened[id]
   if existing == nil or value >= existing then
     switcher.last_opened[id] = value
@@ -589,7 +585,7 @@ end
 local function cached_known_workspaces(force_refresh)
   local switcher = switcher_state()
   local ttl = tonumber(switcher.cache_ttl_ms) or DEFAULT_CACHE_TTL_MS
-  local current = util.host_now_ms(state.host_api)
+  local current = hollow.time.now_ms()
   local sources = configured_sources()
   local signature = host_signature(sources)
   local has_host_source = false
@@ -727,7 +723,7 @@ local function merged_workspace_items(force_refresh)
   local switcher = switcher_state()
   local merged = {}
   local seen = {}
-  local now = util.host_now_ms(state.host_api)
+  local now = hollow.time.now_ms()
 
   for _, workspace in ipairs(open_workspace_items()) do
     workspace.last_opened_at = workspace.last_opened_at or switcher.last_opened[workspace.id] or now
@@ -868,6 +864,9 @@ function M.configure(opts)
   local switcher = switcher_state()
   local invalidate = util.has_any_key(opts, { "known_workspaces", "sources", "project_roots", "git_branch" })
   util.merge_tables(switcher, opts)
+  if opts.workspace_color_fn ~= nil then
+    require("hollow.ui.workspace_color").set(opts.workspace_color_fn)
+  end
   if type(opts.sources) == "table" then switcher.sources = opts.sources end
   if type(opts.project_roots) == "table" then switcher.project_roots = opts.project_roots end
   if invalidate then

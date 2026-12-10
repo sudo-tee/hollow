@@ -9,6 +9,7 @@ local hollow = {
   term = {},
   events = {},
   async = {},
+  time = {},
   ui = {},
   route = {},
   htp = {},
@@ -44,6 +45,10 @@ local workspace = require("hollow.workspace")
 
 hollow.tbl = tbl
 hollow.util = util
+function hollow.time.now_ms()
+  return util.host_now_ms(host_api)
+end
+
 hollow.shape = require("hollow.shape")
 hollow.async = async
 hollow.host = require("hollow.host")

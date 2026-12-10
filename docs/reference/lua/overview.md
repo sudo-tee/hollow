@@ -84,11 +84,14 @@ For more, use the [`hollow.fs`](fs.md) namespace.
 
 ```lua
 local s = hollow.strftime("%H:%M:%S")
+local started_ms = hollow.time.now_ms()
 ```
 
 `hollow.strftime(fmt)` formats the current time using the host's
 `strftime`. Widgets also receive `ctx.time.epoch_ms` and
 `ctx.time.iso` in their render context.
+`hollow.time.now_ms()` reads the host's monotonic clock in milliseconds.
+Use differences between readings for timeouts and durations.
 
 ## Scheduling
 
@@ -98,9 +101,8 @@ hollow.schedule(function()
 end)
 
 hollow.defer(function()
-  -- runs on the next frame (no delay)
+  -- runs after at least 1500 ms
 end, 1500)
--- or with a 1500ms delay
 
 hollow.on_gui_ready(function()
   -- runs once the GUI is up
@@ -109,6 +111,7 @@ end)
 
 `schedule` and `defer` are one-shot; the callback is cleaned up after
 execution.
+Without a delay, `defer` runs on the next frame.
 
 ## Modal keymaps
 

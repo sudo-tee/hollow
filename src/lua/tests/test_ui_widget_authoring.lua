@@ -74,9 +74,11 @@ describe("built-in declarative authoring parity", function()
     end
     local colors =
       { fg = "#123456", bg = "#234567", radius = 99, padding = 42, id = "not-a-button" }
-    source.switcher_state().workspace_color_fn = function()
-      return colors
-    end
+    ui.workspace.configure({
+      workspace_color_fn = function()
+        return colors
+      end,
+    })
     ui.workspace.open_switcher()
     local found = false
     local nodes = clay.nodes(ui)
