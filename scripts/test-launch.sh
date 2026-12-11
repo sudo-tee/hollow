@@ -7,9 +7,10 @@ trap 'rm -rf -- "$TEST_DIR"' EXIT
 REPO="$TEST_DIR/repo"
 export INSTALL_DEST="$TEST_DIR/Applications/Hollow"
 export TEST_LOG="$TEST_DIR/calls"
-mkdir -p "$REPO/scripts" "$REPO/zig-out/bin" "$REPO/src/lua/hollow/ui" "$REPO/conf" "$TEST_DIR/bin"
-cp "$ROOT/launch.sh" "$REPO/launch.sh"
+mkdir -p "$REPO/scripts" "$REPO/zig-out/bin" "$REPO/src/lua/hollow/ui" "$REPO/conf" "$REPO/plugins/sample/lua/nested" "$REPO/plugins/sample/hollow_plugin" "$REPO/plugins/sample/tests" "$TEST_DIR/bin"
+cp "$ROOT/launch.sh" "$ROOT/dev.sh" "$REPO/"
 cp "$ROOT/scripts/check-zig-version.sh" "$ROOT/scripts/restart-hollow.ps1" "$REPO/scripts/"
+cp "$ROOT/scripts/lua-modules.sh" "$REPO/scripts/"
 cp "$ROOT/.tool-versions" "$REPO/"
 export REQUIRED_ZIG="$(awk '$1 == "zig" { print $2 }' "$REPO/.tool-versions")"
 cat > "$TEST_DIR/bin/zig" <<'EOF'
@@ -52,6 +53,9 @@ printf 'native symbols\n' > "$REPO/zig-out/bin/hollow-native.pdb"
 printf 'lua\n' > "$REPO/src/lua/init.lua"
 printf 'return {}\n' > "$REPO/src/lua/hollow/app.lua"
 printf 'return {}\n' > "$REPO/src/lua/hollow/ui/pane.lua"
+printf 'return {}\n' > "$REPO/plugins/sample/lua/nested/module.lua"
+printf 'return {}\n' > "$REPO/plugins/sample/hollow_plugin/init.lua"
+printf 'return {}\n' > "$REPO/plugins/sample/tests/not-embedded.lua"
 printf 'config\n' > "$REPO/conf/init.lua"
 mkdir -p "$REPO/zig-out/agents/linux-x86_64" "$REPO/zig-out/agents/linux-aarch64" "$REPO/zig-out/agents/windows-x86_64"
 printf 'x86_64 agent\n' > "$REPO/zig-out/agents/linux-x86_64/hollow-agent"
@@ -66,10 +70,34 @@ printf 'cli manifest\n' > "$REPO/zig-out/cli/SHA256SUMS"
 # CI must build without running or invoking Windows tools.
 bash "$REPO/launch.sh" --build-only
 grep -q '^build build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast$' "$TEST_LOG"
-printf 'app.lua\nui/pane.lua\n' > "$TEST_DIR/expected-lua-modules"
+printf 'plugins/sample/hollow_plugin/init.lua\nplugins/sample/lua/nested/module.lua\nsrc/lua/hollow/app.lua\nsrc/lua/hollow/ui/pane.lua\n' > "$TEST_DIR/expected-lua-modules"
 cmp "$TEST_DIR/expected-lua-modules" "$REPO/zig-out/.lua-modules"
 ! grep -Eq 'wslpath|^close$|^start$|^run ' "$TEST_LOG"
 [[ ! -e "$INSTALL_DEST" ]]
+
+# Repositories and fixtures without bundled plugins still enumerate core Lua.
+mv "$REPO/plugins" "$TEST_DIR/plugins"
+"$REPO/scripts/lua-modules.sh" > "$TEST_DIR/core-lua-modules"
+printf 'src/lua/hollow/app.lua\nsrc/lua/hollow/ui/pane.lua\n' > "$TEST_DIR/expected-core-lua-modules"
+cmp "$TEST_DIR/expected-core-lua-modules" "$TEST_DIR/core-lua-modules"
+mv "$TEST_DIR/plugins" "$REPO/plugins"
+
+# Editing an existing bundled module uses the disk override. A change in the
+# inventory needs a new executable so the bundled module can be found.
+: > "$TEST_LOG"
+printf 'return { edited = true }\n' > "$REPO/plugins/sample/lua/nested/module.lua"
+bash "$REPO/dev.sh" --release --build-only
+! grep -q '^build ' "$TEST_LOG"
+
+printf 'return {}\n' > "$REPO/plugins/sample/lua/extra.lua"
+bash "$REPO/dev.sh" --release --build-only
+grep -q '^build build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast$' "$TEST_LOG"
+
+: > "$TEST_LOG"
+rm "$REPO/plugins/sample/lua/extra.lua"
+bash "$REPO/dev.sh" --release --build-only
+grep -q '^build build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast$' "$TEST_LOG"
+cmp "$TEST_DIR/expected-lua-modules" "$REPO/zig-out/.lua-modules"
 
 # Debug and profiling builds retain their explicit build flags.
 : > "$TEST_LOG"

@@ -103,6 +103,8 @@ my-plugin/
 Bundled plugins live under `plugins/<id>/` in the Hollow source tree.
 Their `lua/<id>/init.lua` entrypoint must return a module with `setup(opts)`.
 `zig build test-lua` runs `test_*.lua` files under each plugin's `tests/`.
+In a source checkout, config reload picks up edits to existing plugin modules.
+Adding or removing a module requires a rebuild, which `./dev.sh` detects.
 
 ## Errors and recovery
 

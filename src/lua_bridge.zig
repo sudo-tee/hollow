@@ -259,18 +259,24 @@ test "bundled manifest exposes modules with disk and embedded sources" {
     );
 }
 
+fn testPackagedLuaRuntime(allocator: std.mem.Allocator, cfg: *config.Config) !Runtime {
+    var runtime = try Runtime.initForTests(allocator, cfg);
+    errdefer runtime.deinit();
+    if (runtime.lua_sources) |*sources| sources.deinit(allocator);
+    runtime.context.lua_sources = null;
+    runtime.lua_sources = null;
+    try runtime.runEmbeddedLuaFile("core.lua", @embedFile("lua/core.lua"), "core.lua");
+    try runtime.exposeBundledPlugins();
+    return runtime;
+}
+
 test "packaged Activity Center honors bundled configuration at boot" {
     const allocator = std.testing.allocator;
     for ([_]bool{ true, false }) |enabled| {
         var cfg = config.Config.init(allocator);
         defer cfg.deinit();
-        var runtime = try Runtime.initForTests(allocator, &cfg);
+        var runtime = try testPackagedLuaRuntime(allocator, &cfg);
         defer runtime.deinit();
-        if (runtime.lua_sources) |*sources| sources.deinit(allocator);
-        runtime.context.lua_sources = null;
-        runtime.lua_sources = null;
-        try runtime.runEmbeddedLuaFile("core.lua", @embedFile("lua/core.lua"), "core.lua");
-        try runtime.exposeBundledPlugins();
         try runtime.runString(
             \\hollow.action.override("activity_center", function()
             \\  activity_override_called = true
@@ -318,13 +324,8 @@ test "packaged Workspace Switcher preserves configuration and has a disabled fal
     for ([_]bool{ true, false }) |enabled| {
         var cfg = config.Config.init(allocator);
         defer cfg.deinit();
-        var runtime = try Runtime.initForTests(allocator, &cfg);
+        var runtime = try testPackagedLuaRuntime(allocator, &cfg);
         defer runtime.deinit();
-        if (runtime.lua_sources) |*sources| sources.deinit(allocator);
-        runtime.context.lua_sources = null;
-        runtime.lua_sources = null;
-        try runtime.runEmbeddedLuaFile("core.lua", @embedFile("lua/core.lua"), "core.lua");
-        try runtime.exposeBundledPlugins();
         try runtime.runString(
             \\hollow.ui.workspace.configure({
             \\  known_workspaces = function() return { { name = "configured", cwd = "/tmp" } } end,
@@ -10532,18 +10533,21 @@ test "command state crosses runtime recreation without losing numeric pane IDs" 
     try runtime.restoreCommandStates(saved);
 }
 
-test "activity state crosses Lua reload in memory with IDs and acknowledgement intact" {
-    var cfg = config.Config.init(std.testing.allocator);
+test "activity state survives Lua reload when both bundled UI plugins are replaced" {
+    const allocator = std.testing.allocator;
+    var cfg = config.Config.init(allocator);
     defer cfg.deinit();
     var saved: std.json.Value = undefined;
     var previous_generation: u64 = 0;
     {
-        var runtime = try Runtime.init(std.testing.allocator, &cfg);
+        var runtime = try testPackagedLuaRuntime(allocator, &cfg);
         defer runtime.deinit();
         previous_generation = runtime.generation;
         try std.testing.expect(previous_generation != 0);
-        try runtime.runString(@embedFile("lua/core.lua"));
         try runtime.runString(
+            \\hollow.plugins._finalize()
+            \\assert(type(hollow.ui.activity.open) == "function")
+            \\assert(type(hollow.ui.workspace.known_workspaces()) == "table")
             \\hollow._emit_builtin_event("window:blurred", {})
             \\hollow.ui.notify.info("retained notification")
             \\hollow.ui.notify.error("dismissed error")
@@ -10551,12 +10555,54 @@ test "activity state crosses Lua reload in memory with IDs and acknowledgement i
         );
         saved = try runtime.exportActivityState();
     }
-    defer deinitJsonValue(std.testing.allocator, saved);
-    var runtime = try Runtime.init(std.testing.allocator, &cfg);
+    defer deinitJsonValue(allocator, saved);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io.get(), "workspace_switcher/lua");
+    try tmp.dir.writeFile(io.get(), .{
+        .sub_path = "workspace_switcher/lua/workspace_switcher.lua",
+        .data =
+        \\local hollow = require("hollow")
+        \\return { setup = function()
+        \\  hollow.action.register("workspace_switcher", {
+        \\    keys = { "<C-S-p>" }, run = function() return "local workspace picker" end,
+        \\  })
+        \\  hollow.action.register("activity_center", {
+        \\    keys = { "<C-S-.>" }, run = function() return "local activity viewer" end,
+        \\  })
+        \\end }
+        ,
+    });
+    const plugin_path = try tmp.dir.realPathFileAlloc(io.get(), "workspace_switcher", allocator);
+    defer allocator.free(plugin_path);
+
+    var runtime = try testPackagedLuaRuntime(allocator, &cfg);
     defer runtime.deinit();
     // Surface IDs/revisions restart in Lua, but native cache identity must not.
     try std.testing.expect(runtime.generation > previous_generation);
-    try runtime.runString(@embedFile("lua/core.lua"));
+    const api = runtime.context.api;
+    api.push_lstring(runtime.state, plugin_path.ptr, plugin_path.len);
+    api.set_field(runtime.state, LUA_GLOBALSINDEX, "test_plugin_path");
+    try runtime.runString(
+        \\hollow.keymap.set("<C-S-p>", "new_tab")
+        \\hollow.plugins.setup({
+        \\  bundled = { activity_center = { enabled = false }, workspace_switcher = { enabled = false } },
+        \\  plugins = { test_plugin_path },
+        \\})
+        \\hollow.plugins._finalize()
+        \\local statuses = {}
+        \\for _, plugin in ipairs(hollow.plugins.list()) do
+        \\  statuses[plugin.source .. "/" .. plugin.id] = plugin.status
+        \\end
+        \\assert(statuses["bundled/activity_center"] == "disabled")
+        \\assert(statuses["bundled/workspace_switcher"] == "disabled")
+        \\assert(statuses["local/workspace_switcher"] == "loaded")
+        \\assert(hollow.ui.activity == nil and hollow.ui.workspace.topbar_button() == nil)
+        \\assert(hollow.action.workspace_switcher() == "local workspace picker")
+        \\assert(hollow.action.activity_center() == "local activity viewer")
+        \\assert(hollow.keymap.get("<C-S-p>") == "new_tab")
+        \\assert(hollow.keymap.get("<C-S-.>") == "activity_center")
+    );
     try runtime.restoreActivityState(saved);
     try runtime.runString(
         \\local entries = hollow.activity.list({view = "history"})

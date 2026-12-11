@@ -89,10 +89,6 @@ build_inputs() {
     "$SCRIPT_DIR"/third_party/**/*.h
 }
 
-lua_modules() {
-  find "$SCRIPT_DIR/src/lua/hollow" -type f -name '*.lua' -printf '%P\n' | LC_ALL=C sort
-}
-
 needs_build() {
   local artifact
   artifact="$(artifact_path)"
@@ -112,7 +108,7 @@ needs_build() {
 
   # Disk overrides only replace embedded modules, so an added or removed Lua
   # file needs a rebuild even though Lua edits alone do not.
-  if ! cmp -s "$SCRIPT_DIR/zig-out/.lua-modules" <(lua_modules); then
+  if ! cmp -s "$SCRIPT_DIR/zig-out/.lua-modules" <("$SCRIPT_DIR/scripts/lua-modules.sh"); then
     return 0
   fi
 
