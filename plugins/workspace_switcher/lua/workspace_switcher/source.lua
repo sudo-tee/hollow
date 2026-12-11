@@ -1,12 +1,16 @@
-local program_status = require("hollow.program_status")
-local state = require("hollow.state").get()
-local util = require("hollow.util")
-local descriptors = require("hollow.workspace.descriptors")
-local git = require("hollow.ui.workspace.git")
-local hosts = require("hollow.workspace.hosts")
-
 ---@type Hollow
-local hollow = _G.hollow
+local hollow = require("hollow")
+local program_status = hollow.ui.kit.program_status
+local util = hollow.util
+local discovery = hollow.workspace.discovery
+local descriptors, git, hosts = discovery.descriptors, discovery.git, discovery.hosts
+local switcher = {
+  cache_ttl_ms = 5000,
+  cache_loaded_at_ms = 0,
+  last_opened = {},
+  remembered_cwds = {},
+  listeners_registered = false,
+}
 ---@type HollowUi
 local ui = hollow.ui
 
@@ -20,7 +24,6 @@ local HOST_STAT_CONCURRENCY = 4
 
 local observed_hosts_revision = hosts.revision()
 local function switcher_state()
-  local switcher = state.ui.workspace_switcher
   local revision = hosts.revision()
   if revision ~= observed_hosts_revision then
     switcher.host_scan_revision = (switcher.host_scan_revision or 0) + revision - observed_hosts_revision
@@ -372,7 +375,7 @@ local function start_host_scan(sources, signature)
                       local item = { name = name, cwd = path, domain = domain,
                         _host_key = scan.key, _host_source_index = scan.index }
                       combined[#combined + 1] = item
-                      local head = git.read(host, path)
+                      local head = switcher_state().git_branch == true and git.read(host, path)
                       if head then
                         local function done(page)
                           if not current() then return end
@@ -745,7 +748,7 @@ local function merged_workspace_items(force_refresh)
     end
   end
 
-  for _, item in ipairs(require("hollow.ui.workspace.sessions").items()) do
+  for _, item in ipairs(require("hollow.bundled.workspace_switcher.workspace_switcher.sessions").items()) do
     merged[#merged + 1] = item
   end
 
@@ -771,7 +774,7 @@ local function merged_workspace_items(force_refresh)
     end
   end
 
-  local projects = require("hollow.ui.workspace.projects")
+  local projects = require("hollow.bundled.workspace_switcher.workspace_switcher.projects")
   for _, item in ipairs(projects.items()) do append_unique(merged, seen, item) end
   for _, item in ipairs(projects.status_items()) do
     local combined = false
@@ -874,12 +877,12 @@ function M.configure(opts)
   local invalidate = util.has_any_key(opts, { "known_workspaces", "sources", "project_roots", "git_branch" })
   util.merge_tables(switcher, opts)
   if opts.workspace_color_fn ~= nil then
-    require("hollow.ui.workspace_color").set(opts.workspace_color_fn)
+    hollow.workspace.set_color_resolver(opts.workspace_color_fn)
   end
   if type(opts.sources) == "table" then switcher.sources = opts.sources end
   if type(opts.project_roots) == "table" then switcher.project_roots = opts.project_roots end
   if invalidate then
-    require("hollow.ui.workspace.projects").reset()
+    require("hollow.bundled.workspace_switcher.workspace_switcher.projects").reset()
     invalidate_host_scan()
     switcher.cached_items = nil
     switcher.cache_loaded_at_ms = 0
@@ -904,7 +907,9 @@ end
 ---@return HollowUiWorkspaceItem[]
 function M.known_workspaces(force_refresh)
   local items = cached_known_workspaces(force_refresh == true)
-  for _, item in ipairs(require("hollow.ui.workspace.projects").items()) do items[#items + 1] = item end
+  for _, item in ipairs(require("hollow.bundled.workspace_switcher.workspace_switcher.projects").items()) do
+    items[#items + 1] = item
+  end
   return items
 end
 

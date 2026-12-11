@@ -10,11 +10,11 @@ describe("UI workspace test suite", function()
   local workspace_actions
 
   setup(function()
-    env = harness.boot()
+    env = harness.boot_workspace_switcher()
     hollow = env.hollow
     recorded = env.recorded
     on_key = env.get_key_handler()
-    workspace_actions = require("hollow.ui.workspace.actions")
+    workspace_actions = harness.workspace_internal("actions")
   end)
 
   describe("workspace switcher", function()
@@ -327,7 +327,7 @@ describe("Workspace switcher cross-domain metadata", function()
   local env
 
   before_each(function()
-    env = harness.boot()
+    env = harness.boot_workspace_switcher()
     hollow = env.hollow
     env.host_api.split_pane({ domain = "UbuntuWSL", cwd = "/srv/remote" })
     env.host_api.get_workspace_count = function()
@@ -441,7 +441,7 @@ describe("Workspace switcher bell attention", function()
   local tree
 
   before_each(function()
-    hollow = harness.boot().hollow
+    hollow = harness.boot_workspace_switcher().hollow
     tree = {
       {
         id = 41,

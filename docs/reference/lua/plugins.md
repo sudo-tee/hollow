@@ -20,6 +20,7 @@ hollow.plugins.list()           -- plugin status records
 hollow.plugins.setup({
   bundled = {
     activity_center = { enabled = false },
+    workspace_switcher = { opts = { cache_ttl_ms = 5000 } },
   },
   plugins = {
     "user/repo",                                                -- github short form
@@ -36,6 +37,8 @@ The `bundled` table is keyed by bundled plugin ID. Each value accepts
 `setup(opts)` entrypoint).
 Disable `activity_center` to remove the Activity Center UI and its default keys
 while keeping the [core activity API](activity.md).
+Disable `workspace_switcher` to use the basic open-workspace picker.
+See [Workspace Switcher](workspace.md) for its options and fallback.
 
 External `plugins` specs retain their existing behavior and load immediately
 when `setup` is called. Bundled configuration takes effect at boot and on

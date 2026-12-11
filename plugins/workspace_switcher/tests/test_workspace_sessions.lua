@@ -64,7 +64,7 @@ describe("workspace switcher sessions", function()
   end
 
   before_each(function()
-    env = harness.boot()
+    env = harness.boot_workspace_switcher()
     hollow = env.hollow
     hollow.config.set({
       default_domain = "main",
@@ -74,7 +74,7 @@ describe("workspace switcher sessions", function()
         remote = { persist = true, host = { type = "ssh", destination = "box" } },
       },
     })
-    require("hollow.ui.workspace.sessions")._reset()
+    harness.workspace_internal("sessions")._reset()
     calls = { list = {}, attach = {}, kill = {}, new = {}, notify = {}, confirm = {}, closed = 0 }
     hollow.term.list_sessions = function(opts)
       calls.list[#calls.list + 1] = opts

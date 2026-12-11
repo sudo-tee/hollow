@@ -145,7 +145,12 @@ describe("ui stylesheets", function()
       for _, key in ipairs(keys) do
         palette[key] = hex[key]
       end
-      require("hollow.ui.recipes." .. name):check(palette)
+      if name == "workspace" then
+        hollow = harness.boot_workspace_switcher().hollow
+        harness.workspace_internal("styles"):check(palette)
+      else
+        require("hollow.ui.recipes." .. name):check(palette)
+      end
     end
   end)
 

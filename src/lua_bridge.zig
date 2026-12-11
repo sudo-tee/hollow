@@ -313,6 +313,54 @@ test "packaged Activity Center honors bundled configuration at boot" {
     }
 }
 
+test "packaged Workspace Switcher preserves configuration and has a disabled fallback" {
+    const allocator = std.testing.allocator;
+    for ([_]bool{ true, false }) |enabled| {
+        var cfg = config.Config.init(allocator);
+        defer cfg.deinit();
+        var runtime = try Runtime.initForTests(allocator, &cfg);
+        defer runtime.deinit();
+        if (runtime.lua_sources) |*sources| sources.deinit(allocator);
+        runtime.context.lua_sources = null;
+        runtime.lua_sources = null;
+        try runtime.runEmbeddedLuaFile("core.lua", @embedFile("lua/core.lua"), "core.lua");
+        try runtime.exposeBundledPlugins();
+        try runtime.runString(
+            \\hollow.ui.workspace.configure({
+            \\  known_workspaces = function() return { { name = "configured", cwd = "/tmp" } } end,
+            \\})
+        );
+        if (!enabled) {
+            try runtime.runString("hollow.plugins.setup({ bundled = { workspace_switcher = { enabled = false } } })");
+        }
+        try runtime.runString(
+            \\hollow.plugins._finalize()
+            \\for _, plugin in ipairs(hollow.plugins.list()) do
+            \\  if plugin.id == "workspace_switcher" then
+            \\    switcher = plugin
+            \\  end
+            \\end
+            \\assert(type(hollow.action.workspace_switcher) == "function")
+            \\assert(type(hollow.action.create_workspace) == "function")
+            \\assert(type(hollow.ui.activity.open) == "function")
+            \\assert(hollow.keymap.get("<C-S-p>") == "workspace_switcher")
+        );
+        if (enabled) {
+            try runtime.runString(
+                \\assert(switcher and switcher.status == "loaded", switcher and switcher.error)
+                \\assert(hollow.ui.workspace.known_workspaces()[1].name == "configured")
+            );
+        } else {
+            try runtime.runString(
+                \\assert(switcher and switcher.status == "disabled")
+                \\assert(hollow.ui.workspace.topbar_button() == nil)
+                \\hollow.action.workspace_switcher()
+                \\assert(hollow.ui.overlay.depth() == 1)
+            );
+        }
+    }
+}
+
 /// Callbacks from Lua into the App layer.
 /// Using function pointers keeps luajit.zig free of App imports.
 pub const PaneContentInfo = struct {

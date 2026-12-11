@@ -41,12 +41,15 @@ A failed clone logs a warning, and Hollow continues loading the config.
 
 Bundled plugins ship with Hollow and are enabled by default.
 The [Activity Center](reference/lua/activity.md) ships as `activity_center`.
+The [Workspace Switcher](reference/lua/workspace.md) ships as
+`workspace_switcher`.
 Configure bundled plugins by ID with `enabled` and `opts`:
 
 ```lua
 hollow.plugins.setup({
   bundled = {
     activity_center = { enabled = false },
+    workspace_switcher = { opts = { cache_ttl_ms = 5000 } },
   },
   plugins = { "user/repo" },
 })

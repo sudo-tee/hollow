@@ -47,6 +47,26 @@ Use [`hollow.term.restore_sessions`](term.md#remembered-sessions) to reconnect.
 Passing `nil` for `domain` removes the matching ID from every domain.
 `clear_notice` dismisses the notification about remembered remote sessions.
 
+## Discovery operations for plugins
+
+`hollow.workspace.discovery.descriptors` normalizes discovery sources, adapts
+legacy paths and items, and emits deduplicated warnings for invalid sources.
+`discovery.hosts.prepare(sources)` resolves eager connections for a source
+snapshot; clients control when to request remote discovery.
+`discovery.hosts.acquire(spec)` returns a host promise and a release callback.
+Call release when finished, including on failure.
+`discovery.hosts.retry(spec?)` clears failed connection state for explicit
+retry.
+`discovery.hosts.identity` makes a stable key for descriptor data, and
+`discovery.hosts.revision` reports host-pool changes within the Lua runtime.
+`discovery.git.read(host, dir)` reads the project's `.git/HEAD` through the host.
+
+`hollow.workspace.prompts` provides create and rename prompts and closes an
+open workspace without involving discovery.
+`hollow.workspace.project_on_complete(cwd, domain)` returns a completion
+callback that loads a project layout after successful workspace admission.
+`hollow.workspace.set_color_resolver(fn)` installs the workspace color hook.
+
 ## Bootstrap spec
 
 `load_host` uses the same `hollow.host` filesystem API for local or remote reads,

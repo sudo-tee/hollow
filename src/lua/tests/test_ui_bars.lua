@@ -10,7 +10,7 @@ describe("UI bars test suite", function()
   local on_key
 
   setup(function()
-    env = harness.boot_activity_center()
+    env = harness.boot_workspace_switcher({ activity_center = true })
     hollow = env.hollow
     recorded = env.recorded
     state = env.state

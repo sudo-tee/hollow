@@ -72,7 +72,7 @@ describe("activity center", function()
   end
 
   before_each(function()
-    env = harness.boot_activity_center()
+    env = harness.boot_workspace_switcher({ activity_center = true })
     hollow, host = env.hollow, env.host_api
     status = {}
     host.get_pane_program_status = function()
@@ -87,7 +87,9 @@ describe("activity center", function()
     assert.equals("finished", hollow.activity.list({ view = "history" })[1].message)
     assert.equals(
       "󰂜",
-      require("hollow.bundled.activity_center.activity_center.attention").topbar_button().render().text
+      require("hollow.bundled.activity_center.activity_center.attention")
+        .topbar_button()
+        .render().text
     )
   end)
 
@@ -283,7 +285,8 @@ describe("activity center", function()
         level = "error",
       })
       report(state)
-      local button = require("hollow.bundled.activity_center.activity_center.attention").topbar_button()
+      local button =
+        require("hollow.bundled.activity_center.activity_center.attention").topbar_button()
       local levels = require("hollow.ui.shared").palette("select").notify_levels
       local level = ({ done = "success", blocked = "warn", error = "error" })[state]
       assert.equals(levels[level], button.render().style.fg)
@@ -427,7 +430,9 @@ describe("activity center", function()
     assert.equals(90, hollow.activity.running()[1].progress)
     assert.equals(
       "󰂜",
-      require("hollow.bundled.activity_center.activity_center.attention").topbar_button().render().text
+      require("hollow.bundled.activity_center.activity_center.attention")
+        .topbar_button()
+        .render().text
     )
   end)
 
@@ -691,7 +696,7 @@ describe("activity center", function()
     emit("term:program_status_changed")
     local activity = hollow.activity._export()
     local commands = hollow.term._export_command_states()
-    env = harness.boot_activity_center()
+    env = harness.boot_workspace_switcher({ activity_center = true })
     hollow, host = env.hollow, env.host_api
     host.get_pane_program_status = function()
       return status
@@ -777,7 +782,7 @@ describe("activity center", function()
     local snapshot = hollow.activity._export()
     snapshot.statuses[1].records.build = { state = "working" }
     status[1].state = "working"
-    env = harness.boot_activity_center()
+    env = harness.boot_workspace_switcher({ activity_center = true })
     hollow, host = env.hollow, env.host_api
     host.get_pane_program_status = function()
       return status
@@ -1006,7 +1011,7 @@ describe("activity center", function()
 
   it("starts a fresh history in a new runtime", function()
     notify("old runtime")
-    env = harness.boot_activity_center()
+    env = harness.boot_workspace_switcher({ activity_center = true })
     assert.equals(0, #env.hollow.activity.list({ view = "history" }))
   end)
 
@@ -1018,7 +1023,7 @@ describe("activity center", function()
       hollow.activity.dismiss_all()
       notify("keep me")
       local snapshot = hollow.activity._export()
-      env = harness.boot_activity_center()
+      env = harness.boot_workspace_switcher({ activity_center = true })
       hollow, host = env.hollow, env.host_api
       host.get_pane_program_status = function()
         return status

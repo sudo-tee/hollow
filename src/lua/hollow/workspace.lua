@@ -8,6 +8,17 @@ local async = require("hollow.async")
 local json = require("hollow.json")
 local util = require("hollow.util")
 
+M.discovery = require("hollow.workspace.discovery")
+M.prompts = require("hollow.ui.workspace.prompts")
+
+function M.project_on_complete(cwd, domain)
+  return require("hollow.workspace.project").on_complete(cwd, domain)
+end
+
+function M.set_color_resolver(resolver)
+  require("hollow.ui.workspace_color").set(resolver)
+end
+
 --- Persistent sessions remembered across launches.
 M.sessions = {}
 

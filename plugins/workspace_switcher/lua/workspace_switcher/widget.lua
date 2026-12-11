@@ -1,22 +1,17 @@
-local actions = require("hollow.ui.workspace.actions")
-local color = require("hollow.color")
-local git = require("hollow.ui.workspace.git")
-local icons = require("hollow.ui.icons")
-local program_status = require("hollow.program_status")
-local projects = require("hollow.ui.workspace.projects")
-local sessions = require("hollow.ui.workspace.sessions")
-local shared = require("hollow.ui.shared")
-local source = require("hollow.ui.workspace.source")
-local styles = require("hollow.ui.recipes.workspace")
-local theme_api = require("hollow.theme")
-local util = require("hollow.util")
-
----@type Hollow
-local hollow = _G.hollow
----@type HollowUi
+local hollow = require("hollow")
 local ui = hollow.ui
-
-ui.workspace = ui.workspace or {}
+local kit = ui.kit
+local actions = require("hollow.bundled.workspace_switcher.workspace_switcher.actions")
+local projects = require("hollow.bundled.workspace_switcher.workspace_switcher.projects")
+local sessions = require("hollow.bundled.workspace_switcher.workspace_switcher.sessions")
+local source = require("hollow.bundled.workspace_switcher.workspace_switcher.source")
+local styles = require("hollow.bundled.workspace_switcher.workspace_switcher.styles")
+local color = hollow.color
+local icons = kit.icons
+local program_status = kit.program_status
+local theme_api = hollow.theme
+local util = hollow.util
+local M = {}
 
 local DEFAULT_PROMPT = "Workspaces"
 local DEFAULT_SELECT_WIDTH = 96
@@ -60,7 +55,7 @@ end
 
 ---@return HollowWorkspaceItemPalette
 local function derived_palette()
-  local theme = shared.resolve_theme()
+  local theme = theme_api.current()
   local palette = theme.palette
   local select = theme_api.resolve_widget("select")
   return {
@@ -94,7 +89,7 @@ end
 
 local function branch_label(workspace)
   local branch = source.trim_string(workspace.branch)
-  if branch == "" or not git.enabled() then
+  if branch == "" or switcher_state().git_branch ~= true then
     return ""
   end
   return icons.git_branch .. " " .. branch
@@ -243,7 +238,7 @@ local function layout_format_item(workspace, domain_width, leading_width, cwd_co
       height = cell_h,
       scroll_x = true,
       align_y = "center",
-      shared.highlight_inline_nodes({ ui.text(text, style) }, view.query, match),
+      kit.highlight({ ui.text(text, style) }, view.query, match),
     })
   end
   local badge = session_badge(workspace)
@@ -553,44 +548,44 @@ local function switcher_actions()
 end
 
 ---@param opts? HollowUiWorkspaceSwitcherOptions
-function ui.workspace.configure(opts)
+function M.configure(opts)
   source.configure(opts)
 end
 
-function ui.workspace.clear_cache()
+function M.clear_cache()
   source.clear_cache()
 end
 
 ---@param force_refresh? boolean
 ---@return HollowUiWorkspaceItem[]
-function ui.workspace.known_workspaces(force_refresh)
+function M.known_workspaces(force_refresh)
   return source.known_workspaces(force_refresh)
 end
 
 ---@param force_refresh? boolean
 ---@return HollowUiWorkspaceItem[]
-function ui.workspace.items(force_refresh)
+function M.items(force_refresh)
   return source.items(force_refresh)
 end
 
-function ui.workspace.create(opts)
+function M.create(opts)
   actions.open_create_input(opts)
 end
 
-function ui.workspace.rename(workspace, opts)
+function M.rename(workspace, opts)
   actions.open_rename_input(workspace, opts)
 end
 
-function ui.workspace.close(workspace)
+function M.close(workspace)
   actions.close_workspace(workspace)
 end
 
-function ui.workspace.open(opts)
+function M.open(opts)
   actions.open_workspace(opts)
 end
 
 ---@param opts? HollowUiWorkspaceSwitcherOptions
-function ui.workspace.open_switcher(opts)
+function M.open_switcher(opts)
   opts = opts or {}
   local force_refresh = opts.force_refresh == true
   local config = hollow.tbl(opts):omit("force_refresh")
@@ -720,7 +715,7 @@ function ui.workspace.open_switcher(opts)
         local colors = workspace_name_color(group:sub(3))
         return { fg = colors.accent or colors.bg }
       end
-      local palette = shared.resolve_theme().palette
+      local palette = theme_api.current().palette
       if group == "0:RESTORE" then
         return { fg = palette.yellow or palette.bright_magenta }
       end
@@ -779,7 +774,7 @@ end
 
 ---@param opts? HollowUiWorkspaceTopbarOptions
 ---@return HollowUiSpanNode|HollowUiSpanNode[]
-function ui.workspace.topbar_button(opts)
+function M.topbar_button(opts)
   opts = opts or {}
   local style = hollow.tbl(type(opts.style) == "table" and opts.style or {}):entries()
   if opts.colorize ~= false then
@@ -788,27 +783,25 @@ function ui.workspace.topbar_button(opts)
     style = util.merge_tables({ bg = colors.bg, fg = colors.fg }, style)
   end
   local id = opts.id or "workspace-switcher-button"
-  local palette = shared.bar_palette()
-  style.hover = shared.merge_styles({
+  local palette = kit.bar_palette()
+  style.hover = kit.stylesheet.merge({
     fg = color.brighten_hex_color(style.fg, 0.25, palette.tab_hover_fg),
   }, style.hover)
   style.id = id
   style = ui.kit.hover(style)
 
   local function button(text, button_style)
-    local topbar = require("hollow.ui.widgets.bars.topbar")
     local spec = {
       id = id,
       text = text,
       style = button_style,
       on_click = function()
-        ui.workspace.open_switcher(opts.switcher or {})
+        M.open_switcher(opts.switcher or {})
       end,
     }
-    local node =
-      ui.button(topbar.with_tooltip(spec, opts, "Switch workspace", "workspace_switcher"))
+    local node = ui.button(kit.tooltip(spec, opts, "Switch workspace", "workspace_switcher"))
     node.style._on_context_menu = function(event)
-      topbar.open_workspace_menu(event, spec.on_click)
+      kit.workspace_menu(event, spec.on_click)
     end
     return node
   end
@@ -826,4 +819,6 @@ function ui.workspace.topbar_button(opts)
   }
 end
 
-ui.workspace.switcher = ui.workspace.open_switcher
+M.switcher = M.open_switcher
+
+return M

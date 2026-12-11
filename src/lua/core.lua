@@ -86,6 +86,7 @@ keymap.setup(hollow, host_api, state)
 hollow.route = route.setup(hollow, host_api)
 state.config.values.load_default_keymaps = true
 local events_runtime = events.setup(hollow, state, term_helpers)
+hollow.events.on("config:ready", require("hollow.ui.workspace.api").ready)
 hollow.events.on("term:context_menu", function(event)
   require("hollow.ui.widgets.terminal_menu").open(hollow, host_api, event)
 end)

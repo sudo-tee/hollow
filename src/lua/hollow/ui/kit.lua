@@ -3,6 +3,7 @@ local common = require("hollow.ui.recipes.common")
 local components = require("hollow.ui.components.props")
 local icons = require("hollow.ui.icons")
 local list_row = require("hollow.ui.recipes.list_row")
+local program_status = require("hollow.program_status")
 local select_styles = require("hollow.ui.recipes.select")
 local shared = require("hollow.ui.shared")
 local sheet = require("hollow.ui.style.sheet")
@@ -19,8 +20,11 @@ kit.highlight = shared.highlight_inline_nodes
 kit.match = shared.select_item_matches
 kit.printable_char = shared.printable_char_for_key
 kit.program_status = {
-  badge = require("hollow.program_status").badge,
-  color = require("hollow.program_status").color,
+  badge = program_status.badge,
+  color = program_status.color,
+  workspace_badge = program_status.workspace_badge,
+  workspace_attention_level = program_status.workspace_attention_level,
+  workspace_needs_attention = program_status.workspace_needs_attention,
   attention_style = function(level)
     return topbar_styles(shared.palette("select"), { variant = level }).attention
   end,
@@ -54,6 +58,10 @@ end
 
 function kit.tooltip(node, options, label, action)
   return require("hollow.ui.widgets.bars.topbar").with_tooltip(node, options, label, action)
+end
+
+function kit.workspace_menu(event, switch)
+  return require("hollow.ui.widgets.bars.topbar").open_workspace_menu(event, switch)
 end
 
 ui.workspace_color = require("hollow.ui.workspace_color").get

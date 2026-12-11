@@ -206,19 +206,19 @@ slots.workspace_menu[1] = {
   id = "workspace",
   render = function(workspace, switch)
     return {
-      { label = "Switch Workspace…", action = switch or ui.workspace.open_switcher },
-      { label = "New Workspace…", action = ui.workspace.create },
+      { label = "Switch Workspace…", action = switch or hollow.action.workspace_switcher },
+      { label = "New Workspace…", action = hollow.action.create_workspace },
       {
         label = "Rename Workspace…",
         action = function()
-          ui.workspace.rename(workspace)
+          hollow.action.rename_workspace(workspace)
         end,
       },
       { separator = true },
       {
         label = "Close Workspace",
         action = function()
-          ui.workspace.close(workspace)
+          hollow.action.close_workspace(workspace)
         end,
       },
     }

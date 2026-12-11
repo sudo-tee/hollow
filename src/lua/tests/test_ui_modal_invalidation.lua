@@ -4,7 +4,7 @@ local harness = require("tests.harness")
 describe("modal layout invalidation", function()
   local hollow, ui, env, queue, now, requests
   before_each(function()
-    env = harness.boot()
+    env = harness.boot_workspace_switcher()
     hollow, ui = env.hollow, env.hollow.ui
     queue, now, requests = {}, 1000, 0
     env.host_api.defer = function(fn, delay)
@@ -84,7 +84,7 @@ describe("modal layout invalidation", function()
   end)
 
   it("does not retain workspace listeners when another modal rejects opening", function()
-    require("hollow.ui.workspace.source").items = function()
+    harness.workspace_internal("source").items = function()
       return {}
     end
     ui.input.open({ default = "unfinished" })

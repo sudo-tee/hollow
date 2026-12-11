@@ -1137,10 +1137,13 @@ These helpers are subject to change before 1.0.
 | `kit.match_style(theme)` | Resolve the picker’s match highlight style. |
 | `kit.printable_char(key, mods?)` | Get the text produced by a key, if any. |
 | `kit.tooltip(node, options, label, action?)` | Add a tooltip to a clickable bar node. |
+| `kit.workspace_menu(event, switch?)` | Open the workspace context menu. |
 
 Treat shared palettes, icons, and presets as read-only.
 `kit.program_status.badge(panes?, now_ms?)` reads badge state from pane snapshots.
 The deadline is the next time to advance the working animation, when applicable.
+`workspace_badge`, `workspace_needs_attention`, and `workspace_attention_level`
+take a workspace snapshot with tabs and panes instead.
 When `hovered_id` is omitted, `kit.hover` uses the current top-bar hover target.
 Use the public namespaces on `require("hollow")` when writing plugins.
 `hollow.ui.workspace_color(name)` returns a color pair for that name under the

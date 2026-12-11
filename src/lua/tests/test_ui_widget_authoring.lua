@@ -5,7 +5,7 @@ local harness = require("tests.harness")
 describe("built-in declarative authoring parity", function()
   local hollow, ui
   before_each(function()
-    hollow = harness.boot().hollow
+    hollow = harness.boot_workspace_switcher().hollow
     ui = hollow.ui
   end)
 
@@ -64,7 +64,7 @@ describe("built-in declarative authoring parity", function()
   end)
 
   it("keeps workspace domain colors separate from pill geometry and identity", function()
-    local source = require("hollow.ui.workspace.source")
+    local source = harness.workspace_internal("source")
     source.items = function()
       return {
         { name = "one", domain = "local", cwd = "/local", workspace_id = 1, is_open = true },
@@ -126,7 +126,7 @@ describe("built-in declarative authoring parity", function()
   end)
 
   it("reserves fixed badge and pill widths before truncating workspace paths", function()
-    local source = require("hollow.ui.workspace.source")
+    local source = harness.workspace_internal("source")
     source.items = function()
       return {
         {

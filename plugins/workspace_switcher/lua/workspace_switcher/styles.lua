@@ -1,4 +1,4 @@
-local sheet = require("hollow.ui.style.sheet")
+local sheet = require("hollow").ui.kit.stylesheet
 
 -- Resolved against the switcher's derived terminal palette (fg, muted, subtle,
 -- open, user, bell, bell_error), with `variant` = "active", "open" or "known".

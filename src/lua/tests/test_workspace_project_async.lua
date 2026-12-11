@@ -4,7 +4,9 @@ describe("asynchronous project bootstrap", function()
   local env, queue, reads, pending, bootstraps, current_workspace, current_pane
   local connections, read_hosts, closed, guest
   local function drain()
-    while #queue > 0 do table.remove(queue, 1)() end
+    while #queue > 0 do
+      table.remove(queue, 1)()
+    end
   end
 
   before_each(function()
@@ -13,17 +15,29 @@ describe("asynchronous project bootstrap", function()
     connections, read_hosts, closed = {}, {}, 0
     current_workspace = { id = 10 }
     current_pane = { id = 101, domain = "UbuntuWSL" }
-    env.hollow.term.current_workspace = function() return current_workspace end
-    env.hollow.term.current_pane = function() return current_pane end
+    env.hollow.term.current_workspace = function()
+      return current_workspace
+    end
+    env.hollow.term.current_pane = function()
+      return current_pane
+    end
     env.hollow.config.set({
       domains = { UbuntuWSL = { host = { type = "wsl", distro = "Ubuntu" } } },
       workspace = { default_layout = "/config/layouts/default.json" },
     })
-    env.host_api.defer = function(fn) queue[#queue + 1] = fn end
-    env.host_api.path_exists = function() error("UI thread must not probe files") end
-    env.host_api.read_file = function() error("UI thread must not read files") end
+    env.host_api.defer = function(fn)
+      queue[#queue + 1] = fn
+    end
+    env.host_api.path_exists = function()
+      error("UI thread must not probe files")
+    end
+    env.host_api.read_file = function()
+      error("UI thread must not read files")
+    end
     env.host_api.json_decode = function(text)
-      if text ~= "layout" then error("invalid JSON") end
+      if text ~= "layout" then
+        error("invalid JSON")
+      end
       return { tabs = {} }
     end
     env.hollow.workspace.bootstrap = function(spec, opts)
@@ -31,8 +45,12 @@ describe("asynchronous project bootstrap", function()
     end
     local function make_host(name)
       local host = { fs = {} }
-      function host:close() closed = closed + 1 end
-      function host:status() return "ready" end
+      function host:close()
+        closed = closed + 1
+      end
+      function host:status()
+        return "ready"
+      end
       host.fs.read = function(path)
         reads[#reads + 1] = path
         read_hosts[#read_hosts + 1] = name
@@ -45,18 +63,24 @@ describe("asynchronous project bootstrap", function()
     guest = make_host("guest")
     local host = make_host("local")
     require("hollow.host").local_host = function()
-      return env.hollow.async.promise(function(resolve) resolve(host) end)
+      return env.hollow.async.promise(function(resolve)
+        resolve(host)
+      end)
     end
     for _, kind in ipairs({ "wsl", "ssh", "docker", "podman" }) do
       env.hollow.host[kind] = function(opts)
         connections[#connections + 1] = { kind = kind, opts = opts }
-        return env.hollow.async.promise(function(resolve) resolve(guest) end)
+        return env.hollow.async.promise(function(resolve)
+          resolve(guest)
+        end)
       end
     end
   end)
 
   it("reads project layout asynchronously through agent with guest-native paths", function()
-    env.hollow.workspace.project_local_path = function() error("must not convert to UNC") end
+    env.hollow.workspace.project_local_path = function()
+      error("must not convert to UNC")
+    end
     local result = env.hollow.workspace.bootstrap_project_async("/project")
     assert.are.equal("pending", result:status())
     assert.are.equal(0, #reads)
@@ -74,9 +98,11 @@ describe("asynchronous project bootstrap", function()
   end)
 
   it("uses WSL host distro rather than terminal domain label for lookup", function()
-    env.hollow.config.set({ domains = {
-      UbuntuWSL = { host = { type = "wsl", distro = "Ubuntu-26.04" } },
-    } })
+    env.hollow.config.set({
+      domains = {
+        UbuntuWSL = { host = { type = "wsl", distro = "Ubuntu-26.04" } },
+      },
+    })
     env.hollow.workspace.bootstrap_project_async("/project")
     drain()
     assert.are.equal("/project/.hollow/workspace.json", reads[1])
@@ -96,9 +122,12 @@ describe("asynchronous project bootstrap", function()
   end)
 
   it("reuses discovery host and does not close its borrowed connection", function()
-    require("hollow.workspace.hosts").prepare({ {
-      host = { type = "wsl", distro = "Ubuntu" }, roots = { "/projects" },
-    } })
+    env.hollow.workspace.discovery.hosts.prepare({
+      {
+        host = { type = "wsl", distro = "Ubuntu" },
+        roots = { "/projects" },
+      },
+    })
     local result = env.hollow.workspace.bootstrap_project_async("/project")
     drain()
     pending[1].resolve({ bytes = "layout", eof = true })
@@ -108,10 +137,13 @@ describe("asynchronous project bootstrap", function()
   end)
 
   it("keeps borrowed discovery host alive until layout read finishes", function()
-    local hosts = require("hollow.workspace.hosts")
-    hosts.prepare({ {
-      host = { type = "wsl", distro = "Ubuntu" }, roots = { "/projects" },
-    } })
+    local hosts = env.hollow.workspace.discovery.hosts
+    hosts.prepare({
+      {
+        host = { type = "wsl", distro = "Ubuntu" },
+        roots = { "/projects" },
+      },
+    })
     local result = env.hollow.workspace.bootstrap_project_async("/project")
     drain()
     hosts.prepare({})
@@ -123,9 +155,14 @@ describe("asynchronous project bootstrap", function()
 
   it("uses agent for legacy WSL domain without UNC conversion", function()
     env.hollow.platform.is_windows = true
-    env.hollow.config.set({ domains = { LegacyWSL = {
-      wsl_distro = "Ubuntu", shell = "wsl.exe -d Ubuntu -u francis",
-    } } })
+    env.hollow.config.set({
+      domains = {
+        LegacyWSL = {
+          wsl_distro = "Ubuntu",
+          shell = "wsl.exe -d Ubuntu -u francis",
+        },
+      },
+    })
     env.hollow.workspace.bootstrap_project_async("/project", "LegacyWSL")
     drain()
     assert.are.equal("/project/.hollow/workspace.json", reads[1])
@@ -149,7 +186,9 @@ describe("asynchronous project bootstrap", function()
   it("awaits a pending connection before reading and releases it afterward", function()
     local connected
     env.hollow.host.wsl = function()
-      return env.hollow.async.promise(function(resolve) connected = resolve end)
+      return env.hollow.async.promise(function(resolve)
+        connected = resolve
+      end)
     end
     local result = env.hollow.workspace.bootstrap_project_async("/project")
     assert.are.equal("pending", result:status())
@@ -162,7 +201,9 @@ describe("asynchronous project bootstrap", function()
   end)
 
   it("rejects bootstrap exceptions instead of leaving the promise pending", function()
-    env.hollow.workspace.bootstrap = function() error("bootstrap failed") end
+    env.hollow.workspace.bootstrap = function()
+      error("bootstrap failed")
+    end
     local result = env.hollow.workspace.bootstrap_project_async("/project")
     drain()
     pending[1].resolve({ bytes = "layout", eof = true })
@@ -227,8 +268,11 @@ describe("asynchronous project bootstrap", function()
       current_workspace, current_pane = { id = 10 }, { id = 101, domain = "UbuntuWSL" }
       local result = env.hollow.workspace.bootstrap_project_async("/project")
       drain()
-      if change == "workspace" then current_workspace = { id = 11 }
-      else current_pane = { id = 102 } end
+      if change == "workspace" then
+        current_workspace = { id = 11 }
+      else
+        current_pane = { id = 102 }
+      end
       pending[#pending].resolve({ bytes = "layout", eof = true })
       assert.is_false(result:value())
     end

@@ -5,7 +5,7 @@
 local M = {}
 
 ---@type Hollow
-local hollow = _G.hollow
+local hollow = require("hollow")
 
 local domains = {}
 local revision = 0
@@ -18,7 +18,9 @@ local function timeout()
     1000,
     math.min(
       300000,
-      tonumber(require("hollow.state").get().ui.workspace_switcher.load_timeout_ms) or 15000
+      tonumber(
+        require("hollow.bundled.workspace_switcher.workspace_switcher.source").switcher_state().load_timeout_ms
+      ) or 15000
     )
   )
 end

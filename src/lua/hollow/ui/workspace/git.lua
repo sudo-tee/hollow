@@ -23,16 +23,10 @@ function M.parse_head(bytes)
   return nil
 end
 
----@return boolean
-function M.enabled()
-  return require("hollow.ui.workspace.source").switcher_state().git_branch == true
-end
-
 ---@param host table
 ---@return boolean
 function M.supported(host)
-  return M.enabled()
-    and type(host) == "table"
+  return type(host) == "table"
     and type(host.fs) == "table"
     and type(host.fs.read) == "function"
 end
