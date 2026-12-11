@@ -1319,6 +1319,43 @@ pub fn runImageScenarioTest(allocator: std.mem.Allocator) !void {
     harness.submit(true);
 }
 
+pub fn runKittyTileReplacementTest(allocator: std.mem.Allocator) !void {
+    const tile_count = @import("../render/ft_types.zig").KITTY_TEXTURE_CACHE_LEN;
+    const options = Options{ .scenario = .image, .rows = 2, .cols = tile_count };
+    var harness = try Harness.init(allocator, options);
+    defer harness.deinit();
+    var session = try harness.newSession();
+    defer session.deinit();
+    session.activate();
+
+    var frame: std.ArrayList(u8) = .empty;
+    defer frame.deinit(allocator);
+    const tile = "\x1b[1;{d}H\x1b_Ga=T,i={d},p=1,z={d},f=32,s=1,v=1,C=1,q=2";
+    for (1..tile_count + 1) |id| {
+        try appendKittyRawImage(&frame, allocator, 1, 1, 1, tile, .{ id, id, id });
+    }
+    try harness.prepare(&session, frame.items);
+    harness.renderer.beginFrame();
+    _ = harness.prepareImages(&session);
+    try std.testing.expectEqual(tile_count, harness.last_image_count);
+    const old_generation = harness.renderer.render_images.items.items[tile_count - 1].generation;
+
+    frame.clearRetainingCapacity();
+    try appendKittyRawImage(&frame, allocator, 1, 1, 2, tile, .{ tile_count, tile_count, tile_count });
+    try harness.prepare(&session, frame.items);
+    harness.renderer.beginFrame();
+    _ = harness.prepareImages(&session);
+    try std.testing.expectEqual(tile_count, harness.last_image_count);
+    try std.testing.expect(old_generation != harness.renderer.render_images.items.items[tile_count - 1].generation);
+    for (harness.renderer.render_images.items.items) |placement| {
+        for (harness.renderer.kitty_textures) |slot| {
+            if (slot) |texture| {
+                if (texture.key.generation == placement.generation) break;
+            }
+        } else return error.MissingVisibleKittyTile;
+    }
+}
+
 pub fn runImageAnimationScenarioTest(allocator: std.mem.Allocator) !void {
     const options = Options{
         .scenario = .image_animation,

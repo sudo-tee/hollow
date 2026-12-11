@@ -100,11 +100,20 @@ pub fn getOrCreateKittyTexture(self: *FtRenderer, runtime: *ghostty.Runtime, ima
     var generation: u64 = 0;
     if (!runtime.kittyImageData(image, .generation, &generation)) return null;
     var free_slot: ?usize = null;
-    for (&self.kitty_textures, 0..) |*slot, i| {
-        if (slot.*) |*tex| {
-            if (tex.key.generation == generation) return tex;
+    var eviction_slot: ?usize = null;
+    for (0..self.kitty_textures.len) |offset| {
+        const i = (self.kitty_texture_cursor + offset) % self.kitty_textures.len;
+        if (self.kitty_textures[i]) |*tex| {
+            if (tex.key.generation == generation) {
+                self.kitty_textures_needed.set(i);
+                return tex;
+            }
+            // Preparation visits textures before any pane draws. A later
+            // upload must not evict a texture an earlier placement will draw.
+            if (eviction_slot == null and !self.kitty_textures_needed.isSet(i)) eviction_slot = i;
         } else if (free_slot == null) free_slot = i;
     }
+    const slot_idx = free_slot orelse eviction_slot orelse return null;
     var width: u32 = 0;
     var height: u32 = 0;
     var format: ghostty.KittyImageFormat = .rgba;
@@ -123,7 +132,6 @@ pub fn getOrCreateKittyTexture(self: *FtRenderer, runtime: *ghostty.Runtime, ima
     // Premultiply before sampling so transparent texels also filter correctly.
     @import("color_math.zig").premultiplyRgba(rgba_pixels);
 
-    const slot_idx = free_slot orelse self.kitty_texture_cursor;
     self.kitty_texture_cursor = (slot_idx + 1) % self.kitty_textures.len;
     if (self.kitty_textures[slot_idx]) |*old| old.deinit();
 
@@ -145,6 +153,7 @@ pub fn getOrCreateKittyTexture(self: *FtRenderer, runtime: *ghostty.Runtime, ima
         .image = sg_img,
         .view = view,
     };
+    self.kitty_textures_needed.set(slot_idx);
     if (collect_perf) {
         const now_ns = io.nanoTimestamp();
         debug_timing.noteKittyUpload(now_ns - upload_start_ns, data_len, now_ns);

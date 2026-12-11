@@ -18,6 +18,10 @@ test "renderer prepares static Kitty image placements" {
     try benchmark.runImageScenarioTest(std.testing.allocator);
 }
 
+test "replacing a Kitty tile preserves all textures for the current frame" {
+    try benchmark.runKittyTileReplacementTest(std.testing.allocator);
+}
+
 test "renderer advances animated Kitty images" {
     try benchmark.runImageAnimationScenarioTest(std.testing.allocator);
 }

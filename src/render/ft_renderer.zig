@@ -259,6 +259,7 @@ pub const FtRenderer = struct {
     recent_prepared: [RECENT_PREPARED_CACHE_LEN]?RecentPreparedEntry = @splat(null),
     kitty_textures: [KITTY_TEXTURE_CACHE_LEN]?KittyTexture = @splat(null),
     kitty_texture_cursor: usize = 0,
+    kitty_textures_needed: std.StaticBitSet(KITTY_TEXTURE_CACHE_LEN) = .empty,
     render_images: ghostty.RenderImages = .{},
 
     // Metrics (all in physical pixels)
@@ -1589,6 +1590,7 @@ pub const FtRenderer = struct {
 
     /// Call once at the start of each frame to allow atlas upload for that frame.
     pub fn beginFrame(self: *FtRenderer) void {
+        self.kitty_textures_needed = .empty;
         atlas_mod.beginFrame(self);
     }
 
