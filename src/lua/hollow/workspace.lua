@@ -22,6 +22,10 @@ end
 --- Persistent sessions remembered across launches.
 M.sessions = {}
 
+function M.sessions.recover(session_id, opts, expected_host)
+  return require("hollow.resume").recover(hollow, session_id, opts, expected_host)
+end
+
 --- Return remembered remote sessions for a domain without contacting its host.
 function M.sessions.remote_entries(domain)
   return require("hollow.session_restore").remote_entries(domain)

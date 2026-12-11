@@ -139,7 +139,7 @@ Query state. All `get` commands print JSON.
 
 | Command                            | Args                   |
 | ---------------------------------- | ---------------------- |
-| `hollow cli get pane`              | `[--id ID]`            |
+| `hollow cli get pane`              | `[--id ID] [--resume]`  |
 | `hollow cli get pane-text`         | `[--id ID]`            |
 | `hollow cli get screen`            | `[--id ID]`            |
 | `hollow cli get ui-nodes`          |                        |

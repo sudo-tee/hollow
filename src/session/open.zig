@@ -39,13 +39,14 @@ pub const Open = struct {
     pub fn prepare(a: Allocator, request: p.Request) !Open {
         if (request.id != 0 or request.pane != null or request.panes.len != 0 or
             request.revision != null or request.layout != null or request.wsl != null) return error.InvalidRequest;
+        if (request.resume_approvals != null and request.op != .recover) return error.InvalidRequest;
         switch (request.op) {
             .create => {
                 if (request.session != null or request.spawn == null) return error.InvalidRequest;
                 if (request.spawn.?.cols == 0 or request.spawn.?.rows == 0) return error.InvalidRequest;
                 if (request.create_id) |id| if (!p.validCreateId(id)) return error.InvalidRequest;
             },
-            .attach => if (request.create_id != null or request.spawn != null or request.session == null or request.session.?.len == 0) return error.InvalidRequest,
+            .attach, .recover => if (request.create_id != null or request.spawn != null or request.session == null or request.session.?.len == 0) return error.InvalidRequest,
             else => return error.InvalidRequest,
         }
         var prepared = request;
@@ -116,7 +117,7 @@ pub const Open = struct {
             if (session.id.len == 0 or !session.attached or session.panes.len == 0 or
                 session.panes.len > @import("client.zig").max_panes or
                 message.generation == 0 or message.generation != connection.attachmentGeneration()) return error.InvalidReply;
-            if (self.request.op == .attach and !std.mem.eql(u8, self.request.session.?, session.id)) return error.InvalidReply;
+            if ((self.request.op == .attach or self.request.op == .recover) and !std.mem.eql(u8, self.request.session.?, session.id)) return error.InvalidReply;
             if (self.create_id_sent and !std.mem.eql(u8, self.request.create_id.?, session.id)) return error.InvalidReply;
             for (session.panes, 0..) |pane, i| {
                 if (pane.id == 0 or pane.cols == 0 or pane.rows == 0) return error.InvalidReply;

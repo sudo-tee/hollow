@@ -2,6 +2,7 @@
 -- Local and WSL hosts are listed at startup; SSH hosts are never contacted
 -- until the user asks. A session whose open outcome is uncertain is never
 -- replaced by a fresh one, so a reachable owner is not duplicated.
+local resume = require("hollow.resume")
 local util = require("hollow.util")
 
 local M = {}
@@ -244,7 +245,7 @@ local function restore_domain(domain, entries, fallback)
     end
   end
 
-  local function attach(entry)
+  local function attach(entry, recover, host)
     local entry_key = key(domain, entry.id)
     if inflight[entry_key] then
       state.uncertain = true
@@ -253,9 +254,9 @@ local function restore_domain(domain, entries, fallback)
     inflight[entry_key] = true
     state.pending = state.pending + 1
     busy(1)
-    local ok = pcall(hollow.term.attach_session, entry.id, {
+    local opts = {
       domain = domain,
-      trace_intent = "restore",
+      trace_intent = recover and "recover" or "restore",
       on_complete = function(result)
         inflight[entry_key] = nil
         state.pending = state.pending - 1
@@ -269,7 +270,13 @@ local function restore_domain(domain, entries, fallback)
         settle()
         busy(-1)
       end,
-    })
+    }
+    local ok
+    if recover then
+      ok = pcall(resume.recover, hollow, entry.id, opts, host)
+    else
+      ok = pcall(hollow.term.attach_session, entry.id, opts)
+    end
     if not ok then
       inflight[entry_key] = nil
       state.pending = state.pending - 1
@@ -282,8 +289,8 @@ local function restore_domain(domain, entries, fallback)
   local ok, queued = pcall(hollow.term.list_sessions, {
     domain = domain,
     on_complete = function(result)
-      state.pending = state.pending - 1
       if not (result and result.success and type(result.sessions) == "table") then
+        state.pending = state.pending - 1
         state.uncertain = true
         notify("Could not list sessions in " .. domain .. "; nothing was restored.", {
           level = "warn",
@@ -309,6 +316,8 @@ local function restore_domain(domain, entries, fallback)
           M.forget(domain, entry.id)
         elseif session.open then
           state.restored = state.restored + 1
+        elseif session.state == "recoverable" then
+          attach(entry, true, result.host)
         elseif session.attached then
           elsewhere[#elsewhere + 1] = entry
         else
@@ -327,17 +336,18 @@ local function restore_domain(domain, entries, fallback)
             domain
           ),
           function(take_over)
-            state.prompting = false
             if take_over then
               for _, entry in ipairs(elsewhere) do
                 attach(entry)
               end
             end
+            state.prompting = false
             settle()
             busy(-1)
           end
         )
       end
+      state.pending = state.pending - 1
       settle()
       busy(-1)
     end,

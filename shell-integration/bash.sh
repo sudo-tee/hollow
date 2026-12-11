@@ -13,6 +13,25 @@ fi
 
 _HOLLOW_BASH_INTEGRATION_LOADED=1
 
+if [[ ${HOLLOW_RESUME_FILE+x} ]]; then
+  declare -g +x _hollow_resume_file="$HOLLOW_RESUME_FILE"
+  unset HOLLOW_RESUME_FILE
+fi
+
+_hollow_resume_once() {
+  local file=${_hollow_resume_file-} word
+  local -a args=()
+  unset _hollow_resume_file
+  [[ -n $file && $HOLLOW_TRANSPORT == osc && -f $file ]] || return 0
+  while IFS= read -r -d '' word; do
+    args+=("$word")
+  done < "$file" || return 0
+  [[ -z ${word-} && -n ${args[0]-} ]] || return 0
+  # If the owner timed out after we read it, unlink fails and nothing runs.
+  builtin command \rm -- "$file" || return 0
+  builtin command \env -- "${args[@]}" || :
+}
+
 hollow_htp_json_escape() {
   local value="$1"
   value="${value//\\/\\\\}"
@@ -95,6 +114,7 @@ _hollow_precmd() {
     hollow_htp_emit "command_ended" "{\"exit_code\":$exit_code}"
   fi
 
+  _hollow_resume_once
   _hollow_mark_prompt
   _hollow_report_cwd
   hollow_htp_emit "prompt_ready" '{}'

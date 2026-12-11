@@ -223,6 +223,23 @@ const Runner = struct {
         if (std.mem.eql(u8, command_name, "events")) return try self.executeEvents(args, false);
         if (std.mem.eql(u8, command_name, "job")) return try self.executeJob(args);
         if (std.mem.eql(u8, command_name, "session")) return try self.executeSession(args);
+        if (std.mem.eql(u8, command_name, "integrations")) {
+            if (builtin.os.tag != .linux)
+                return self.fail("run integrations inside Linux or WSL", "unsupported", 2);
+            if (args.len == 1) {
+                const hook = @import("cli/resume_hook_linux.zig");
+                if (std.mem.eql(u8, args[0], "claude-hook")) return hook.run(self.allocator, .claude);
+                if (std.mem.eql(u8, args[0], "codex-hook")) return hook.run(self.allocator, .codex);
+            }
+            const usage = "usage: hollow-cli integrations install|status|uninstall claude|codex|skill";
+            if (args.len != 2) return self.fail(usage, "invalid_args", 2);
+            const integrations = @import("cli/integrations_linux.zig");
+            const action = std.meta.stringToEnum(integrations.Action, args[0]) orelse return self.fail(usage, "invalid_args", 2);
+            const target = std.meta.stringToEnum(integrations.Target, args[1]) orelse return self.fail(usage, "invalid_args", 2);
+            const result = try integrations.run(self.allocator, action, target);
+            if (!self.options.quiet) try writeConsoleText(result, false);
+            return;
+        }
         if (std.mem.eql(u8, command_name, "capabilities")) {
             if (args.len != 0) return self.fail("capabilities takes no arguments", "invalid_args", 2);
             return self.printQuery(.{ .data = .{ .capabilities = .{} } });
@@ -368,6 +385,10 @@ const Runner = struct {
             .kill => .{ .session_kill = .{ .session = parsed.session.?, .domain = parsed.domain } },
             .attach => return self.printQuery(.{ .ctx = .{ .origin = .cli }, .data = .{ .session_attach = .{ .session = parsed.session.?, .domain = parsed.domain, .name = parsed.name } } }),
         } };
+        return self.waitSessionQuery(request, @tagName(parsed.op));
+    }
+
+    fn waitSessionQuery(self: *Runner, request: command.Request, label: []const u8) !void {
         var started = try self.sendRequest(request);
         defer started.deinit(self.allocator);
         if (!started.success) return self.failFmt("{s}: {s}", .{ started.status, started.error_message orelse "session query failed" }, started.status, 1);
@@ -394,7 +415,7 @@ const Runner = struct {
                 const detail = if (result.payload) |value| value.object else return self.fail("session query failed", "session_query_failed", 1);
                 const outcome = if (detail.get("outcome")) |value| value.string else "unknown";
                 const reason = if (detail.get("remote")) |value| value.string else if (detail.get("error")) |value| value.string else "unknown";
-                return self.failFmt("session {s} failed ({s}): {s}", .{ @tagName(parsed.op), outcome, reason }, "session_query_failed", 1);
+                return self.failFmt("session {s} failed ({s}): {s}", .{ label, outcome, reason }, "session_query_failed", 1);
             }
             revision = @intCast(object.get("revision").?.integer);
             const now = io.nanoTimestamp();
@@ -460,7 +481,26 @@ const Runner = struct {
         }
         if (std.mem.eql(u8, sub, "pane")) {
             var id: ?usize = null;
-            try self.parseOnlyId(rest, &id);
+            var inspect = false;
+            var index: usize = 0;
+            while (index < rest.len) : (index += 1) {
+                if (std.mem.eql(u8, rest[index], "--resume")) {
+                    if (inspect) return self.fail("duplicate --resume", "invalid_args", 2);
+                    inspect = true;
+                } else if (std.mem.eql(u8, rest[index], "--id")) {
+                    if (id != null) return self.fail("duplicate --id", "invalid_args", 2);
+                    index += 1;
+                    if (index >= rest.len) return self.fail("missing id value", "invalid_args", 2);
+                    id = try parseUnsignedArg(rest[index], "id");
+                } else return self.failFmt("unexpected argument: {s}", .{rest[index]}, "invalid_args", 2);
+            }
+            if (inspect) {
+                const previous = self.options.transport;
+                if (previous != .auto and previous != .socket) return self.fail("pane resume inspection requires socket transport", "unsupported_transport", 2);
+                self.options.transport = .socket;
+                defer self.options.transport = previous;
+                return self.waitSessionQuery(.{ .data = .{ .get_pane_resume = .{ .id = id } } }, "resume inspection");
+            }
             return try self.printQuery(.{ .data = .{ .get_pane = .{ .id = id } } });
         }
         if (std.mem.eql(u8, sub, "pane-text")) {
@@ -1605,9 +1645,10 @@ test "program status CLI builds owned shared commands and validates arguments" {
 fn helpText() []const u8 {
     return "usage: hollow-cli [--pretty] [--quiet] [--envelope] [--timeout seconds] [--transport auto|socket|file|osc] <command>\n" ++
         "       hollow cli <same options and commands>\n" ++
-        "commands: api, capabilities, events, job, session, get, workspace, tab, pane, focus, scroll, config, run, send-keys, emit, notify, program-status, ui, wait\n" ++
+        "commands: api, capabilities, events, job, session, integrations, get, workspace, tab, pane, focus, scroll, config, run, send-keys, emit, notify, program-status, ui, wait\n" ++
         "api list | describe <name> | call <name> [args-json]\n" ++
         "get activities [--view inbox|history|running] [--pane ID] [--workspace NAME] [--kind notification|bell|program] [--severity info|warn|error|success]\n" ++
+        "get pane [--id ID] [--resume]\n" ++
         "get panes [--tag TAG] [--scope all|workspace|tab] [--workspace ID | --tab ID]\n" ++
         "pane toggle-minimized  (active tab)\n" ++
         "pane <cmd> --tag TAG [--scope all|workspace|tab] [--workspace ID | --tab ID]  (pane dock: --workspace/--tab only)\n" ++
@@ -1616,6 +1657,7 @@ fn helpText() []const u8 {
         "job get|output|wait|cleanup --id ID --token TOKEN\n" ++
         "job wait --id ID --token TOKEN [--auto-close]\n" ++
         "session list [--domain NAME] | kill <id> [--domain NAME] | attach <id> [--domain NAME] [--name NAME]\n" ++
+        "integrations install|status|uninstall claude|codex|skill  (Linux/WSL)\n" ++
         "wait <revision> | command|process-exit|status-change --after N --pane ID [--command-id N]\n" ++
         "program-status set <idle|working|done|blocked|error> [--pane ID] [--id TASK] [--kind none|permission|question|auth] [--progress 0..100] [--app TEXT] [--title TEXT] [--message TEXT]\n" ++
         "program-status get [--pane ID]\nprogram-status clear [--pane ID] [--id TASK]\n";

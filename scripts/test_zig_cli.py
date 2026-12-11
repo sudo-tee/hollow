@@ -2,9 +2,12 @@
 """Exercise the built CLI against fake socket/file/PTY hosts, without a GUI."""
 import json
 import base64
+import hashlib
 import os
 import select
 from pathlib import Path
+import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -32,6 +35,150 @@ class CliTests(unittest.TestCase):
     def run_cli(self, *args, env=None):
         return subprocess.run([CLI, *args], env=env or self.env(), capture_output=True,
                               text=True, timeout=5)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "guest integration")
+    def test_integrations_preserve_existing_claude_hooks_and_skills(self):
+        with tempfile.TemporaryDirectory() as root:
+            home = Path(root)
+            config = home / "claude's config"
+            config.mkdir()
+            settings = config / "settings.json"
+            original = {"model": "sonnet", "hooks": {"SessionStart": [
+                {"hooks": []},
+                {"matcher": "startup", "hooks": [{"type": "command", "command": "rex hook"}]},
+            ]}}
+            settings.write_text(json.dumps(original))
+            env = self.env(HOME=root, CLAUDE_CONFIG_DIR=str(config))
+
+            def integration(*args):
+                reply = self.run_cli("integrations", *args, env=env)
+                self.assertEqual(reply.returncode, 0, reply.stderr)
+                return reply.stdout
+
+            self.assertIn("missing", integration("status", "claude"))
+            self.assertIn("installed", integration("install", "claude"))
+            first = settings.read_bytes()
+            integration("install", "claude")
+            self.assertEqual(settings.read_bytes(), first)
+            self.assertIn("installed", integration("status", "claude"))
+            installed = json.loads(first)
+            handler = installed["hooks"]["SessionStart"][-1]["hooks"][0]["command"]
+            self.assertEqual(subprocess.run(handler, shell=True, env=env, timeout=5).returncode, 0)
+            integration("uninstall", "claude")
+            self.assertEqual(json.loads(settings.read_bytes()), original)
+            self.assertFalse((config / "hollow/hollow-cli").exists())
+
+            integration("install", "skill")
+            shared = home / ".agents/skills/hollow/SKILL.md"
+            claude = config / "skills/hollow/SKILL.md"
+            self.assertEqual(shared.read_bytes(), claude.read_bytes())
+            self.assertIn(b"get current-pane", shared.read_bytes())
+            shared.write_text("My own skill")
+            self.assertNotEqual(self.run_cli("integrations", "install", "skill", env=env).returncode, 0)
+            integration("uninstall", "skill")
+            self.assertEqual(shared.read_text(), "My own skill")
+            self.assertFalse(claude.exists())
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "guest integration")
+    def test_codex_installer_preserves_existing_hooks(self):
+        with tempfile.TemporaryDirectory() as root:
+            config = Path(root) / "codex"
+            config.mkdir()
+            settings = config / "hooks.json"
+            original = {"hooks": {"SessionEnd": [{"hooks": [
+                {"type": "command", "command": "user-end"},
+            ]}]}}
+            settings.write_text(json.dumps(original))
+            env = self.env(HOME=root, CODEX_HOME=str(config))
+            for action in ("install", "status", "uninstall"):
+                reply = self.run_cli("integrations", action, "codex", env=env)
+                self.assertEqual(reply.returncode, 0, reply.stderr)
+                if action == "install":
+                    hooks = json.loads(settings.read_bytes())["hooks"]
+                    for event in ("SessionStart", "UserPromptSubmit"):
+                        self.assertTrue(hooks[event][0]["hooks"][0]["command"].endswith(" integrations codex-hook"))
+                    self.assertEqual(hooks["SessionEnd"], original["hooks"]["SessionEnd"])
+                if action == "status":
+                    self.assertIn("installed", reply.stdout)
+            self.assertEqual(json.loads(settings.read_bytes()), original)
+            self.assertFalse((config / "hollow/hollow-cli").exists())
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux controlling terminal")
+    def test_resume_hooks_report_to_the_ancestor_tty_and_keep_shutdown_records(self):
+        for harness, command in (("claude", "--resume"), ("codex", "resume")):
+            with self.subTest(harness=harness):
+                self.check_resume_hook(harness, command)
+
+    def check_resume_hook(self, harness, command):
+        import errno
+        import pty
+
+        token = "A" * 43
+        session = "c317ae02-34a0-4dbb-93b8-cc8e77980c90"
+        with tempfile.TemporaryDirectory() as root:
+            # A version-named executable behind ~/.local/bin/claude matches
+            # Claude's native Linux install layout.
+            fake = Path(root) / ("2.1.339" if harness == "claude" else "codex")
+            shutil.copy2(sys.executable, fake)
+            launcher = fake
+            if harness == "claude":
+                launcher = Path(root) / ".local/bin/claude"
+                launcher.parent.mkdir(parents=True)
+                launcher.symlink_to(fake)
+            program = """
+import json, os, subprocess, sys
+for event, reason in (("SessionStart", ""), ("SessionEnd", "other"), ("SessionEnd", "prompt_input_exit")):
+    payload = json.dumps(dict(hook_event_name=event, reason=reason, session_id=sys.argv[2]))
+    result = subprocess.run([sys.argv[1], "integrations", sys.argv[3] + "-hook"], input=payload,
+                            capture_output=True, text=True, timeout=3)
+    assert result.returncode == 0 and not result.stdout and not result.stderr, result
+"""
+            env = self.env(HOME=root, HOLLOW_TRANSPORT="osc", OSC7577_TOKEN=token,
+                           PYTHONHOME=f"{sys.base_prefix}:{sys.base_exec_prefix}")
+            pid, fd = pty.fork()
+            if pid == 0:
+                os.execve(str(launcher), [str(launcher), "-c", program, CLI, session, harness], env)
+            output = bytearray()
+            status = None
+            waited = 0
+            try:
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline:
+                    ready, _, _ = select.select([fd], [], [], max(0, deadline - time.monotonic()))
+                    if not ready:
+                        break
+                    try:
+                        chunk = os.read(fd, 4096)
+                    except OSError as err:
+                        if err.errno != errno.EIO:  # Linux PTY EOF after the slave closes.
+                            raise
+                        break
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                while not waited and time.monotonic() < deadline:
+                    waited, status = os.waitpid(pid, os.WNOHANG)
+                    if not waited:
+                        time.sleep(0.01)
+                self.assertEqual(waited, pid, output)
+            finally:
+                os.close(fd)
+                if not waited:
+                    os.kill(pid, signal.SIGKILL)
+                    os.waitpid(pid, 0)
+            self.assertTrue(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, output)
+            reports = bytes(output).split(b"\x1b]7577;")[1:]
+            self.assertEqual(len(reports), 2 if harness == "claude" else 1, output)
+            fields = []
+            for report in reports:
+                body, mac = report.removesuffix(b"\x1b\\").rsplit(b":mac=", 1)
+                self.assertEqual(mac.decode(), hashlib.sha256(body + b":" + token.encode()).hexdigest())
+                fields.append(dict(pair.split(b"=", 1) for pair in body.split(b":")))
+                self.assertEqual(fields[-1][b"pid"], str(pid).encode())
+            self.assertEqual([base64.b64decode(arg).decode() for arg in fields[0][b"argv"].split(b",")],
+                             [harness, command, session])
+            if harness == "claude":
+                self.assertEqual(fields[1][b"clear"], b"1")
 
     def socket_call(self, args, response, unix=False):
         with tempfile.TemporaryDirectory() as root:
@@ -110,6 +257,25 @@ class CliTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertEqual(json.loads(process.stdout), {"revision": 5})
         self.assertEqual(seen[0]["kind"], "get_revision")
+
+    def test_pane_resume_inspection_explicitly_queries_and_preserves_argv(self):
+        record = {"program": "tool", "argv": ["tool", "two words", "$(literal)"],
+                  "cwd": "/work", "time": 42}
+        for report in (record, None):
+            process, seen = self.socket_call(
+                ("get", "pane", "--resume", "--id", "42"),
+                [result({"query": 3, "revision": 0}),
+                 result({"query": 3, "state": "done", "result": report})])
+            self.assertEqual(process.returncode, 0, process.stderr)
+            self.assertEqual(json.loads(process.stdout), report)
+            self.assertEqual(seen[0]["kind"], "get_pane_resume")
+            self.assertEqual(seen[0]["id"], 42)
+            self.assertEqual(seen[1]["kind"], "session_result")
+            self.assertEqual(seen[1]["query"], 3)
+
+        process = self.run_cli("--transport", "osc", "get", "pane", "--resume")
+        self.assertEqual(process.returncode, 2)
+        self.assertIn("requires socket transport", process.stderr)
 
     def test_activity_listing_preserves_full_content_and_explicit_filters(self):
         payload = [{"id": 12, "kind": "program", "state": "error",

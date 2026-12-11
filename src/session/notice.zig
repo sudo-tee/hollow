@@ -140,7 +140,7 @@ pub const Text = struct {
     pub fn format(self: *Text, notice: Notice) void {
         if (notice.state == .connecting) {
             self.lines[0] = std.fmt.bufPrint(&self.buffer, "Connecting persistent session #{d}", .{notice.id}) catch "Connecting persistent session";
-            self.lines[1] = "No shell fallback. Click to cancel.";
+            self.lines[1] = "Click to cancel.";
             self.count = 2;
             return;
         }

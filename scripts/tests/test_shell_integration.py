@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 
@@ -124,6 +125,65 @@ _hollow_preexec 'nvim file.txt'
 
     def test_fish_activation(self):
         self.check_activation("fish")
+
+    def check_resume(self, shell):
+        executable = shutil.which(shell)
+        if executable is None:
+            self.skipTest(f"{shell} is not installed")
+        arguments = ["$(echo expanded)", "a; b", "", "two words", "  spaced  ", "-n"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            handoff = root / "resume file.argv"
+            handoff.write_bytes(b"\0".join(word.encode() for word in ["hollow-probe", *arguments]) + b"\0")
+            probe = root / "hollow-probe"
+            probe.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, os, sys\n"
+                "print(json.dumps([sys.argv[1:], 'HOLLOW_RESUME_FILE' in os.environ]))\n"
+            )
+            probe.chmod(0o700)
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("HOLLOW_", "_HOLLOW_"))}
+            env.update(HOLLOW_TRANSPORT="osc", HOLLOW_RESUME_FILE=str(handoff),
+                       PATH=f"{directory}{os.pathsep}{env['PATH']}")
+            if shell == "fish":
+                snippet = r'''
+function hollow-probe
+    echo function-was-called
+end
+source "$argv[1]" 2>/dev/null
+set -q HOLLOW_RESUME_FILE; and exit 5
+emit fish_prompt
+emit fish_prompt
+'''
+                flags = ["--no-config"]
+                suffix = "fish"
+                argv = [str(ROOT / f"shell-integration/{shell}.{suffix}")]
+            else:
+                snippet = r'''
+hollow-probe() { echo function-was-called; }
+source "$1" 2>/dev/null
+[[ -z ${HOLLOW_RESUME_FILE+x} ]] || exit 5
+_hollow_resume_once
+_hollow_resume_once
+'''
+                flags = ["--noprofile", "--norc"] if shell == "bash" else ["-f"]
+                suffix = "sh" if shell == "bash" else "zsh"
+                argv = ["hollow-test", str(ROOT / f"shell-integration/{shell}.{suffix}")]
+            result = subprocess.run([executable, *flags, "-c", snippet, *argv], env=env,
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), [arguments, False])
+            self.assertFalse(handoff.exists())
+
+    def test_bash_resume_argv(self):
+        self.check_resume("bash")
+
+    def test_zsh_resume_argv(self):
+        self.check_resume("zsh")
+
+    def test_fish_resume_argv(self):
+        self.check_resume("fish")
 
 
 if __name__ == "__main__":

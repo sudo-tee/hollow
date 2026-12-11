@@ -1281,6 +1281,7 @@ pub const App = struct {
             .get_workspace_session_host = lua_callbacks.luaGetWorkspaceSessionHostCallback,
             .get_workspace_session_state = lua_callbacks.luaGetWorkspaceSessionStateCallback,
             .job_request = lua_callbacks.luaJobRequestCallback,
+            .resume_candidates = lua_callbacks.luaResumeCandidatesCallback,
             .app = self,
             .refresh_live_config = lua_callbacks.luaRefreshLiveConfigCallback,
             .split_pane = lua_callbacks.luaSplitPaneCallback,
@@ -3922,6 +3923,50 @@ test "viewport iterator row mapping follows platform row order" {
         try std.testing.expectEqual(@as(?usize, 4), viewportIteratorRowIndex(4, 5));
     }
     try std.testing.expectEqual(@as(?usize, null), viewportIteratorRowIndex(5, 5));
+}
+
+test "session borrowers Lua program resume bridge keeps approvals in recovery" {
+    const a = std.testing.allocator;
+    const app = try a.create(App);
+    defer a.destroy(app);
+    app.* = App.init(a);
+    defer app.deinit();
+    app.lua = try LuaRuntime.initForTests(a, &app.config);
+    const lua = &app.lua.?;
+    app.registerLuaCallbacks(lua);
+    try lua.runString(
+        \\host_api.set_config({ resume = { enabled = false }, domains = {
+        \\  project = { resume = { enabled = true, allow_root = true } },
+        \\} })
+        \\assert(host_api.term_session_request({
+        \\  kind = "resume_candidates", session = "saved", domain = "project",
+        \\}, function() end))
+        \\local opts = {
+        \\  session_id = "saved", domain = "project",
+        \\  resume_approvals_json = '[{"pane":7,"record":"fingerprint","argv":["tool"]}]',
+        \\}
+        \\assert(not host_api.attach_session(opts))
+        \\opts.trace_intent = "recover"
+        \\assert(host_api.attach_session(opts))
+    );
+    try std.testing.expectEqual(false, app.config.resumeForDomain("other").enabled.?);
+    try std.testing.expectEqual(true, app.config.resumeForDomain("project").enabled.?);
+    try std.testing.expectEqual(true, app.config.resumeForDomain("project").allow_root.?);
+    var query = app.action_queue.pop().?;
+    defer input.deinitPendingInputEvent(a, &query);
+    try std.testing.expect(query == .resume_candidates);
+    defer lua.discardOperationCallback(query.resume_candidates.callback_ref);
+    try std.testing.expectEqualStrings("saved", query.resume_candidates.session_id);
+    try std.testing.expectEqualStrings("project", query.resume_candidates.domain.?);
+    var attach = app.action_queue.pop().?;
+    defer input.deinitPendingInputEvent(a, &attach);
+    try std.testing.expect(attach == .attach_session);
+    try std.testing.expectEqual(.recover, attach.attach_session.trace_intent);
+    try std.testing.expectEqualStrings(
+        "[{\"pane\":7,\"record\":\"fingerprint\",\"argv\":[\"tool\"]}]",
+        attach.attach_session.approvals.?,
+    );
+    try std.testing.expect(app.action_queue.isEmpty());
 }
 
 test "Lua terminal jobs queue shared backend operations without focus changes" {

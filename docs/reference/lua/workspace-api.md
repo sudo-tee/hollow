@@ -28,6 +28,7 @@ hollow.workspace.bootstrap_project_async(dir?, domain?) -- promise: host-native 
 hollow.workspace.session_kind(domain)
 hollow.workspace.persist_domains()
 hollow.workspace.sessions.remote_entries(domain)
+hollow.workspace.sessions.recover(id, opts, expected_host?)
 hollow.workspace.sessions.forget(domain, id)
 hollow.workspace.sessions.clear_notice()
 ```
@@ -43,6 +44,10 @@ kind as `{ name, kind }` records sorted by name.
 participates in restore.
 It reads the local restore record without contacting the host.
 Use [`hollow.term.restore_sessions`](term.md#remembered-sessions) to reconnect.
+`recover` attaches one recoverable session using the configured program resume
+policy.
+When `expected_host` is supplied, only candidates from that owner are eligible
+for program resume.
 `forget` removes a restore record without ending the session or closing a pane.
 Passing `nil` for `domain` removes the matching ID from every domain.
 `clear_notice` dismisses the notification about remembered remote sessions.

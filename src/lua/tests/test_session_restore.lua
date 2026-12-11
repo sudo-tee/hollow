@@ -157,6 +157,76 @@ describe("session restore", function()
     harness.assert_equal(#calls.new, 0, "restored sessions must not create a fresh one")
   end)
 
+  it("queries and approves trusted programs before recovering a remembered session", function()
+    local query
+    hollow.term._resume_candidates = function(id, opts)
+      assert.equals("interrupted", id)
+      assert.equals("main", opts.domain)
+      query = opts.on_complete
+      return true
+    end
+    remembered({ { domain = "main", id = "interrupted", host = "h" } })
+    hollow._session_startup("main")
+    calls.list[1].on_complete({
+      success = true,
+      host = "h",
+      sessions = { { id = "interrupted", state = "recoverable" } },
+    })
+    assert.equals(0, #calls.attach)
+    query({
+      success = true,
+      host = "h",
+      candidates = {
+        {
+          pane = 1,
+          record = "one",
+          program = "opencode",
+          argv = { "opencode", "--session", "ses_123" },
+        },
+        { pane = 2, record = "two", program = "sh", argv = { "sh" } },
+      },
+    })
+    assert.equals(1, #calls.attach)
+    harness.assert_equal(calls.attach[1].id, "interrupted")
+    harness.assert_equal(calls.attach[1].opts.trace_intent, "recover")
+    assert.same({
+      { pane = 1, record = "one", argv = { "opencode", "--session", "ses_123" } },
+    }, calls.attach[1].opts.resume_approvals)
+    calls.attach[1].opts.on_complete({ success = true })
+    harness.assert_equal(#calls.new, 0)
+    harness.assert_equal(ids(), "main:interrupted")
+  end)
+
+  it(
+    "does not spawn a fallback workspace mid-loop when an earlier recovery fails synchronously",
+    function()
+      local original_attach = hollow.term.attach_session
+      hollow.term._resume_candidates = function()
+        return false
+      end
+      hollow.term.attach_session = function(id, opts)
+        if id == "first" then
+          error("queue full")
+        end
+        return original_attach(id, opts)
+      end
+      remembered({
+        { domain = "main", id = "first", host = "h" },
+        { domain = "main", id = "second", host = "h" },
+      })
+      hollow._session_startup("main", { fallback = true })
+      calls.list[1].on_complete({
+        success = true,
+        host = "h",
+        sessions = {
+          { id = "first", state = "recoverable" },
+          { id = "second", open = true },
+        },
+      })
+      harness.assert_equal(#calls.new, 0, "later open session must prevent a fallback workspace")
+    end
+  )
+
   it("refocuses the last active session once every restore settles", function()
     new_workspace("main", "a")
     new_workspace("main", "b")

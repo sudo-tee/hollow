@@ -174,10 +174,13 @@ Automated fixtures qualify admission, detach/reattach continuity, and empty-sess
 
 ### Crash and reboot
 
-The owner writes each session's layout blob and per-pane metadata (cwd,
-command, title, last exit code) under the host's state dir on every change.
-After an owner crash or host reboot, panes come back as dead-pane
-placeholders in their original layout. Scrollback is not written to disk in v1.
+Linux owners save each session's layout and per-pane metadata under the host's state directory.
+After owner loss, Hollow can recover the last saved layout and automatically restart interactive shell panes.
+Press Enter to restart a pane's original shell or command in its saved working directory.
+Recovery does not restore scrollback.
+With shell integration, Hollow can restart a program that reported an authenticated command matching a [program resume trust rule](program-resume.md).
+An explicit session kill or closing its last pane discards the saved session.
+Unrecovered sessions expire after 30 days.
 
 ## Startup and UX
 
@@ -794,7 +797,7 @@ The production launcher test now verifies independence from a known kill-on-clos
 Shared metadata validation includes portable Linux/Windows tests, 53 owner-loop tests across Debug/ReleaseSafe/ReleaseSmall, and real Linux plus Windows-to-WSL detach/restore coverage.
 Windows CI also runs the standalone portable metadata tests.
 
-Crash/reboot layout placeholders from the original lifecycle section also need an implementation audit; live-process recovery after owner loss remains out of scope.
+The [program resume plan](program-resume-plan.md) records the design for recovering layouts and relaunching trusted programs after owner loss.
 
 The workspace picker now groups non-open sessions and projects by domain beneath **OPEN**.
 It reuses command-palette section rows and provides domain-scoped creation from the heading's **+** or `<C-n>`.
