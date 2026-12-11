@@ -8,6 +8,51 @@ local async = require("hollow.async")
 local json = require("hollow.json")
 local util = require("hollow.util")
 
+--- Persistent sessions remembered across launches.
+M.sessions = {}
+
+--- Return remembered remote sessions for a domain without contacting its host.
+function M.sessions.remote_entries(domain)
+  return require("hollow.session_restore").remote_entries(domain)
+end
+
+--- Forget a remembered session. A nil domain matches every domain.
+function M.sessions.forget(domain, id)
+  return require("hollow.session_restore").forget(domain, id)
+end
+
+--- Clear the persistent-session restore notification.
+function M.sessions.clear_notice()
+  return require("hollow.session_restore").clear_notice()
+end
+
+--- Host kind that can own persistent sessions in `domain`, or nil.
+function M.session_kind(domain)
+  local pty = require("hollow.host.pty")
+  return pty.session_kind(domain)
+end
+
+--- Persistent-session domains sorted by name, with their owning host kind.
+function M.persist_domains()
+  local configured = hollow.config.get("domains")
+  local out = {}
+  if type(configured) ~= "table" then
+    return out
+  end
+  for name, config in pairs(configured) do
+    if type(name) == "string" and type(config) == "table" and config.persist == true then
+      local kind = M.session_kind(name)
+      if kind ~= nil then
+        out[#out + 1] = { name = name, kind = kind }
+      end
+    end
+  end
+  table.sort(out, function(a, b)
+    return a.name < b.name
+  end)
+  return out
+end
+
 local function trim_string(value)
   if type(value) ~= "string" then
     return ""

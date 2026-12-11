@@ -176,7 +176,7 @@ Done when every overlay renders through `drawClaySurface` with no
 
 Done when grep for `"legacy"`, `resolve_backend` and `layout_render` in
 `src/`, `types/`, `docs/` and `scripts/` returns only the workspace source
-compat code (`ui/workspace/compat.lua`), which is unrelated.
+compat code (`workspace/descriptors.lua`), which is unrelated.
 
 ---
 

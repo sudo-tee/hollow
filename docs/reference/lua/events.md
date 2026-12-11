@@ -114,7 +114,7 @@ for an observational event does not change its host behavior.
 | `config:ready` | (empty) — emitted once after config loading completes (including deferred defaults) |
 | `workspace:new` | `{ workspace, index }` |
 | `workspace:changed` | `{ workspace, index }` |
-| `workspace:items_changed` | `{ revision? }` — discoverable workspace or session rows changed. Treat `revision` as optional; different sources report their own revisions |
+| `workspace:items_changed` | `{ revision?, source? }` — picker data changed. |
 | `activity:changed` | (empty) — the activity store or live tasks changed |
 | `activity:dismissed` | `{ id }` — one retained activity was acknowledged |
 | `workspace:closed` | `{ name?, session_id?, session_host?, session_ended? }` — emitted when a named or persistent workspace closes. `session_ended` is true only when the owner ended the session, and false when only this client's views closed |
@@ -156,6 +156,12 @@ for an observational event does not change its host behavior.
 | `sidebar:hover` | `{ id }` |
 | `sidebar:leave` | (empty) |
 | `sidebar:click` | `{ id }` |
+
+`workspace:items_changed` events with `source = "hosts"` report that a workspace
+host connection changed.
+They arrive after the current operation so listeners can refresh discovery.
+Revisions are optional and belong to the producer; do not compare revisions
+across sources.
 
 The `term:bell` event fires once per BEL (`\a`) received by a pane.
 The pane snapshot's `has_bell` field stays `true` until the pane

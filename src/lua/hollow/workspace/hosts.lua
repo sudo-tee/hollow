@@ -2,10 +2,19 @@
 local M = {}
 local pool = {}
 local next_id = 0
+local revision = 0
 
 local function changed()
-  local switcher = require("hollow.state").get().ui.workspace_switcher
-  switcher.host_scan_revision = (switcher.host_scan_revision or 0) + 1
+  revision = revision + 1
+  local current = revision
+  -- A connection may settle synchronously before its pool entry is installed.
+  _G.hollow.defer(function()
+    _G.hollow.events.emit("workspace:items_changed", { source = "hosts", revision = current })
+  end)
+end
+
+function M.revision()
+  return revision
 end
 
 local function encode(value, seen)
@@ -86,7 +95,7 @@ function M.prepare(sources)
       local ok, key = pcall(encode, spec)
       if not ok then
         source.host = false
-        require("hollow.ui.workspace.compat").warn_invalid(source, "invalid host descriptor")
+        require("hollow.workspace.descriptors").warn_invalid(source, "invalid host descriptor")
       elseif not source._host_deferred and source.default ~= false and type(source.roots) == "table" and #source.roots > 0 then
         used[key] = true
         local entry = pool[key]

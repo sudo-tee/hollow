@@ -247,7 +247,7 @@
 ---@field ["workspace:new"] { workspace: HollowWorkspace, index: integer }
 ---@field ["workspace:changed"] { workspace: HollowWorkspace, index: integer }
 ---@field ["workspace:closed"] { name?: string, session_id?: string, session_host?: string, session_ended?: boolean } `session_ended` is true only when the owner ended the session, false when just this client's views closed
----@field ["workspace:items_changed"] { revision?: integer } Discoverable workspace or session rows changed.
+---@field ["workspace:items_changed"] { revision?: integer, source?: "hosts" } Discoverable workspace or session rows changed.
 ---@field ["activity:changed"] {} The activity store or live tasks changed.
 ---@field ["activity:dismissed"] { id: integer } One retained activity was acknowledged.
 ---@field ["session:handoff"] { from: string, to: string, ok: boolean } The persistent-session owner replaced its runtime in place (`ok`), or the attempt failed and `from` kept serving; builds are 12-digit IDs
@@ -1745,8 +1745,21 @@ function json.encode(value) end
 ---@return any
 function json.decode(text) end
 
+---@class HollowWorkspaceSessionsNamespace
+---@field remote_entries fun(domain: string): HollowRememberedSession[]
+---@field forget fun(domain: string|nil, id: string)
+---@field clear_notice fun()
+
 ---@class HollowWorkspaceNamespace
+---@field sessions HollowWorkspaceSessionsNamespace
 local workspace_api = {}
+
+---@param domain string
+---@return string|nil
+function workspace_api.session_kind(domain) end
+
+---@return { name: string, kind: string }[]
+function workspace_api.persist_domains() end
 
 ---@class HollowAsyncNamespace
 local async = {}

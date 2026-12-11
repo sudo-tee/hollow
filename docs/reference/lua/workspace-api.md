@@ -22,6 +22,31 @@ hollow.workspace.bootstrap_project(dir?, domain?)      -- load project-local lay
 hollow.workspace.bootstrap_project_async(dir?, domain?) -- promise: host-native project/default layout
 ```
 
+## Persistent-session discovery
+
+```lua
+hollow.workspace.session_kind(domain)
+hollow.workspace.persist_domains()
+hollow.workspace.sessions.remote_entries(domain)
+hollow.workspace.sessions.forget(domain, id)
+hollow.workspace.sessions.clear_notice()
+```
+
+`session_kind` resolves the kind of host for a domain from configuration.
+It returns a kind such as `"local"`, `"wsl"`, or `"ssh"`, or `nil` if the kind
+cannot be resolved for persistent sessions.
+It does not check whether the domain has persistence enabled or probe the host.
+`persist_domains` lists the configured `persist = true` domains with a resolved
+kind as `{ name, kind }` records sorted by name.
+
+`remote_entries` returns remembered sessions for one remote domain that
+participates in restore.
+It reads the local restore record without contacting the host.
+Use [`hollow.term.restore_sessions`](term.md#remembered-sessions) to reconnect.
+`forget` removes a restore record without ending the session or closing a pane.
+Passing `nil` for `domain` removes the matching ID from every domain.
+`clear_notice` dismisses the notification about remembered remote sessions.
+
 ## Bootstrap spec
 
 `load_host` uses the same `hollow.host` filesystem API for local or remote reads,

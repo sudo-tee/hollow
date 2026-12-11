@@ -1,7 +1,7 @@
 local program_status = require("hollow.program_status")
 local state = require("hollow.state").get()
 local util = require("hollow.util")
-local compat = require("hollow.ui.workspace.compat")
+local descriptors = require("hollow.workspace.descriptors")
 local git = require("hollow.ui.workspace.git")
 local hosts = require("hollow.workspace.hosts")
 
@@ -18,8 +18,15 @@ local HOST_PAGE_SIZE = 256
 local HOST_ENTRY_LIMIT = 4096
 local HOST_STAT_CONCURRENCY = 4
 
+local observed_hosts_revision = hosts.revision()
 local function switcher_state()
-  return state.ui.workspace_switcher
+  local switcher = state.ui.workspace_switcher
+  local revision = hosts.revision()
+  if revision ~= observed_hosts_revision then
+    switcher.host_scan_revision = (switcher.host_scan_revision or 0) + revision - observed_hosts_revision
+    observed_hosts_revision = revision
+  end
+  return switcher
 end
 
 local function trim_string(value)
@@ -149,20 +156,20 @@ local function configured_sources()
   local sources = {}
   for _, value in ipairs(raw) do
     if type(value) == "table" then
-      local source, err = compat.source(value)
+      local source, err = descriptors.source(value)
       if source then
         if type(source.host) == "table" and source.host.type == "ssh" then
           source._ssh_spec = source.host
           source._host_deferred = true
         end
         sources[#sources + 1] = source
-      else compat.warn_invalid(value, err) end
+      else descriptors.warn_invalid(value, err) end
     end
   end
   if switcher.known_workspaces == nil and #normalized_list(switcher.project_roots) > 0 then
-    local raw_source = compat.project_roots(switcher.project_roots)
-    local source, err = compat.source(raw_source)
-    if source then sources[#sources + 1] = source else compat.warn_invalid(raw_source, err) end
+    local raw_source = descriptors.project_roots(switcher.project_roots)
+    local source, err = descriptors.source(raw_source)
+    if source then sources[#sources + 1] = source else descriptors.warn_invalid(raw_source, err) end
   end
   return hosts.prepare(sources)
 end
@@ -465,7 +472,7 @@ local function normalize_possible_workspace(item)
 end
 
 local function source_workspace_item(raw, source, resolved_domain)
-  raw = compat.item(source, raw)
+  raw = descriptors.item(source, raw)
   if type(raw) == "table" then
     raw = util.clone_value(raw)
     raw.domain = raw.domain or resolved_domain
@@ -607,6 +614,7 @@ local function cached_known_workspaces(force_refresh)
     and switcher.host_scan_cache.signature == signature
     and current - (switcher.host_scan_cache.loaded_at or 0) <= ttl
   local revision_changed = (switcher.cached_host_revision or -1) ~= (switcher.host_scan_revision or 0)
+    or switcher.cached_hosts_revision ~= hosts.revision()
   local fresh = switcher.cached_items ~= nil
     and ttl >= 0
     and (current - (switcher.cache_loaded_at_ms or 0)) <= ttl
@@ -648,6 +656,7 @@ local function cached_known_workspaces(force_refresh)
   switcher.cached_items = util.clone_value(items)
   switcher.cache_loaded_at_ms = current
   switcher.cached_host_revision = switcher.host_scan_revision or 0
+  switcher.cached_hosts_revision = hosts.revision()
   return items
 end
 

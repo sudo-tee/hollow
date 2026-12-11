@@ -324,6 +324,11 @@ return {
   ["hollow.workspace.export_to"] = "fun(path: string): string",
   ["hollow.workspace.load"] = "fun(path: string): HollowWorkspaceBootstrapSpec",
   ["hollow.workspace.load_and_bootstrap"] = "fun(path: string, opts?: { base_dir?: string, name?: string, replace_current?: boolean }): HollowWorkspaceSnapshot|nil",
+  ["hollow.workspace.persist_domains"] = "fun(): { name: string, kind: string }[]",
   ["hollow.workspace.project_local_path"] = "fun(dir?: string): string|nil",
   ["hollow.workspace.resolve_auto_bootstrap_path"] = "fun(): string|nil",
+  ["hollow.workspace.session_kind"] = "fun(domain: string): string|nil",
+  ["hollow.workspace.sessions.clear_notice"] = "fun()",
+  ["hollow.workspace.sessions.forget"] = "fun(domain: string|nil, id: string)",
+  ["hollow.workspace.sessions.remote_entries"] = "fun(domain: string): HollowRememberedSession[]",
 }

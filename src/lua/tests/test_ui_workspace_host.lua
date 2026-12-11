@@ -114,6 +114,81 @@ describe("workspace host source", function()
     assert.equals(1, #revisions)
   end)
 
+  it("publishes host connection changes and refreshes pending sources", function()
+    local connection, resolve = deferred_promise()
+    local events = {}
+    hollow.host.wsl = function() return connection end
+    hollow.events.on("workspace:items_changed", function(event)
+      if event.source == "hosts" then events[#events + 1] = event end
+    end)
+    configure({ { host = { type = "wsl", distro = "test" }, roots = { "/p" } } })
+    assert.are.equal(0, #hollow.ui.workspace.known_workspaces())
+    assert.are.equal(0, list_calls)
+    resolve(host)
+    assert.are.equal(0, #events)
+    env.flush_deferred()
+    assert.are.equal(1, #events)
+    assert.are.equal(require("hollow.workspace.hosts").revision(), events[1].revision)
+    hollow.ui.workspace.known_workspaces()
+    assert.are.equal(1, list_calls)
+  end)
+
+  it("publishes failed host connections without retrying on picker refresh", function()
+    local connection, _, reject = deferred_promise()
+    local calls, events = 0, {}
+    hollow.host.wsl = function() calls = calls + 1; return connection end
+    hollow.events.on("workspace:items_changed", function(event)
+      if event.source == "hosts" then events[#events + 1] = event end
+    end)
+    configure({ { host = { type = "wsl", distro = "test" }, roots = { "/p" } } })
+    reject({ message = "unavailable" })
+    env.flush_deferred()
+    assert.are.equal(1, #events)
+    hollow.ui.workspace.known_workspaces()
+    hollow.ui.workspace.known_workspaces()
+    assert.are.equal(1, calls)
+    assert.are.equal(0, list_calls)
+  end)
+
+  it("reuses an installed host when notification reenters discovery", function()
+    local hosts = require("hollow.workspace.hosts")
+    local calls, observed = 0
+    local spec = { type = "wsl", distro = "test" }
+    hollow.host.wsl = function()
+      calls = calls + 1
+      return hollow.async.promise(function(resolve) resolve(host) end)
+    end
+    hollow.events.on("workspace:items_changed", function(event)
+      if event.source == "hosts" then
+        observed = hosts.prepare({ { host = spec, roots = { "/p" } } })[1].host
+      end
+    end)
+    hosts.prepare({ { host = spec, roots = { "/p" } } })
+    env.flush_deferred()
+    assert.are.equal(1, calls)
+    assert.are.equal(host, observed)
+  end)
+
+  it("keeps legacy descriptor conversion and warning deduplication in core", function()
+    local descriptors = require("hollow.workspace.descriptors")
+    local warnings = {}
+    hollow.ui.notify.warn = function(message) warnings[#warnings + 1] = message end
+    local raw = { roots = { [[\\wsl$\Ubuntu\projects]] } }
+    local first = assert(descriptors.source(raw))
+    local second = assert(descriptors.source(raw))
+    assert.are.same({ type = "wsl", distro = "Ubuntu" }, first.host)
+    assert.are.same({ "/projects" }, first.roots)
+    assert.are.same(first.roots, second.roots)
+    assert.are.same({ [[\\wsl$\Ubuntu\projects]] }, raw.roots)
+    assert.are.equal(1, #warnings)
+    local invalid = { roots = { [[\\wsl$\Ubuntu\one]], [[\\wsl$\Debian\two]] } }
+    local _, reason = descriptors.source(invalid)
+    descriptors.warn_invalid(invalid, reason)
+    descriptors.warn_invalid(invalid, reason)
+    assert.are.equal(2, #warnings)
+    assert.matches("mixed WSL distributions", warnings[2], 1, true)
+  end)
+
   it("caps stat concurrency at four", function()
     configure({ { host = host, roots = { "/p" } } })
     hollow.ui.workspace.known_workspaces(true)

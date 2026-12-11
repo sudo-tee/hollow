@@ -271,6 +271,21 @@ describe("session restore", function()
     harness.assert_equal(#calls.new, 0, "explicit restore never creates")
   end)
 
+  it("exposes persistence operations and host kind through workspace core", function()
+    remembered({
+      { domain = "remote", id = "r1" },
+      { domain = "main", id = "m1" },
+    })
+    harness.assert_equal(hollow.workspace.session_kind("remote"), "ssh")
+    harness.assert_equal(hollow.workspace.session_kind("main"), "local")
+    local remote = hollow.workspace.sessions.remote_entries("remote")
+    harness.assert_equal(#remote, 1)
+    harness.assert_equal(remote[1].id, "r1")
+    hollow.workspace.sessions.forget("remote", "r1")
+    harness.assert_equal(ids(), "main:m1")
+    hollow.workspace.sessions.clear_notice()
+  end)
+
   it("skips the remote notice when the last focused session was local", function()
     remembered(
       { { domain = "main", id = "m1" }, { domain = "remote", id = "r1" } },
