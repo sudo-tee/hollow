@@ -48,7 +48,7 @@ describe("on-demand workspace domains", function()
   end
 
   before_each(function()
-    env = harness.boot()
+    env = harness.boot_workspace_switcher()
     hollow = env.hollow
     connects, lists, stats, queries, hosts, closed = {}, {}, {}, {}, {}, 0
     hollow.config.set({

@@ -5,15 +5,13 @@
 local M = {}
 
 ---@type Hollow
-local hollow = _G.hollow
+local hollow = require("hollow")
 
 local domains = {}
 local revision = 0
-local resume = require("hollow.resume")
-local util = require("hollow.util")
 
 local function now()
-  return util.host_now_ms(require("hollow.state").get().host_api)
+  return hollow.time.now_ms()
 end
 
 local function timeout()
@@ -21,7 +19,9 @@ local function timeout()
     1000,
     math.min(
       300000,
-      tonumber(require("hollow.state").get().ui.workspace_switcher.load_timeout_ms) or 15000
+      tonumber(
+        require("hollow.bundled.workspace_switcher.workspace_switcher.source").switcher_state().load_timeout_ms
+      ) or 15000
     )
   )
 end
@@ -33,28 +33,6 @@ end
 
 local function local_kind(kind)
   return kind == "local" or kind == "wsl"
-end
-
---- Persist domains that can own sessions, sorted, with their host kind.
-local function persist_domains()
-  local configured = hollow.config.get("domains")
-  local pty = require("hollow.host.pty")
-  local out = {}
-  if type(configured) ~= "table" then
-    return out
-  end
-  for name, config in pairs(configured) do
-    if type(name) == "string" and type(config) == "table" and config.persist == true then
-      local kind = pty.session_kind(name)
-      if kind ~= nil then
-        out[#out + 1] = { name = name, kind = kind }
-      end
-    end
-  end
-  table.sort(out, function(a, b)
-    return a.name < b.name
-  end)
-  return out
 end
 
 local function domain_state(name)
@@ -104,12 +82,12 @@ end
 
 --- True when some domain can list persistent sessions.
 function M.enabled()
-  return #persist_domains() > 0
+  return #hollow.workspace.persist_domains() > 0
 end
 
 --- Opening the switcher lists local hosts only; remote results stay cached.
 function M.refresh_on_open()
-  for _, domain in ipairs(persist_domains()) do
+  for _, domain in ipairs(hollow.workspace.persist_domains()) do
     if local_kind(domain.kind) then
       M.refresh(domain.name)
     end
@@ -118,7 +96,7 @@ end
 
 --- Re-list every host already loaded, plus local ones.
 function M.refresh_all()
-  for _, domain in ipairs(persist_domains()) do
+  for _, domain in ipairs(hollow.workspace.persist_domains()) do
     local entry = domains[domain.name]
     if local_kind(domain.kind) or (entry and entry.status ~= "idle") then
       M.refresh(domain.name)
@@ -127,7 +105,7 @@ function M.refresh_all()
 end
 
 function M.supports(name)
-  for _, domain in ipairs(persist_domains()) do
+  for _, domain in ipairs(hollow.workspace.persist_domains()) do
     if domain.name == name then
       return true
     end
@@ -242,7 +220,7 @@ local remembered_items
 
 local function remembered(domain)
   local ok, entries = pcall(function()
-    return require("hollow.session_restore").remote_entries(domain)
+    return hollow.workspace.sessions.remote_entries(domain)
   end)
   return ok and entries or {}
 end
@@ -306,7 +284,7 @@ end
 function M.items()
   M.tick()
   local items = {}
-  for _, domain in ipairs(persist_domains()) do
+  for _, domain in ipairs(hollow.workspace.persist_domains()) do
     local entry = domain_state(domain.name)
     if entry.status == "ready" then
       local before = #items
@@ -353,7 +331,7 @@ local function attach(item)
   }
   local ok
   if item.session_recoverable then
-    ok = pcall(resume.recover, hollow, item.session_id, opts, entry.host)
+    ok = pcall(hollow.workspace.sessions.recover, item.session_id, opts, entry.host)
   else
     ok = pcall(hollow.term.attach_session, item.session_id, opts)
   end
@@ -374,7 +352,7 @@ function M.activate(item)
     return false
   end
   if item.session_restore_all then
-    require("hollow.session_restore").clear_notice()
+    hollow.workspace.sessions.clear_notice()
     hollow.term.restore_sessions({ domain = item.domain })
     return true
   end
@@ -384,7 +362,7 @@ function M.activate(item)
     local entry = domain_state(item.domain)
     entry.wanted = item.session_id
     entry.pending[item.session_id] = true
-    require("hollow.session_restore").clear_notice()
+    hollow.workspace.sessions.clear_notice()
     notify("Connecting to " .. item.domain .. "…")
     M.refresh(item.domain)
     return true
@@ -426,7 +404,7 @@ resolve_wanted = function(domain, entry)
     end
   end
   pcall(function()
-    require("hollow.session_restore").forget(domain, id)
+    hollow.workspace.sessions.forget(domain, id)
   end)
   notify("Session " .. id:sub(1, 8) .. " on " .. domain .. " has ended.")
   changed()

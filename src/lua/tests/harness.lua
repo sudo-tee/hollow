@@ -1038,7 +1038,7 @@ function harness.dialog_button_style(theme, kind, selected, hovered)
   return style
 end
 
-function harness.boot()
+function harness.boot(opts)
   reset_modules()
 
   local host_api, recorded, get_key_handler, get_file_drop_handler, get_gui_ready_handler, flush_deferred =
@@ -1050,7 +1050,7 @@ function harness.boot()
   local hollow = _G.hollow
   local state = require("hollow.state")
 
-  return {
+  local env = {
     host_api = host_api,
     recorded = recorded,
     hollow = hollow,
@@ -1060,6 +1060,113 @@ function harness.boot()
     get_gui_ready_handler = get_gui_ready_handler,
     flush_deferred = flush_deferred,
   }
+
+  -- Bundled-plugin tests need to reproduce application boot ordering: defaults,
+  -- user configuration, then plugin activation and default keymaps. Keep the
+  -- plain core boot path above available for tests that intentionally exercise
+  -- core without bundled plugins.
+  if opts ~= nil and opts.configure ~= nil then
+    if opts.load_defaults ~= false then
+      dofile("conf/init.lua")
+    end
+    opts.configure(hollow, env)
+    if opts.finalize ~= false then
+      hollow.plugins._finalize()
+    end
+  end
+
+  return env
+end
+
+function harness.boot_activity_center(opts)
+  opts = opts or {}
+  local bundled_config = opts.bundled or {}
+  local env = harness.boot({
+    load_defaults = opts.load_defaults == true,
+    configure = function(hollow, boot_env)
+      local entrypoint = "hollow.bundled.activity_center.activity_center"
+      for _, name in ipairs({ "init", "widget", "styles", "attention" }) do
+        local module = name == "init" and entrypoint or entrypoint .. "." .. name
+        local path = "plugins/activity_center/lua/activity_center/" .. name .. ".lua"
+        package.preload[module] = function()
+          return assert(loadfile(path))()
+        end
+      end
+      hollow.plugins._bundled = {
+        {
+          id = "activity_center",
+          module = entrypoint,
+        },
+      }
+      hollow.plugins.setup({ bundled = bundled_config })
+      if opts.configure then
+        opts.configure(hollow, boot_env)
+      end
+    end,
+  })
+  return env
+end
+
+function harness.boot_workspace_switcher(opts)
+  opts = opts or {}
+  local bundled_config = opts.bundled or {}
+  local env = harness.boot({
+    load_defaults = opts.load_defaults == true,
+    configure = function(hollow, boot_env)
+      local entrypoint = "hollow.bundled.workspace_switcher.workspace_switcher"
+      for _, name in ipairs({
+        "init",
+        "widget",
+        "styles",
+        "source",
+        "projects",
+        "sessions",
+        "actions",
+      }) do
+        local module = name == "init" and entrypoint or entrypoint .. "." .. name
+        local path = "plugins/workspace_switcher/lua/workspace_switcher/" .. name .. ".lua"
+        package.preload[module] = function()
+          return assert(loadfile(path))()
+        end
+      end
+      local bundled = {
+        {
+          id = "workspace_switcher",
+          module = entrypoint,
+        },
+      }
+      if opts.activity_center then
+        local activity_entrypoint = "hollow.bundled.activity_center.activity_center"
+        for _, name in ipairs({ "init", "widget", "styles", "attention" }) do
+          local module = name == "init" and activity_entrypoint
+            or activity_entrypoint .. "." .. name
+          local path = "plugins/activity_center/lua/activity_center/" .. name .. ".lua"
+          package.preload[module] = function()
+            return assert(loadfile(path))()
+          end
+        end
+        bundled[#bundled + 1] = { id = "activity_center", module = activity_entrypoint }
+      end
+      hollow.plugins._bundled = bundled
+      hollow.plugins.setup({ bundled = bundled_config })
+      if opts.configure then
+        opts.configure(hollow, boot_env)
+      end
+    end,
+  })
+  return env
+end
+
+function harness.workspace_internal(name)
+  if name == "git" then
+    return require("hollow.ui.workspace.git")
+  end
+  local module = "hollow.bundled.workspace_switcher.workspace_switcher." .. name
+  return require(module)
+end
+
+function harness.workspace_overlay_surface()
+  return require("hollow.state").get().ui.overlay_stack[1]._layout_surface
 end
 
 return harness

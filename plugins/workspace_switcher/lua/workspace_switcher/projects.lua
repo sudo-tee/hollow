@@ -1,10 +1,9 @@
 -- SSH project discovery is explicit, independent of local scans and sessions.
 local M = {}
 ---@type Hollow
-local hollow = _G.hollow
-local git = require("hollow.ui.workspace.git")
-local hosts = require("hollow.workspace.hosts")
-local util = require("hollow.util")
+local hollow = require("hollow")
+local git = hollow.workspace.discovery.git
+local hosts = hollow.workspace.discovery.hosts
 ---@class HollowWorkspaceProjectLoad
 ---@field status "idle"|"loading"|"ready"|"failed"
 ---@field generation integer
@@ -28,11 +27,11 @@ local LOAD_LABELS = {
 local LOAD_BADGES = { idle = "remote", loading = "loading", failed = "retry", ready = "refresh" }
 
 local function source()
-  return require("hollow.ui.workspace.source")
+  return require("hollow.bundled.workspace_switcher.workspace_switcher.source")
 end
 
 local function now()
-  return util.host_now_ms(require("hollow.state").get().host_api)
+  return hollow.time.now_ms()
 end
 
 local function changed()
@@ -81,7 +80,7 @@ local function signature(sources)
       transform = tostring(config._legacy_cwd),
     }
   end
-  return hosts._key(values)
+  return hosts.identity(values)
 end
 
 local function reconcile()
@@ -218,7 +217,7 @@ function M.load(name)
             local found = {}
             for _, value in ipairs(batch) do
               if await(value.promise).kind == "directory" then
-                value.head = git.read(host, value.cwd)
+                value.head = source().switcher_state().git_branch == true and git.read(host, value.cwd)
                 if value.head then
                   entry.active[value.head] = true
                 end

@@ -34,6 +34,6 @@ describe("embedded Lua module registry", function()
     local shape = result.hollow.shape
     local schema = shape.strict_object({ count = shape.integer():default(2) })
     assert.same({ count = 2 }, schema:parse({}))
-    assert.is_function(require("hollow.workspace.hosts").acquire)
+    assert.is_function(require("hollow").workspace.discovery.hosts.acquire)
   end)
 end)

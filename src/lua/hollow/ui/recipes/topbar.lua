@@ -7,8 +7,7 @@ local levels = {
   error = { fg = "notify_levels.error", bold = true },
 }
 
--- Bar items resolve against `shared.bar_palette()`; `attention` resolves
--- against the select palette with `variant` = the pending activity level.
+-- Bar items resolve against `shared.bar_palette()`.
 return sheet.define("topbar", {
   divider = { fg = "divider" },
   new_tab = {
@@ -38,11 +37,6 @@ return sheet.define("topbar", {
     margin = { right = 4 },
     radius = 4,
     hover = { bg = "tab_hover_bg", fg = "tab_hover_fg" },
-  },
-  attention_button = {
-    padding = { left = 4, right = 4 },
-    radius = 4,
-    hover = { bg = "tab_hover_bg" },
   },
   attention = { fg = "muted", bold = false, variants = levels },
   hidden_panes_button = {

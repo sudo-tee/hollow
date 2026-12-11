@@ -400,11 +400,10 @@ end
 
 --- Remembered sessions in domains that are never listed at startup.
 function M.remote_entries(domain)
-  local pty = require("hollow.host.pty")
   local out = {}
   for _, entry in ipairs(load()) do
     if entry.domain == domain and M.enabled(domain) then
-      local kind = pty.session_kind(domain)
+      local kind = hollow.workspace.session_kind(domain)
       if kind ~= nil and not local_kind(kind) then
         out[#out + 1] = entry
       end
@@ -424,10 +423,9 @@ end
 --- `opts.domain` limits the restore to one domain.
 function M.restore(opts)
   opts = opts or {}
-  local pty = require("hollow.host.pty")
   local order, groups = group(load(), opts.domain)
   for _, domain in ipairs(order) do
-    if pty.session_kind(domain) ~= nil then
+    if hollow.workspace.session_kind(domain) ~= nil then
       restore_domain(domain, groups[domain], nil)
     end
   end
@@ -437,17 +435,16 @@ end
 --- Startup hook called once by the app. Returns true when Lua took over
 --- creating the persistent default domain's first session.
 function M.startup(default_domain)
-  local pty = require("hollow.host.pty")
   local entries, active = load()
   local order, groups = group(entries, nil)
   focus_target = active
   local took_over = false
   local remote = {}
-  -- The notice is only worth interrupting for when the user was last in a
-  -- remote session; otherwise the switcher's "not connected" rows suffice.
+  -- Notify only when the last focused session was remote. Other remembered
+  -- remote sessions remain available for explicit restore.
   local was_remote = false
   for _, domain in ipairs(order) do
-    local kind = pty.session_kind(domain)
+    local kind = hollow.workspace.session_kind(domain)
     if local_kind(kind) then
       local fallback = domain == default_domain or nil
       took_over = took_over or fallback == true
@@ -464,7 +461,7 @@ function M.startup(default_domain)
         level = "info",
         title = "Remote sessions",
         ttl = 0,
-        -- One click reconnects; Escape dismisses and the switcher keeps the rows.
+        -- Dismissing the notice does not forget any sessions.
         action = {
           label = "Reconnect",
           fn = function()

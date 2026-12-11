@@ -22,6 +22,56 @@ hollow.workspace.bootstrap_project(dir?, domain?)      -- load project-local lay
 hollow.workspace.bootstrap_project_async(dir?, domain?) -- promise: host-native project/default layout
 ```
 
+## Persistent-session discovery
+
+```lua
+hollow.workspace.session_kind(domain)
+hollow.workspace.persist_domains()
+hollow.workspace.sessions.remote_entries(domain)
+hollow.workspace.sessions.recover(id, opts, expected_host?)
+hollow.workspace.sessions.forget(domain, id)
+hollow.workspace.sessions.clear_notice()
+```
+
+`session_kind` resolves the kind of host for a domain from configuration.
+It returns a kind such as `"local"`, `"wsl"`, or `"ssh"`, or `nil` if the kind
+cannot be resolved for persistent sessions.
+It does not check whether the domain has persistence enabled or probe the host.
+`persist_domains` lists the configured `persist = true` domains with a resolved
+kind as `{ name, kind }` records sorted by name.
+
+`remote_entries` returns remembered sessions for one remote domain that
+participates in restore.
+It reads the local restore record without contacting the host.
+Use [`hollow.term.restore_sessions`](term.md#remembered-sessions) to reconnect.
+`recover` attaches one recoverable session using the configured program resume
+policy.
+When `expected_host` is supplied, only candidates from that owner are eligible
+for program resume.
+`forget` removes a restore record without ending the session or closing a pane.
+Passing `nil` for `domain` removes the matching ID from every domain.
+`clear_notice` dismisses the notification about remembered remote sessions.
+
+## Discovery operations for plugins
+
+`hollow.workspace.discovery.descriptors` normalizes discovery sources, adapts
+legacy paths and items, and emits deduplicated warnings for invalid sources.
+`discovery.hosts.prepare(sources)` resolves eager connections for a source
+snapshot; clients control when to request remote discovery.
+`discovery.hosts.acquire(spec)` returns a host promise and a release callback.
+Call release when finished, including on failure.
+`discovery.hosts.retry(spec?)` clears failed connection state for explicit
+retry.
+`discovery.hosts.identity` makes a stable key for descriptor data, and
+`discovery.hosts.revision` reports host-pool changes within the Lua runtime.
+`discovery.git.read(host, dir)` reads the project's `.git/HEAD` through the host.
+
+`hollow.workspace.prompts` provides create and rename prompts and closes an
+open workspace without involving discovery.
+`hollow.workspace.project_on_complete(cwd, domain)` returns a completion
+callback that loads a project layout after successful workspace admission.
+`hollow.workspace.set_color_resolver(fn)` installs the workspace color hook.
+
 ## Bootstrap spec
 
 `load_host` uses the same `hollow.host` filesystem API for local or remote reads,

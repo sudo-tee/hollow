@@ -1,4 +1,3 @@
-local attention = require("hollow.ui.widgets.attention")
 local hidden_panes = require("hollow.ui.widgets.hidden_panes")
 local icons = require("hollow.ui.icons")
 local keycap = require("hollow.ui.keycap")
@@ -21,6 +20,36 @@ local DEFAULT_CLOSE_TEXT = icons.window_close -- Codicon chrome-close: matching 
 local RIGHT_GROUP_GAP = 8
 local TOOLTIP_DELAY_MS = 500
 local tooltip_ticket, tooltip = 0, nil
+local slots = { right = {}, workspace_menu = {} }
+local MAX_CONTRIBUTIONS = 128
+
+function M.register(slot, id, render)
+  local entries = assert(slots[slot], "unknown topbar slot")
+  assert(type(id) == "string" and id ~= "", "topbar contribution requires an id")
+  assert(type(render) == "function", "topbar contribution requires a function")
+  for _, entry in ipairs(entries) do
+    if entry.id == id then
+      entry.render = render
+      ui.topbar.invalidate()
+      return
+    end
+  end
+  assert(#entries < MAX_CONTRIBUTIONS, "topbar slot is full")
+  entries[#entries + 1] = { id = id, render = render }
+  ui.topbar.invalidate()
+end
+
+function M.unregister(slot, id)
+  local entries = assert(slots[slot], "unknown topbar slot")
+  for index, entry in ipairs(entries) do
+    if entry.id == id then
+      table.remove(entries, index)
+      ui.topbar.invalidate()
+      return true
+    end
+  end
+  return false
+end
 local DEFAULT_TOPBAR_LAYOUT = {
   padding = { left = 1, right = 1, top = 1, bottom = 1 },
 }
@@ -173,10 +202,45 @@ function M.open_tab_menu(event)
   })
 end
 
+slots.workspace_menu[1] = {
+  id = "workspace",
+  render = function(workspace, switch)
+    return {
+      { label = "Switch Workspace…", action = switch or hollow.action.workspace_switcher },
+      { label = "New Workspace…", action = hollow.action.create_workspace },
+      {
+        label = "Rename Workspace…",
+        action = function()
+          hollow.action.rename_workspace(workspace)
+        end,
+      },
+      { separator = true },
+      {
+        label = "Close Workspace",
+        action = function()
+          hollow.action.close_workspace(workspace)
+        end,
+      },
+    }
+  end,
+}
+
 function M.open_workspace_menu(event, switch)
   dismiss_tooltip()
   local workspace = hollow.term.current_workspace()
   if not workspace or not event.bounds then
+    return
+  end
+  local items = {}
+  for _, entry in ipairs(slots.workspace_menu) do
+    local contribution = entry.render(workspace, switch)
+    if contribution then
+      for _, item in ipairs(contribution) do
+        items[#items + 1] = item
+      end
+    end
+  end
+  if #items == 0 then
     return
   end
   ui.menu({
@@ -186,23 +250,7 @@ function M.open_workspace_menu(event, switch)
       local current = hollow.term.current_workspace()
       return current and current.id == workspace.id
     end,
-    items = {
-      { label = "Switch Workspace…", action = switch or ui.workspace.open_switcher },
-      { label = "New Workspace…", action = ui.workspace.create },
-      {
-        label = "Rename Workspace…",
-        action = function()
-          ui.workspace.rename(workspace)
-        end,
-      },
-      { separator = true },
-      {
-        label = "Close Workspace",
-        action = function()
-          ui.workspace.close(workspace)
-        end,
-      },
-    },
+    items = items,
   })
 end
 
@@ -498,21 +546,27 @@ function M.widget()
           return item ~= false
         end)
         :get()
-      local right_items = tbl({
-          opts.hidden_panes ~= false and hidden_panes.topbar_button(ctx),
-          M.with_tooltip(attention.topbar_button(), {}, "Activity Center", "activity_center"),
-          right_split,
-          down_split,
-          cwd or false,
-          key_legend ~= false and ui.bar.key_legend(key_legend),
-          configured_topbar_time(opts.time),
-          -- Space after the activity group, even when window controls are hidden.
-          -- An empty span reserves width without painting or taking clicks.
-          ui.span("", { padding = { right = RIGHT_GROUP_GAP } }),
-          minimize,
-          maximize,
-          close,
-        })
+      local right_items = { opts.hidden_panes ~= false and hidden_panes.topbar_button(ctx) }
+      for _, entry in ipairs(slots.right) do
+        local node = entry.render(ctx)
+        if node then
+          right_items[#right_items + 1] = node
+        end
+      end
+      tbl(right_items):concat({
+        right_split,
+        down_split,
+        cwd or false,
+        key_legend ~= false and ui.bar.key_legend(key_legend),
+        configured_topbar_time(opts.time),
+        -- Space after the activity group, even when window controls are hidden.
+        -- An empty span reserves width without painting or taking clicks.
+        ui.span("", { padding = { right = RIGHT_GROUP_GAP } }),
+        minimize,
+        maximize,
+        close,
+      })
+      right_items = tbl(right_items)
         :filter(function(item)
           return item ~= false
         end)

@@ -138,7 +138,10 @@ function M.setup(hollow, host_api)
   end
 
   local function override(name, fn)
-    if type(name) ~= "string" or not registry[name] then
+    if
+      type(name) ~= "string"
+      or (not registry[name] and not hollow.plugins._awaits_action(name))
+    then
       error("hollow.action.override: unknown action " .. tostring(name))
     end
     if type(fn) ~= "function" then
@@ -608,7 +611,7 @@ function M.setup(hollow, host_api)
 
   register(hollow, "workspace_switcher", {
     run = function()
-      hollow.ui.workspace.open_switcher()
+      return require("hollow.ui.workspace.api").open_fallback()
     end,
     desc = "Open workspace switcher",
     category = "workspace",
@@ -616,23 +619,23 @@ function M.setup(hollow, host_api)
 
   register(hollow, "create_workspace", {
     run = function()
-      hollow.ui.workspace.create()
+      return hollow.workspace.prompts.open_create_input()
     end,
     desc = "Create workspace from prompt",
     category = "workspace",
   })
 
   register(hollow, "rename_workspace", {
-    run = function()
-      hollow.ui.workspace.rename()
+    run = function(workspace)
+      return hollow.workspace.prompts.open_rename_input(workspace)
     end,
     desc = "Rename current workspace",
     category = "workspace",
   })
 
   register(hollow, "close_workspace", {
-    run = function()
-      hollow.ui.workspace.close()
+    run = function(workspace)
+      return hollow.workspace.prompts.close_workspace(workspace)
     end,
     desc = "Close current workspace",
     category = "workspace",
@@ -985,22 +988,6 @@ function M.setup(hollow, host_api)
     end,
     desc = "Jump to panes with pending attention (bells or status)",
     category = "pane",
-  })
-
-  register(hollow, "activity_center", {
-    run = function()
-      hollow.ui.activity.open()
-    end,
-    desc = "Open activity inbox and running programs",
-    category = "general",
-  })
-
-  register(hollow, "notification_history", {
-    run = function()
-      hollow.ui.activity.open({ view = "history" })
-    end,
-    desc = "Open session notification and activity history",
-    category = "general",
   })
 
   register(hollow, "allow_clipboard_read", {

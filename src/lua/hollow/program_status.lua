@@ -40,7 +40,7 @@ function M.badge(panes, now_ms)
     local activity = _G.hollow and _G.hollow.activity
     if
       activity
-      and activity._shell_task(pane)
+      and activity.classify(pane) == "task"
       and (not selected or priority.working > priority[selected.state])
     then
       selected = { state = "working" }

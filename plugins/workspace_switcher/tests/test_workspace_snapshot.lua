@@ -4,9 +4,9 @@ local json = require("dkjson")
 
 describe("workspace switcher snapshot", function()
   it("preserves workspace rows and accessibility labels", function()
-    local ui = harness.boot().hollow.ui
+    local ui = harness.boot_workspace_switcher().hollow.ui
     ui.workspace.open_switcher()
-    local surface = require("hollow.state").get().ui.overlay_stack[1]._layout_surface
+    local surface = harness.workspace_overlay_surface()
     local nodes = json.decode(
       json.encode(surface:snapshot({ width = 800, height = 600, cell_w = 10, cell_h = 20 }))
     )
@@ -22,11 +22,11 @@ describe("workspace switcher snapshot", function()
       end
     end
     assert.is_true(found)
-    harness.fixture("src/lua/tests/fixtures/workspace_snapshot.json", nodes)
+    harness.fixture("plugins/workspace_switcher/tests/fixtures/workspace_snapshot.json", nodes)
   end)
 
   it("starts branches right after the widest path", function()
-    local ui = harness.boot().hollow.ui
+    local ui = harness.boot_workspace_switcher().hollow.ui
     ui.workspace.configure({
       git_branch = true,
       known_workspaces = function()
@@ -37,7 +37,7 @@ describe("workspace switcher snapshot", function()
       end,
     })
     ui.workspace.open_switcher()
-    local surface = require("hollow.state").get().ui.overlay_stack[1]._layout_surface
+    local surface = harness.workspace_overlay_surface()
     local nodes = surface:snapshot({ width = 1200, height = 600, cell_w = 10, cell_h = 20 })
     local cwd_widths, branches = {}, 0
     for index, node in ipairs(nodes) do
@@ -57,7 +57,7 @@ describe("workspace switcher snapshot", function()
   end)
 
   it("widens to fit the longest branch", function()
-    local ui = harness.boot().hollow.ui
+    local ui = harness.boot_workspace_switcher().hollow.ui
     local branch = "feat/" .. string.rep("x", 60)
     local found = { { name = "a", cwd = "/tmp/longer/path", branch = "main" } }
     ui.workspace.configure({

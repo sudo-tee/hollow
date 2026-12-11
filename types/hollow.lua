@@ -187,6 +187,9 @@
 ---| "workspace:changed"
 ---| "workspace:closed"
 ---| "workspace:resumed"
+---| "workspace:items_changed"
+---| "activity:changed"
+---| "activity:dismissed"
 ---| "session:handoff"
 ---| "session:notice"
 ---| "session:takeover"
@@ -247,6 +250,9 @@
 ---@field ["workspace:changed"] { workspace: HollowWorkspace, index: integer }
 ---@field ["workspace:closed"] { name?: string, session_id?: string, session_host?: string, session_ended?: boolean } `session_ended` is true only when the owner ended the session, false when just this client's views closed
 ---@field ["workspace:resumed"] { workspace_id: integer, session_id: string, panes: HollowResumePaneOutcome[] }
+---@field ["workspace:items_changed"] { revision?: integer, source?: "hosts" } Discoverable workspace or session rows changed.
+---@field ["activity:changed"] {} The activity store or live tasks changed.
+---@field ["activity:dismissed"] { id: integer } One retained activity was acknowledged.
 ---@field ["session:handoff"] { from: string, to: string, ok: boolean } The persistent-session owner replaced its runtime in place (`ok`), or the attempt failed and `from` kept serving; builds are 12-digit IDs
 ---@field ["session:notice"] { id: integer, close?: boolean, connecting?: boolean, level?: HollowNotifyLevel, title?: string, message?: string } A persistent-session connect or failure notice changed; `close` events carry only `id`. Call `host_api.activate_session_notice(id)` to cancel a connect or dismiss a failure
 ---@field ["session:takeover"] { workspace_id: integer, phase: "none"|"idle"|"confirming"|"connecting"|"failed", reason?: string } The active workspace's session moved to another window (`phase` other than `"none"`) and its reclaim progressed; `reason` names a failure
@@ -1746,8 +1752,62 @@ function json.encode(value) end
 ---@return any
 function json.decode(text) end
 
+---@class HollowWorkspaceSessionsNamespace
+---@field recover fun(session_id: string, opts: { domain?: string, name?: string, trace_intent?: "recover", on_complete?: fun(result: HollowWorkspaceOpenResult) }, expected_host?: string)
+---@field remote_entries fun(domain: string): HollowRememberedSession[]
+---@field forget fun(domain: string|nil, id: string)
+---@field clear_notice fun()
+
+---@class HollowWorkspaceDiscoveryDescriptors
+---@field source fun(raw: HollowUiWorkspaceSource): HollowUiWorkspaceSource|nil, string|nil
+---@field item fun(source: HollowUiWorkspaceSource, raw: HollowUiWorkspaceItem): HollowUiWorkspaceItem
+---@field warn_invalid fun(source: HollowUiWorkspaceSource, reason: string)
+---@field project_roots fun(roots: string[]): HollowUiWorkspaceSource
+
+---@class HollowWorkspaceDiscoveryHosts
+---@field prepare fun(sources: HollowUiWorkspaceSource[]): HollowUiWorkspaceSource[]
+---@field acquire fun(spec?: HollowWorkspaceHostDescriptor|HollowAgentHost): HollowPromise<HollowAgentHost>, fun()
+---@field retry fun(spec?: HollowWorkspaceHostDescriptor)
+---@field revision fun(): integer
+---@field identity fun(descriptor: table): string
+
+---@class HollowWorkspaceDiscoveryGit
+---@field parse_head fun(bytes: string): string|nil
+---@field supported fun(host: HollowAgentHost): boolean
+---@field head_path fun(dir: string): string
+---@field read fun(host: HollowAgentHost, dir: string): HollowPromise<{ bytes: string }>|nil
+---@field from_page fun(page: { bytes: string }): string|nil
+
+---@class HollowWorkspaceDiscovery
+---@field descriptors HollowWorkspaceDiscoveryDescriptors
+---@field hosts HollowWorkspaceDiscoveryHosts
+---@field git HollowWorkspaceDiscoveryGit
+
+---@class HollowWorkspacePrompts
+---@field open_create_input fun(opts?: table, open?: fun(item: HollowUiWorkspaceItem))
+---@field open_rename_input fun(workspace?: HollowWorkspaceSnapshot|HollowUiWorkspaceItem, opts?: table, renamed?: fun(name: string, requested: HollowWorkspaceSnapshot|HollowUiWorkspaceItem, live: HollowWorkspaceSnapshot))
+---@field close_workspace fun(workspace?: HollowWorkspaceSnapshot|HollowUiWorkspaceItem)
+
 ---@class HollowWorkspaceNamespace
+---@field sessions HollowWorkspaceSessionsNamespace
+---@field discovery HollowWorkspaceDiscovery
+---@field prompts HollowWorkspacePrompts
 local workspace_api = {}
+
+---@param cwd string
+---@param domain? string
+---@return (fun(result: HollowWorkspaceOpenResult))|nil
+function workspace_api.project_on_complete(cwd, domain) end
+
+---@param resolver? fun(name: string): HollowUiColorPair
+function workspace_api.set_color_resolver(resolver) end
+
+---@param domain string
+---@return string|nil
+function workspace_api.session_kind(domain) end
+
+---@return { name: string, kind: string }[]
+function workspace_api.persist_domains() end
 
 ---@class HollowAsyncNamespace
 local async = {}
@@ -2358,6 +2418,22 @@ function topbar.invalidate() end
 ---@param opts? HollowUiTopbarConfigureOptions
 function topbar.configure(opts) end
 
+---@alias HollowUiTopbarSlot "right"|"workspace_menu"
+---@alias HollowUiTopbarRight fun(ctx: HollowWidgetCtx): HollowUiRenderableNode|HollowUiBarCustomNode|false|nil
+---@alias HollowUiTopbarWorkspaceMenu fun(workspace: HollowWorkspace, switch?: fun()): HollowUiMenuItem[]|false|nil
+
+---@overload fun(slot: "right", id: string, callback: HollowUiTopbarRight)
+---@overload fun(slot: "workspace_menu", id: string, callback: HollowUiTopbarWorkspaceMenu)
+---@param slot HollowUiTopbarSlot
+---@param id string
+---@param callback HollowUiTopbarRight|HollowUiTopbarWorkspaceMenu
+function topbar.register(slot, id, callback) end
+
+---@param slot HollowUiTopbarSlot
+---@param id string
+---@return boolean
+function topbar.unregister(slot, id) end
+
 ---@alias HollowUiTopbarNamespace HollowUiWidgetSurfaceNamespace
 
 ---@class HollowUiBottombarNamespace
@@ -2514,6 +2590,11 @@ function lua_repl.open(opts) end
 
 function lua_repl.close() end
 
+--- Add a LuaLS-style `fun(...)` completion hint for a plugin function.
+---@param fn function
+---@param signature string
+function lua_repl.register_signature(fn, signature) end
+
 ---Toggle the console docked in a split Lua pane; nil when closing or unavailable.
 ---@param opts? { direction?: "horizontal"|"vertical", ratio?: number }
 ---@return HollowUiPane|nil
@@ -2571,6 +2652,7 @@ function mux_navigator.close() end
 ---@field dismiss fun(id: integer): boolean Acknowledge an entry without changing program state.
 ---@field dismiss_all fun()
 ---@field clear_history fun() Remove acknowledged history, preserving pending entries.
+---@field classify fun(pane: HollowPane): "task"|"command"|"ignore"|nil
 
 ---@alias HollowActivitySoundCue "notification"|"done"|"error"|"question"|"blocked"
 
@@ -2690,18 +2772,31 @@ function select.close() end
 ---@field refresh_desc? string
 
 ---@class HollowUiWorkspaceNamespace
+---@field register fun(provider: HollowUiWorkspaceProvider, opts?: HollowUiWorkspaceSwitcherOptions)
 ---@field configure fun(opts?: HollowUiWorkspaceSwitcherOptions)
 ---@field clear_cache fun()
----@field known_workspaces fun(force_refresh?: boolean): HollowUiWorkspaceItem[]
----@field items fun(force_refresh?: boolean): HollowUiWorkspaceItem[]
+---@field known_workspaces fun(force_refresh?: boolean): HollowUiWorkspaceItem[]|nil
+---@field items fun(force_refresh?: boolean): HollowUiWorkspaceItem[]|nil
 ---@field open_switcher fun(opts?: HollowUiWorkspaceSwitcherOptions)
 ---@field switcher fun(opts?: HollowUiWorkspaceSwitcherOptions)
----@field topbar_button fun(opts?: HollowUiWorkspaceTopbarOptions): HollowUiSpanNode|HollowUiSpanNode[]
+---@field topbar_button fun(opts?: HollowUiWorkspaceTopbarOptions): HollowUiSpanNode|HollowUiSpanNode[]|nil
 ---@field create fun(opts?: { prompt?: string, on_confirm?: fun(name: string) })
 ---@field rename fun(workspace?: HollowWorkspaceSnapshot|HollowUiWorkspaceItem, opts?: { prompt?: string, on_confirm?: fun(name: string, workspace: any) })
 ---@field close fun(workspace?: HollowWorkspaceSnapshot|HollowUiWorkspaceItem)
 ---@field open fun(opts?: HollowUiWorkspaceOpenOptions)
 local workspace = {}
+
+---@class HollowUiWorkspaceProvider
+---@field configure fun(opts?: HollowUiWorkspaceSwitcherOptions)
+---@field clear_cache fun()
+---@field known_workspaces fun(force_refresh?: boolean): HollowUiWorkspaceItem[]
+---@field items fun(force_refresh?: boolean): HollowUiWorkspaceItem[]
+---@field open_switcher fun(opts?: HollowUiWorkspaceSwitcherOptions)
+---@field topbar_button fun(opts?: HollowUiWorkspaceTopbarOptions): HollowUiSpanNode|HollowUiSpanNode[]
+---@field create fun(opts?: table)
+---@field rename fun(workspace?: HollowWorkspaceSnapshot|HollowUiWorkspaceItem, opts?: table)
+---@field close fun(workspace?: HollowWorkspaceSnapshot|HollowUiWorkspaceItem)
+---@field open fun(opts?: HollowUiWorkspaceOpenOptions)
 
 ---@class HollowUiWorkspaceOpenOptions: HollowNewWorkspaceOpts
 ---@field source? string Configured discovery source name.
@@ -3133,13 +3228,63 @@ local leader_preview = {}
 ---@param opts HollowLeaderPreviewOptions|false
 function leader_preview.configure(opts) end
 
+---@class HollowUiWorkspaceColor: HollowUiColorPair
+---@field accent? HollowStyleColor
+
+---@class HollowUiKitSheet
+---@field name string
+---@field slots table<string, table>
+---@overload fun(palette: table, props?: table): table<string, HollowUiNodeStyle>
+
+---@class HollowUiKitStylesheet
+---@field define fun(name: string, slots: table<string, table>): HollowUiKitSheet
+---@field merge fun(...: HollowStyleLayer): HollowUiNodeStyle
+---@field common HollowUiStylePresets Read-only shared style presets.
+---@field list_row HollowUiKitSheet
+
+---@class HollowUiKitTooltipOptions
+---@field tooltip? string|boolean|fun(): string|nil
+---@field tooltip_shortcut? boolean
+
+---@class HollowUiKitProgramStatus
+---@field badge fun(panes?: HollowPane[], now_ms?: number): string|nil, "working"|"blocked"|"done"|"error"|nil, number|nil
+---@field color fun(state?: "idle"|"working"|"blocked"|"done"|"error"): HollowColor|nil
+---@field attention_style fun(level?: HollowNotifyLevel): HollowUiNodeStyle
+---@field workspace_badge fun(workspace: HollowMuxWorkspace): string|nil, "working"|"blocked"|"done"|"error"|nil, number|nil
+---@field workspace_attention_level fun(workspace: HollowMuxWorkspace): "warn"|"error"|nil
+---@field workspace_needs_attention fun(workspace: HollowMuxWorkspace): boolean
+
+---@class HollowUiKit
+---@field theme fun(kind: string, overrides?: HollowUiTheme, decorate?: fun(theme: HollowUiTheme)): HollowUiTheme
+---@field overlay_chrome fun(theme: HollowUiTheme, border?: HollowColor, border_size?: integer): HollowUiChrome|nil
+---@field bar_palette fun(): HollowUiTheme
+---@field workspace_color fun(name: string): HollowUiWorkspaceColor
+---@field icons table<string, string>
+---@field cell_size fun(ctx?: HollowUiLayoutContext): { width: number, height: number }
+---@field rich_height fun(children: HollowUiChild[], ctx?: HollowUiLayoutContext): number
+---@field program_status HollowUiKitProgramStatus
+---@field workspace_menu fun(event: HollowUiBarNodePayload, switch?: fun())
+---@field stylesheet HollowUiKitStylesheet
+---@field hover fun(style: HollowUiNodeStyle, hovered_id?: string): HollowUiNodeStyle
+---@field highlight fun(nodes: HollowUiRenderableNode[]|nil, query: string, match_style: HollowUiNodeStyle): HollowUiRenderableNode[]
+---@field match fun(query: string, searchable: string, fuzzy?: boolean): boolean, number|nil
+---@field match_style fun(theme: HollowUiTheme): HollowUiNodeStyle
+---@field printable_char fun(key: string, mods?: string): string|nil
+---@field tooltip fun<T>(node: T, options: HollowUiKitTooltipOptions, label: string|fun(): string, action?: string|fun(): string): T
+
 ---@class HollowUi
 ---@field leader_preview HollowLeaderPreviewNamespace Passive, delayed leader-key hints
 ---@field pane HollowUiPaneNamespace GUI-only native split/floating panes backed by Clay surfaces.
 ---@field layout HollowUiLayout Clay-backed surface engine behind overlays and Lua panes.
 ---@field components HollowUiComponents Clay node constructors and components for overlays and Lua panes.
 ---@field styles HollowUiStylePresets Shared presets; do not mutate. Clone with ui.style before modifying.
+---@field kit HollowUiKit
+---@field activity? HollowUiActivityNamespace Present when the Activity Center plugin is loaded.
 local ui = {}
+
+---@param name string
+---@return HollowUiWorkspaceColor
+function ui.workspace_color(name) end
 
 --- Open a flat menu, unless an exclusive modal already owns input.
 ---@param opts HollowUiMenuOptions
@@ -3309,8 +3454,6 @@ ui.command_line = command_line
 ui.find = find
 ui.lua_repl = lua_repl
 ui.mux_navigator = mux_navigator
----@type HollowUiActivityNamespace
-ui.activity = {}
 ui.select = select
 ui.confirm = confirm
 ui.workspace = workspace
@@ -3546,10 +3689,24 @@ function fs.mkdir_p(path) end
 ---@class HollowPluginsNamespace
 local plugins = {}
 
----@param config { plugins?: (string|{[1]: string, opts?: table})[] }|nil
+---@class HollowBundledPluginConfig
+---@field enabled? boolean Whether the bundled plugin is enabled. Omitted means enabled.
+---@field opts? table Options passed to the bundled plugin's setup(opts).
+
+---@class HollowPluginInfo
+---@field id string Plugin identifier.
+---@field source "bundled"|"git"|"local"
+---@field enabled boolean Whether the plugin is configured as enabled.
+---@field status "loaded"|"disabled"|"error"|"missing"
+---@field error? string Error message when loading failed.
+
+---@param config { plugins?: (string|{[1]: string, opts?: table})[], bundled?: table<string, HollowBundledPluginConfig> }|nil
 function plugins.setup(config) end
 
 function plugins.sync() end
+
+---@return HollowPluginInfo[]
+function plugins.list() end
 
 ---@class HollowPlatformInfo
 ---@field os string
@@ -3688,6 +3845,9 @@ function plugins.sync() end
 ---@class HollowClipboardNamespace
 ---@field write fun(text:string):boolean Queue a clipboard write; false if unavailable or rejected. Embedded NUL is unsupported.
 
+---@class HollowTimeNamespace
+---@field now_ms fun(): integer
+
 ---@class HollowResumeConfig
 ---@field enabled? boolean Collect and resume reports; defaults to true on persistent POSIX sessions
 ---@field defaults? boolean Use built-in trust rules; defaults to true
@@ -3727,6 +3887,7 @@ function plugins.sync() end
 ---@field host HollowHostNamespace
 ---@field plugins HollowPluginsNamespace
 ---@field platform HollowPlatformInfo
+---@field time HollowTimeNamespace
 ---@field on_gui_ready fun(handler: fun())
 ---@field on_file_drop fun(handler: HollowFileDropHandler|nil)
 ---@field log fun(...: any)

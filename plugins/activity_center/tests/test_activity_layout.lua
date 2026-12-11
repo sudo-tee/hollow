@@ -4,7 +4,7 @@ local harness = require("tests.harness")
 describe("Clay activity", function()
   local env, hollow, ui, entries, running, dismissed
   before_each(function()
-    env = harness.boot()
+    env = harness.boot_activity_center()
     hollow, ui = env.hollow, env.hollow.ui
     entries, running, dismissed = {}, {}, {}
     hollow.activity.list = function()
@@ -143,7 +143,7 @@ describe("Clay activity", function()
     assert.equals("Activity", find(":dialog").label)
     assert.equals(handle, ui.activity.open())
     assert.equals(1, ui.overlay.depth())
-    ui.close_overlay_widget(require("hollow.state").get().ui.overlay_stack[1])
+    ui.close_overlay_widget(env.state.get().ui.overlay_stack[1])
     ui.activity.open()
     assert.is_not_nil(find(":activity:viewport"))
   end)
@@ -227,7 +227,7 @@ describe("Clay activity", function()
     ui._layout_measure(ui._layout_surface_id, viewport.id, 400, 3 * 25)
     viewport = find(":activity:viewport")
     assert.is_not_nil(viewport.scrollbar_id)
-    local widget = require("hollow.state").get().ui.overlay_stack[1]
+    local widget = env.state.get().ui.overlay_stack[1]
     widget.on_event("overlay:scrollbar", { id = viewport.scrollbar_id, ratio = 1 })
     assert.is_not_nil(find(":activity:item:1000"))
     assert.is_true(#tree() <= 512)

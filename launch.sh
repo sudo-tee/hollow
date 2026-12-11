@@ -42,7 +42,8 @@ for arg in "$@"; do
   --app-arg=*) FORWARD_ARGS+=("${arg#--app-arg=}") ;;
   --help | -h)
     echo "Usage: $0 [--no-build] [--build-only] [--install] [--debug] [--dev] [--pdb] [--target=TARGET] [--safe-render] [--no-swapchain-glyphs] [--no-multi-pane-cache] [--list-fonts] [--match-font QUERY] [--json] [--app-arg=ARG]"
-    echo "Lua dev loop: after one build, Lua files under src/lua/ are loaded from disk when present, so you can use --no-build for Lua-only changes."
+    echo "Lua dev loop: after one build, edits to existing core and bundled plugin Lua files load from disk."
+    echo "Rebuild when adding or removing a Lua module."
     echo "ReleaseFast omits debug information by default. Use --pdb to retain symbols for profiling or crash reports."
     echo "--dev builds app code in Debug with ReleaseFast C dependencies, and only the app executables (no CLI/agent bundles) unless --install is set."
     echo "Windows targets run from zig-out/bin by default. --install copies them to C:\\Applications\\Hollow and runs from there unless --build-only is set."
@@ -102,7 +103,7 @@ if [[ $BUILD -eq 1 ]]; then
   zig build "${BUILD_ARGS[@]}"
   mkdir -p "$SCRIPT_DIR/zig-out"
   # The binary embeds this module list; dev.sh rebuilds when it changes.
-  find "$SCRIPT_DIR/src/lua/hollow" -type f -name '*.lua' -printf '%P\n' | LC_ALL=C sort >"$SCRIPT_DIR/zig-out/.lua-modules"
+  "$SCRIPT_DIR/scripts/lua-modules.sh" >"$SCRIPT_DIR/zig-out/.lua-modules"
   if [[ $DEV -eq 1 ]]; then
     printf '%s dev\n' "$TARGET" > "$SCRIPT_DIR/zig-out/.launch-build-mode"
   else

@@ -249,7 +249,6 @@ hollow.keymap.default("<C-S-Tab>", "prev_tab")
 hollow.keymap.default("<S-A-Right>", "next_tab")
 hollow.keymap.default("<S-A-Left>", "prev_tab")
 hollow.keymap.default("<C-S-n>", "new_workspace")
-hollow.keymap.default("<C-S-p>", "workspace_switcher")
 hollow.keymap.default("<C-S-r>", "rename_workspace")
 hollow.keymap.default("<C-S-q>", "close_workspace")
 hollow.keymap.default("<C-S-PageUp>", "next_workspace")
@@ -322,9 +321,6 @@ hollow.keymap.default(
   "toggle_pane_minimized",
   { desc = "minimize or restore floating pane" }
 )
-hollow.keymap.default("<leader>a", "activity_center", { desc = "activity center" })
-hollow.keymap.default("<C-S-.>", "activity_center", { desc = "activity center" })
-hollow.keymap.default("<leader>h", "notification_history", { desc = "notification history" })
 
 -- Load local plugin for demo purposes
 -- hollow.plugins.setup({

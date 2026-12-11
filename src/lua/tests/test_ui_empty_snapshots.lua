@@ -4,7 +4,7 @@ local json = require("dkjson")
 
 describe("empty state snapshots", function()
   it("preserves empty select, mux, and activity views", function()
-    local hollow = harness.boot().hollow
+    local hollow = harness.boot_activity_center().hollow
     local ui = hollow.ui
     local stack = require("hollow.state").get().ui.overlay_stack
     local ctx = { width = 800, height = 600, cell_w = 8, cell_h = 19 }

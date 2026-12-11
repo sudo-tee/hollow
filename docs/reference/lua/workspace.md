@@ -6,6 +6,11 @@ The workspace switcher is a high-level widget built on
 It merges currently open workspaces, recently used ones, and
 configured discovery sources.
 
+The `workspace_switcher` bundled plugin is enabled by default.
+`hollow.ui.workspace.configure(opts)` still works from `init.lua`.
+You can also pass the same options as `bundled.workspace_switcher.opts` in
+[`hollow.plugins.setup`](plugins.md); those options apply after legacy calls.
+
 For the conceptual model see
 [Panes, tabs, workspaces → Workspaces](../../panes-tabs-workspaces.md#workspaces).
 For the LuaLS schema see
@@ -27,6 +32,26 @@ hollow.ui.workspace.rename(workspace?, opts?)     -- rename
 hollow.ui.workspace.close(workspace?)            -- close
 hollow.ui.workspace.open(opts)                   -- open an ad hoc item
 ```
+
+## Disabling or replacing the switcher
+
+```lua
+hollow.plugins.setup({
+  bundled = { workspace_switcher = { enabled = false } },
+})
+```
+
+With the plugin disabled, `<C-S-p>` and `workspace_switcher` open a basic picker
+over open workspaces.
+`create_workspace`, `rename_workspace`, and `close_workspace` still work.
+The plugin's discovery and `hollow.ui.workspace` UI helpers are unavailable.
+Legacy helper calls such as `topbar_button()` then return `nil` and log once.
+Persistent-session operations such as
+[`hollow.term.restore_sessions`](term.md#remembered-sessions) remain available.
+
+A replacement can register the same action names to keep existing bindings.
+To support the `hollow.ui.workspace` compatibility API as well, install a
+`HollowUiWorkspaceProvider` with `hollow.ui.workspace.register(provider)`.
 
 ## Workspace item shape
 

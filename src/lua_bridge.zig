@@ -48,6 +48,7 @@ extern fn luaL_ref(*State, c_int) callconv(.c) c_int;
 extern fn lua_rawgeti(*State, c_int, c_int) callconv(.c) void;
 extern fn luaL_unref(*State, c_int, c_int) callconv(.c) void;
 extern fn luaL_error(*State, [*:0]const u8, ...) callconv(.c) c_int;
+extern fn lua_error(*State) callconv(.c) c_int;
 
 pub const State = opaque {};
 
@@ -103,6 +104,7 @@ pub const Api = struct {
 const LuaModule = struct {
     name: []const u8,
     source: [:0]const u8,
+    project_path: ?[]const u8 = null,
 };
 
 const RuntimeLuaSources = struct {
@@ -117,9 +119,7 @@ const RuntimeLuaSources = struct {
     }
 };
 
-// Generated from the files under src/lua/hollow by build.zig, so new modules need
-// no registration. `hollow/a/b.lua` becomes `hollow.a.b`; `hollow/a/init.lua` is
-// registered as both `hollow.a` and `hollow.a.init`.
+// Generated from src/lua/hollow and plugins by build.zig.
 const embedded_lua_modules = blk: {
     @setEvalBranchQuota(100_000);
     const paths = @import("build_options").lua_modules;
@@ -132,15 +132,234 @@ const embedded_lua_modules = blk: {
             modules = modules ++ [_]LuaModule{.{ .name = name[0 .. name.len - ".init".len], .source = source }};
         }
     }
+    for (@import("build_options").bundled_plugin_modules, 0..) |path, i| {
+        modules = modules ++ [_]LuaModule{.{
+            .name = luaModuleName(path),
+            .source = @import("bundled_plugins").sources[i],
+            .project_path = path,
+        }};
+    }
     break :blk modules;
 };
 
 fn luaModuleName(comptime path: []const u8) []const u8 {
-    const stem = path["lua/".len .. path.len - ".lua".len];
-    var name: [stem.len]u8 = stem[0..stem.len].*;
-    std.mem.replaceScalar(u8, &name, '/', '.');
-    const final = name;
-    return &final;
+    return comptime blk: {
+        if (std.mem.startsWith(u8, path, "plugins/")) {
+            const rest = path["plugins/".len..];
+            const slash = std.mem.indexOfScalar(u8, rest, '/') orelse unreachable;
+            const id = rest[0..slash];
+            if (std.mem.startsWith(u8, rest[slash + 1 ..], "hollow_plugin/")) {
+                const file = rest[slash + 1 + "hollow_plugin/".len .. rest.len - ".lua".len];
+                break :blk std.fmt.comptimePrint("hollow.bundled.{s}.__autoload.{s}", .{ id, file });
+            }
+            if (!std.mem.startsWith(u8, rest[slash + 1 ..], "lua/")) unreachable;
+            const raw_stem = rest[slash + 1 + "lua/".len .. rest.len - ".lua".len];
+            const stem = if (std.mem.endsWith(u8, raw_stem, "/init"))
+                raw_stem[0 .. raw_stem.len - "/init".len]
+            else if (std.mem.eql(u8, raw_stem, "init"))
+                ""
+            else
+                raw_stem;
+            const dotted_stem = dots: {
+                const stem_len = stem.len;
+                var value: [stem_len]u8 = undefined;
+                @memcpy(&value, stem);
+                std.mem.replaceScalar(u8, &value, '/', '.');
+                break :dots value;
+            };
+            break :blk std.fmt.comptimePrint("hollow.bundled.{s}.{s}", .{ id, dotted_stem[0..] });
+        }
+        const stem = path["lua/".len .. path.len - ".lua".len];
+        var name: [stem.len]u8 = stem[0..stem.len].*;
+        std.mem.replaceScalar(u8, &name, '/', '.');
+        break :blk std.fmt.comptimePrint("{s}", .{name});
+    };
+}
+
+fn bundledEntrypointId(comptime path: []const u8) ?[]const u8 {
+    return comptime blk: {
+        if (!std.mem.startsWith(u8, path, "plugins/")) break :blk null;
+        const rest = path["plugins/".len..];
+        const slash = std.mem.indexOfScalar(u8, rest, '/') orelse break :blk null;
+        const id = rest[0..slash];
+        if (std.mem.eql(u8, rest[slash + 1 ..], std.fmt.comptimePrint("lua/{s}/init.lua", .{id}))) break :blk id;
+        break :blk null;
+    };
+}
+
+fn isBundledAutoload(comptime id: []const u8, comptime path: []const u8) bool {
+    return comptime blk: {
+        const prefix = std.fmt.comptimePrint("plugins/{s}/hollow_plugin/", .{id});
+        if (!std.mem.startsWith(u8, path, prefix) or !std.mem.endsWith(u8, path, ".lua")) break :blk false;
+        break :blk std.mem.indexOfScalar(u8, path[prefix.len..], '/') == null;
+    };
+}
+
+test "bundled plugin modules use reserved names without entrypoint aliases" {
+    try std.testing.expectEqualStrings(
+        "hollow.bundled.activity_center.activity_center",
+        luaModuleName("plugins/activity_center/lua/activity_center/init.lua"),
+    );
+    try std.testing.expectEqualStrings(
+        "hollow.bundled.sample.lib.deep",
+        luaModuleName("plugins/sample/lua/lib/deep.lua"),
+    );
+    try std.testing.expectEqualStrings("sample", bundledEntrypointId("plugins/sample/lua/sample/init.lua").?);
+    try std.testing.expect(isBundledAutoload("sample", "plugins/sample/hollow_plugin/start.lua"));
+    try std.testing.expect(!isBundledAutoload("sample", "plugins/sample/hollow_plugin/nested/start.lua"));
+}
+
+test "bundled manifest exposes modules with disk and embedded sources" {
+    const allocator = std.testing.allocator;
+    var cfg = config.Config.init(allocator);
+    defer cfg.deinit();
+    var runtime = try Runtime.initForTests(allocator, &cfg);
+    defer runtime.deinit();
+    // Exercise the embedded fallback even in a source checkout.
+    if (runtime.lua_sources) |*sources| sources.deinit(allocator);
+    runtime.context.lua_sources = null;
+    runtime.lua_sources = null;
+    const entrypoint = "plugins/fixture/lua/fixture/init.lua";
+    try runtime.preloadLuaModule(.{
+        .name = "hollow.bundled.fixture.fixture",
+        .source = "return { value = 42 }",
+        .project_path = entrypoint,
+    });
+    try runtime.preloadLuaModule(.{
+        .name = "hollow.bundled.fixture.broken",
+        .source = "error('fixture module failed')",
+    });
+    try runtime.runString("hollow = { plugins = {} }");
+    try runtime.installBundledManifest(&.{
+        "plugins/fixture/hollow_plugin/start.lua",
+        entrypoint,
+    });
+    try runtime.runString(
+        \\local manifest = hollow.plugins._bundled
+        \\assert(#manifest == 1)
+        \\assert(manifest[1].id == 'fixture')
+        \\assert(manifest[1].autoload[1] == 'hollow.bundled.fixture.__autoload.start')
+        \\assert(require(manifest[1].module).value == 42)
+        \\local ok, err = pcall(require, "hollow.bundled.fixture.broken")
+        \\assert(not ok and err:find("fixture module failed", 1, true))
+    );
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io.get(), "plugins/fixture/lua/fixture");
+    try tmp.dir.writeFile(io.get(), .{ .sub_path = entrypoint, .data = "return { value = 43 }" });
+    const root = try tmp.dir.realPathFileAlloc(io.get(), ".", allocator);
+    defer allocator.free(root);
+    runtime.lua_sources = .{ .root_dir = try std.fs.path.join(allocator, &.{ root, "src", "lua" }) };
+    runtime.context.lua_sources = runtime.lua_sources;
+    try runtime.runString(
+        \\local module = hollow.plugins._bundled[1].module
+        \\package.loaded[module] = nil
+        \\assert(require(module).value == 43)
+    );
+}
+
+fn testPackagedLuaRuntime(allocator: std.mem.Allocator, cfg: *config.Config) !Runtime {
+    var runtime = try Runtime.initForTests(allocator, cfg);
+    errdefer runtime.deinit();
+    if (runtime.lua_sources) |*sources| sources.deinit(allocator);
+    runtime.context.lua_sources = null;
+    runtime.lua_sources = null;
+    try runtime.runEmbeddedLuaFile("core.lua", @embedFile("lua/core.lua"), "core.lua");
+    try runtime.exposeBundledPlugins();
+    return runtime;
+}
+
+test "packaged Activity Center honors bundled configuration at boot" {
+    const allocator = std.testing.allocator;
+    for ([_]bool{ true, false }) |enabled| {
+        var cfg = config.Config.init(allocator);
+        defer cfg.deinit();
+        var runtime = try testPackagedLuaRuntime(allocator, &cfg);
+        defer runtime.deinit();
+        try runtime.runString(
+            \\hollow.action.override("activity_center", function()
+            \\  activity_override_called = true
+            \\  return true
+            \\end)
+        );
+        if (!enabled) {
+            try runtime.runString("hollow.plugins.setup({ bundled = { activity_center = { enabled = false } } })");
+        }
+        try runtime.runString(
+            \\hollow.plugins._finalize()
+            \\assert(type(hollow.activity.list) == "function")
+            \\for _, plugin in ipairs(hollow.plugins.list()) do
+            \\  if plugin.id == "activity_center" then
+            \\    activity_status = plugin.status
+            \\    activity_error = plugin.error
+            \\  end
+            \\end
+        );
+        if (enabled) {
+            try runtime.runString(
+                \\assert(activity_status == "loaded", activity_error or activity_status)
+                \\assert(type(hollow.ui.activity.open) == "function")
+                \\hollow.action.activity_center()
+                \\assert(activity_override_called)
+                \\assert(hollow.keymap.get("<C-S-.>") == "activity_center")
+                \\local tools = require("hollow.ui.widgets.lua_repl.tools")
+                \\local name = "hollow.ui.activity.open"
+                \\assert(tools.hint(name, #name, _G, name):find("HollowUiActivityOptions", 1, true))
+                \\assert(type(hollow.ui.activity.open()) == "table")
+            );
+        } else {
+            try runtime.runString(
+                \\assert(activity_status == "disabled")
+                \\assert(hollow.ui.activity == nil)
+                \\assert(hollow.action.activity_center == nil)
+                \\assert(hollow.keymap.get("<C-S-.>") == nil)
+            );
+        }
+    }
+}
+
+test "packaged Workspace Switcher preserves configuration and has a disabled fallback" {
+    const allocator = std.testing.allocator;
+    for ([_]bool{ true, false }) |enabled| {
+        var cfg = config.Config.init(allocator);
+        defer cfg.deinit();
+        var runtime = try testPackagedLuaRuntime(allocator, &cfg);
+        defer runtime.deinit();
+        try runtime.runString(
+            \\hollow.ui.workspace.configure({
+            \\  known_workspaces = function() return { { name = "configured", cwd = "/tmp" } } end,
+            \\})
+        );
+        if (!enabled) {
+            try runtime.runString("hollow.plugins.setup({ bundled = { workspace_switcher = { enabled = false } } })");
+        }
+        try runtime.runString(
+            \\hollow.plugins._finalize()
+            \\for _, plugin in ipairs(hollow.plugins.list()) do
+            \\  if plugin.id == "workspace_switcher" then
+            \\    switcher = plugin
+            \\  end
+            \\end
+            \\assert(type(hollow.action.workspace_switcher) == "function")
+            \\assert(type(hollow.action.create_workspace) == "function")
+            \\assert(type(hollow.ui.activity.open) == "function")
+            \\assert(hollow.keymap.get("<C-S-p>") == "workspace_switcher")
+        );
+        if (enabled) {
+            try runtime.runString(
+                \\assert(switcher and switcher.status == "loaded", switcher and switcher.error)
+                \\assert(hollow.ui.workspace.known_workspaces()[1].name == "configured")
+            );
+        } else {
+            try runtime.runString(
+                \\assert(switcher and switcher.status == "disabled")
+                \\assert(hollow.ui.workspace.topbar_button() == nil)
+                \\hollow.action.workspace_switcher()
+                \\assert(hollow.ui.overlay.depth() == 1)
+            );
+        }
+    }
 }
 
 /// Callbacks from Lua into the App layer.
@@ -3129,6 +3348,52 @@ pub const Runtime = struct {
         }
     }
 
+    /// Install the build-time inventory after core.lua has created hollow.plugins.
+    pub fn exposeBundledPlugins(self: *Runtime) !void {
+        return self.installBundledManifest(@import("build_options").bundled_plugin_modules);
+    }
+
+    fn installBundledManifest(self: *Runtime, comptime paths: []const []const u8) !void {
+        const api = self.context.api;
+        api.get_field(self.state, LUA_GLOBALSINDEX, "hollow");
+        if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(self.state, -1)))) != .table) {
+            pop(api, self.state, 1);
+            return error.LuaRuntimeFailed;
+        }
+        api.get_field(self.state, -1, "plugins");
+        if (@as(LuaType, @fromBackingInt(@intCast(api.value_type(self.state, -1)))) != .table) {
+            pop(api, self.state, 2);
+            return error.LuaRuntimeFailed;
+        }
+        api.create_table(self.state, 0, 0);
+        var index: c_int = 1;
+        inline for (paths) |path| {
+            if (comptime bundledEntrypointId(path)) |id| {
+                api.create_table(self.state, 0, 3);
+                api.push_lstring(self.state, id.ptr, id.len);
+                api.set_field(self.state, -2, "id");
+                const module = comptime luaModuleName(path);
+                api.push_lstring(self.state, module.ptr, module.len);
+                api.set_field(self.state, -2, "module");
+                api.create_table(self.state, 0, 0);
+                var auto_index: c_int = 1;
+                inline for (paths) |auto_path| {
+                    if (comptime isBundledAutoload(id, auto_path)) {
+                        const name = comptime luaModuleName(auto_path);
+                        api.push_lstring(self.state, name.ptr, name.len);
+                        api.rawseti(self.state, -2, auto_index);
+                        auto_index += 1;
+                    }
+                }
+                api.set_field(self.state, -2, "autoload");
+                api.rawseti(self.state, -2, index);
+                index += 1;
+            }
+        }
+        api.set_field(self.state, -2, "_bundled");
+        pop(api, self.state, 2);
+    }
+
     fn preloadLuaModule(self: *Runtime, module: LuaModule) !void {
         const api = self.context.api;
 
@@ -3148,7 +3413,12 @@ pub const Runtime = struct {
         api.push_light_userdata(self.state, self.context);
         api.push_light_userdata(self.state, @ptrCast(@constCast(module.source.ptr)));
         api.push_integer(self.state, @as(isize, @intCast(module.source.len)));
-        api.push_cclosure(self.state, l_preloaded_module_loader, 4);
+        if (module.project_path) |path| {
+            api.push_lstring(self.state, path.ptr, path.len);
+        } else {
+            api.push_nil(self.state);
+        }
+        api.push_cclosure(self.state, l_preloaded_module_loader, 5);
 
         const zname = try self.allocator.dupeSentinel(u8, module.name, 0);
         defer self.allocator.free(zname);
@@ -3209,18 +3479,23 @@ fn l_preloaded_module_loader(state: *State) callconv(.c) c_int {
     var module_name_len: usize = 0;
     const module_name_ptr = api.to_lstring(state, module_name_index, &module_name_len) orelse "(unknown)";
     const module_name = module_name_ptr[0..module_name_len];
+    var project_path_len: usize = 0;
+    const project_path = if (api.to_lstring(state, luaUpvalueIndex(5), &project_path_len)) |ptr|
+        ptr[0..project_path_len]
+    else
+        null;
 
-    loadLuaModuleIntoState(module_ctx, state, .{ .name = module_name, .source = source[0..source_len :0] }) catch {
+    loadLuaModuleIntoState(module_ctx, state, .{
+        .name = module_name,
+        .source = source[0..source_len :0],
+        .project_path = project_path,
+    }) catch {
         return api.raise_error(state, "failed to load module");
     };
 
     api.push_value(state, 1);
     if (api.pcall(state, 1, 1, 0) != 0) {
-        var failed_module_name_len: usize = 0;
-        const failed_module_name_ptr = api.to_lstring(state, module_name_index, &failed_module_name_len);
-        const failed_module_name = if (failed_module_name_ptr) |ptr| ptr[0..failed_module_name_len] else "(unknown)";
-        std.log.err("lua preload error in {s}", .{failed_module_name});
-        return api.raise_error(state, "failed to run embedded module");
+        return lua_error(state);
     }
     return 1;
 }
@@ -3300,7 +3575,10 @@ fn loadLuaChunkFromSource(api: Api, state: *State, source: []const u8, chunk_nam
 fn loadLuaModuleIntoState(ctx: *BridgeContext, state: *State, module: LuaModule) !void {
     const api = ctx.api;
     if (ctx.lua_sources) |sources| {
-        const disk_path = luaModuleDiskPath(ctx.allocator, sources, module.name) catch null;
+        const disk_path = if (module.project_path) |path|
+            std.fs.path.join(ctx.allocator, &.{ std.fs.path.dirname(sources.rootParent()) orelse ".", path }) catch null
+        else
+            luaModuleDiskPath(ctx.allocator, sources, module.name) catch null;
         if (disk_path) |path| {
             defer ctx.allocator.free(path);
             if (std.Io.Dir.accessAbsolute(io.get(), path, .{})) |_| {
@@ -10356,18 +10634,21 @@ test "command state crosses runtime recreation without losing numeric pane IDs" 
     try runtime.restoreCommandStates(saved);
 }
 
-test "activity state crosses Lua reload in memory with IDs and acknowledgement intact" {
-    var cfg = config.Config.init(std.testing.allocator);
+test "activity state survives Lua reload when both bundled UI plugins are replaced" {
+    const allocator = std.testing.allocator;
+    var cfg = config.Config.init(allocator);
     defer cfg.deinit();
     var saved: std.json.Value = undefined;
     var previous_generation: u64 = 0;
     {
-        var runtime = try Runtime.init(std.testing.allocator, &cfg);
+        var runtime = try testPackagedLuaRuntime(allocator, &cfg);
         defer runtime.deinit();
         previous_generation = runtime.generation;
         try std.testing.expect(previous_generation != 0);
-        try runtime.runString(@embedFile("lua/core.lua"));
         try runtime.runString(
+            \\hollow.plugins._finalize()
+            \\assert(type(hollow.ui.activity.open) == "function")
+            \\assert(type(hollow.ui.workspace.known_workspaces()) == "table")
             \\hollow._emit_builtin_event("window:blurred", {})
             \\hollow.ui.notify.info("retained notification")
             \\hollow.ui.notify.error("dismissed error")
@@ -10375,12 +10656,54 @@ test "activity state crosses Lua reload in memory with IDs and acknowledgement i
         );
         saved = try runtime.exportActivityState();
     }
-    defer deinitJsonValue(std.testing.allocator, saved);
-    var runtime = try Runtime.init(std.testing.allocator, &cfg);
+    defer deinitJsonValue(allocator, saved);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io.get(), "workspace_switcher/lua");
+    try tmp.dir.writeFile(io.get(), .{
+        .sub_path = "workspace_switcher/lua/workspace_switcher.lua",
+        .data =
+        \\local hollow = require("hollow")
+        \\return { setup = function()
+        \\  hollow.action.register("workspace_switcher", {
+        \\    keys = { "<C-S-p>" }, run = function() return "local workspace picker" end,
+        \\  })
+        \\  hollow.action.register("activity_center", {
+        \\    keys = { "<C-S-.>" }, run = function() return "local activity viewer" end,
+        \\  })
+        \\end }
+        ,
+    });
+    const plugin_path = try tmp.dir.realPathFileAlloc(io.get(), "workspace_switcher", allocator);
+    defer allocator.free(plugin_path);
+
+    var runtime = try testPackagedLuaRuntime(allocator, &cfg);
     defer runtime.deinit();
     // Surface IDs/revisions restart in Lua, but native cache identity must not.
     try std.testing.expect(runtime.generation > previous_generation);
-    try runtime.runString(@embedFile("lua/core.lua"));
+    const api = runtime.context.api;
+    api.push_lstring(runtime.state, plugin_path.ptr, plugin_path.len);
+    api.set_field(runtime.state, LUA_GLOBALSINDEX, "test_plugin_path");
+    try runtime.runString(
+        \\hollow.keymap.set("<C-S-p>", "new_tab")
+        \\hollow.plugins.setup({
+        \\  bundled = { activity_center = { enabled = false }, workspace_switcher = { enabled = false } },
+        \\  plugins = { test_plugin_path },
+        \\})
+        \\hollow.plugins._finalize()
+        \\local statuses = {}
+        \\for _, plugin in ipairs(hollow.plugins.list()) do
+        \\  statuses[plugin.source .. "/" .. plugin.id] = plugin.status
+        \\end
+        \\assert(statuses["bundled/activity_center"] == "disabled")
+        \\assert(statuses["bundled/workspace_switcher"] == "disabled")
+        \\assert(statuses["local/workspace_switcher"] == "loaded")
+        \\assert(hollow.ui.activity == nil and hollow.ui.workspace.topbar_button() == nil)
+        \\assert(hollow.action.workspace_switcher() == "local workspace picker")
+        \\assert(hollow.action.activity_center() == "local activity viewer")
+        \\assert(hollow.keymap.get("<C-S-p>") == "new_tab")
+        \\assert(hollow.keymap.get("<C-S-.>") == "activity_center")
+    );
     try runtime.restoreActivityState(saved);
     try runtime.runString(
         \\local entries = hollow.activity.list({view = "history"})

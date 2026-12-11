@@ -1,16 +1,14 @@
-local color = require("hollow.color")
-local icons = require("hollow.ui.icons")
-local list_row = require("hollow.ui.recipes.list_row")
-local program_status = require("hollow.program_status")
-local props = require("hollow.ui.components.props")
-local rich = require("hollow.ui.components.rich")
-local shared = require("hollow.ui.shared")
-local styles = require("hollow.ui.recipes.activity")
-local util = require("hollow.util")
-local hollow = _G.hollow
+local hollow = require("hollow")
 local ui = hollow.ui
+local kit = ui.kit
+local color = hollow.color
+local icons = kit.icons
+local list_row = kit.stylesheet.list_row
+local program_status = kit.program_status
+local styles = require("hollow.bundled.activity_center.activity_center.styles")
+local util = hollow.util
 
-ui.activity = {}
+local M = {}
 local active
 
 local DEFAULT_WIDTH = 100
@@ -20,7 +18,7 @@ local LEVEL_RANK = { info = 1, success = 1, warn = 2, error = 3 }
 local SECTIONS = { tasks = "Tasks", commands = "Commands", today = "Today", earlier = "Earlier" }
 
 local function now_ms()
-  return util.host_now_ms(require("hollow.state").get().host_api)
+  return hollow.time.now_ms()
 end
 
 local function seconds_since(timestamp)
@@ -150,17 +148,17 @@ end
 
 ---@param opts? HollowUiActivityOptions
 ---@return HollowUiModalHandle | nil
-function ui.activity.open(opts)
+function M.open(opts)
   if active then
     return active
   end
   opts = opts or {}
   local view = opts.view or "inbox"
   assert(view == "inbox" or view == "history", "activity view must be inbox or history")
-  local theme = shared.widget_theme("select", opts.theme)
+  local theme = kit.theme("select", opts.theme)
   local chrome = opts.chrome
   if chrome == nil then
-    chrome = shared.theme_overlay_chrome(theme)
+    chrome = kit.overlay_chrome(theme)
   end
   local backdrop = opts.backdrop
   if backdrop == nil then
@@ -215,7 +213,7 @@ function ui.activity.open(opts)
       for _, entry in ipairs(items) do
         local text =
           util.words(row_label(entry), title(entry), entry.message, location(entry), entry.state)
-        if filter.value == "" or shared.select_item_matches(filter.value, text, fuzzy) then
+        if filter.value == "" or kit.match(filter.value, text, fuzzy) then
           matches[#matches + 1] = entry
         end
       end
@@ -524,7 +522,6 @@ function ui.activity.open(opts)
       pill_width = pill_width,
       time_width = time_width,
       stale = theme.stale or color.darken_hex_color(theme.muted, 0.35, theme.muted),
-      color_fn = require("hollow.ui.workspace.source").switcher_state().workspace_color_fn,
     }
   end
 
@@ -542,7 +539,7 @@ function ui.activity.open(opts)
   local function render_workspace_pill(entry, workspace, columns)
     return ui.when(columns.pill_width > 0, function()
       return ui.when(workspace ~= "", function()
-        local colors = shared.workspace_colors(entry.workspace, columns.color_fn)
+        local colors = ui.workspace_color(entry.workspace)
         return {
           ui.text(workspace, ui.style(styles(theme).pill, { fg = colors.fg, bg = colors.bg })),
           ui.text(string.rep(" ", columns.pill_width - util.display_width(workspace))),
@@ -606,7 +603,7 @@ function ui.activity.open(opts)
 
   local function render_layout(render_theme, state, ctx)
     local c = ui.components
-    local cell_h = props.cell_h(ctx)
+    local cell_h = ui.kit.cell_size(ctx).height
     local function line(prefix, nodes)
       return c.rich({ prefix = prefix, width = "grow", height = cell_h, scroll_x = true, nodes })
     end
@@ -668,7 +665,7 @@ function ui.activity.open(opts)
         or entry_nodes(entry, row_state, columns)
     end
     local row_height = rows[1]
-        and rich.height(
+        and kit.rich_height(
           row_nodes(rows[1], { selected = false, hovered = false, fg = theme.fg }),
           ctx
         )
@@ -716,7 +713,7 @@ function ui.activity.open(opts)
     if searching then
       filter_node = c.row({
         c.text("/ ", styles(theme).label),
-        require("hollow.ui.components.input")({
+        c.input({
           behavior = filter,
           theme = theme,
           boxed = false,
@@ -857,7 +854,7 @@ function ui.activity.open(opts)
         if searching then
           return search_keys(key, mods)
         end
-        if shared.printable_char_for_key(key, mods) == "/" then
+        if kit.printable_char(key, mods) == "/" then
           searching = true
           return true
         end
@@ -878,4 +875,4 @@ function ui.activity.open(opts)
   return modal
 end
 
-return ui.activity
+return M

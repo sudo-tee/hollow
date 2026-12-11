@@ -6,6 +6,12 @@ their own lifecycle. Running work never contributes to the unread count.
 
 ## Using the Activity Center
 
+The Activity Center is a bundled plugin enabled by default.
+Set `bundled = { activity_center = { enabled = false } }` in
+[`hollow.plugins.setup`](plugins.md) to remove its modal, bell, and default keys.
+Toasts, sounds, program-status badges, `hollow.activity`, and
+`hollow-cli get activities` remain available.
+
 - Click the always-visible topbar bell or press `<leader>a` to open Inbox.
 - Press `<leader>h` to open History directly.
 - Inside the widget: `Tab` switches Inbox/History, `/` searches, `j`/`k` or arrows
@@ -96,6 +102,7 @@ hollow.activity.list({ view = "history" }) -- all retained entries, including pe
 hollow.activity.list({ view = "running", pane_id = 42 }) -- filtered live work
 hollow.activity.list({ workspace = "main", activity_kind = "program", level = "error" })
 hollow.activity.running()                 -- live reported tasks and shell commands
+hollow.activity.classify(pane)             -- "task", "command", "ignore", or nil
 hollow.activity.summary()                 -- { count, level? }; excludes running
 hollow.activity.dismiss(entry.id)          -- true if acknowledgement changed
 hollow.activity.dismiss_all()
@@ -122,16 +129,21 @@ can distinguish them without interpreting IDs or command names. `category` is
 `"task"` or `"command"`; a rule-classified shell task keeps `source = "shell_command"`.
 Collapsing a widget category does not remove its entries from API or CLI Running
 snapshots; ignore rules do.
+`classify(pane)` applies these rules to a running shell fallback.
+It returns `nil` when there is no eligible shell command, including when
+program-status data supersedes it.
 
 `list` accepts exact-match `pane_id`, `workspace`, `activity_kind`, and `level`
 filters combined with AND. `view = "running"` queries the same live snapshot as
 `running()`. The native [activity CLI](../cli/activities.md) uses this same API;
 neither Lua nor CLI listing acknowledges entries.
 
-`ui.activity.open()` accepts `view`, `width`, `height`, `max_height`, `theme`,
-`chrome`, and `backdrop`. It returns a modal handle, or `nil` when another modal
-is already open. The existing `attention_navigator` action and mux attention
-filter remain available for pane-oriented navigation.
+When the plugin is loaded, `ui.activity.open()` accepts `view`, `width`,
+`height`, `max_height`, `theme`, `chrome`, and `backdrop`.
+It returns a modal handle, or `nil` when another modal is already open.
+To open it from startup configuration, use a `config:ready` handler.
+The `attention_navigator` action and mux attention filter remain available for
+pane-oriented navigation.
 
 ## Lifecycle
 

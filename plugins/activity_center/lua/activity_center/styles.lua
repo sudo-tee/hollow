@@ -1,6 +1,6 @@
-local common = require("hollow.ui.recipes.common")
-local list_row = require("hollow.ui.recipes.list_row")
-local sheet = require("hollow.ui.style.sheet")
+local sheet = require("hollow").ui.kit.stylesheet
+local common = sheet.common
+local list_row = sheet.list_row
 
 local PILL_PADDING = { left = 8, right = 8, top = 3, bottom = 3 }
 local selected_fg = { fg = "selection_fg" }

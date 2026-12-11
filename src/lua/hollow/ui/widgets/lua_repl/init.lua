@@ -14,6 +14,7 @@ local transcript = require("hollow.ui.widgets.lua_repl.transcript")
 local view = require("hollow.ui.widgets.lua_repl.view")
 local console = {}
 ui.lua_repl = console
+console.register_signature = require("hollow.ui.widgets.lua_repl.tools").register_signature
 
 local active, docked
 -- True while dispatching a key from the docked pane rather than the modal.

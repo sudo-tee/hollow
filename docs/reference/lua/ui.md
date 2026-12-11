@@ -5,7 +5,9 @@ The same widget model powers the top bar, the bottom bar, sidebars,
 overlays (modals, prompts, pickers, notifications), and Lua pane content.
 
 The [Activity Center](activity.md) combines an inbox, session history, and running
-programs. `hollow.ui.activity.open({ view = "inbox" | "history" })` opens it.
+programs.
+When its bundled plugin is enabled, use `hollow.ui.activity.open` to open it
+with `view = "inbox"` or `view = "history"`.
 
 The [Find bar](../../find.md) searches the current terminal pane independently
 of copy mode: `hollow.ui.find.open({ query = "error.log", width = 60 })`.
@@ -422,6 +424,36 @@ These buttons and `new_tab` show their built-in labels on hover by default.
 Set `tooltip = false` to disable a button’s tooltip or `tooltip = "Custom label"` to customize it.
 Tooltips show the current shortcut when available unless `tooltip_shortcut = false`.
 See [Custom UI](../../custom-ui.md#top-bar) for an example.
+
+### Plugin contributions
+
+Plugins can add a button to the shipped bar without replacing the widget:
+
+```lua
+local hollow = require("hollow")
+local ui = hollow.ui
+
+ui.topbar.register("right", "example.new_tab", function(ctx)
+  if not ctx.term.pane then
+    return
+  end
+  return ui.button({
+    id = "example.new_tab",
+    text = "New tab",
+    on_click = function() hollow.action.new_tab() end,
+  })
+end)
+```
+
+The `"right"` callback receives [`HollowWidgetCtx`](#widget-context).
+The `"workspace_menu"` callback receives the active workspace and an optional
+custom switch callback, and returns an array of [menu items](#menus).
+Either callback can return `nil` or `false` to contribute nothing.
+
+Contributions run in registration order within each slot.
+Registering the same ID in a slot replaces its callback in place.
+`ui.topbar.unregister(slot, id)` returns whether it found and removed the ID.
+Fully custom bars control their own rendering.
 
 ## Bottom bar
 
@@ -959,6 +991,43 @@ runs.  Each button's `style` can be `"default"`, `"primary"`, or
 
 ### `hollow.ui.select`
 
+The picker supports grouped results, callable live sources, and actions for the
+currently selected row. For example:
+
+```lua
+local items = {
+  { id = "api", name = "API", team = "Backend" },
+  { id = "web", name = "Web", team = "Frontend" },
+}
+
+hollow.ui.select.open({
+  prompt = "Projects",
+  items = function() return items end,
+  label = function(item) return item.name end,
+  group_by = function(item) return item.team end,
+  group_label = function(team) return team end,
+  group_item = function(team) return { id = "team:" .. team, team = team } end,
+  actions = {
+    { name = "choose", desc = "Choose", fn = function(item) hollow.log(item.id) end },
+    {
+      name = "inspect",
+      desc = "Inspect project",
+      scope = "row",
+      when = function(item) return item and item.name ~= nil end,
+      key = "<C-i>",
+      fn = function(item) hollow.log(item.name, item.team) end,
+    },
+  },
+})
+```
+
+`items` can be a list or a function returning a list. Callable sources are
+re-read on each render and make the modal layout live by default; `layout_live`
+can explicitly enable or disable that behavior. With live layout disabled, use
+`layout_events` or `layout_refresh_after` to refresh the native snapshot when
+needed. Keep providers fast and nonblocking. Stable `id` values let grouped live
+lists preserve selection when headings appear or collapse.
+
 ```lua
 hollow.ui.select.open({
   items = { ... },
@@ -1041,6 +1110,50 @@ Grouped live providers preserve selection by item `id` when available.
 ## Workspace switcher
 
 See [`hollow.ui.workspace`](workspace.md).
+
+## Plugin UI kit
+
+`hollow.ui.kit` is a small set of pre-1.0 helpers for plugin UI.
+These helpers are subject to change before 1.0.
+
+| Helper | Use |
+| --- | --- |
+| `kit.theme(kind, overrides?, decorate?)` | Resolve a live widget palette. |
+| `kit.overlay_chrome(theme, border?, border_size?)` | Derive overlay chrome. |
+| `kit.bar_palette()` | Read the current bar palette. |
+| `kit.workspace_color(name)` | Same as `hollow.ui.workspace_color(name)`. |
+| `kit.icons` | Read named icon glyphs. |
+| `kit.cell_size(ctx?)` | Read UI cell `{ width, height }` in pixels. |
+| `kit.rich_height(children, ctx?)` | Measure a rich text row in pixels. |
+| `kit.program_status.badge(...)` | Read the label, state, and deadline. |
+| `kit.program_status.color(state?)` | Read the state color. |
+| `kit.program_status.attention_style(level?)` | Style an attention label. |
+| `kit.stylesheet.define(name, slots)` | Define a callable stylesheet. |
+| `kit.stylesheet.merge(...)` | Merge style layers into a new table. |
+| `kit.stylesheet.common`, `kit.stylesheet.list_row` | Read shared presets. |
+| `kit.hover(style, hovered_id?)` | Apply the hover layer for a matching ID. |
+| `kit.highlight(nodes, query, match_style)` | Style matching text in nodes. |
+| `kit.match(query, searchable, fuzzy?)` | Return a match boolean and score. |
+| `kit.match_style(theme)` | Resolve the picker’s match highlight style. |
+| `kit.printable_char(key, mods?)` | Get the text produced by a key, if any. |
+| `kit.tooltip(node, options, label, action?)` | Add a tooltip to a clickable bar node. |
+| `kit.workspace_menu(event, switch?)` | Open the workspace context menu. |
+
+Treat shared palettes, icons, and presets as read-only.
+`kit.program_status.badge(panes?, now_ms?)` reads badge state from pane snapshots.
+The deadline is the next time to advance the working animation, when applicable.
+`workspace_badge`, `workspace_needs_attention`, and `workspace_attention_level`
+take a workspace snapshot with tabs and panes instead.
+When `hovered_id` is omitted, `kit.hover` uses the current top-bar hover target.
+Use the public namespaces on `require("hollow")` when writing plugins.
+`hollow.ui.workspace_color(name)` returns a color pair for that name under the
+current theme, with an accent when available.
+Existing `hollow.ui.workspace.configure({ workspace_color_fn = ... })` calls
+still customize these colors.
+
+Plugins can add Lua REPL hints for their exported functions with
+`hollow.ui.lua_repl.register_signature(fn, "fun(...)")`.
+Hints follow the function even when it is referenced by an alias.
 
 ## Widget context
 

@@ -9,6 +9,7 @@ local hollow = {
   term = {},
   events = {},
   async = {},
+  time = {},
   ui = {},
   route = {},
   htp = {},
@@ -44,6 +45,11 @@ local workspace = require("hollow.workspace")
 
 hollow.tbl = tbl
 hollow.util = util
+hollow.color = require("hollow.color")
+function hollow.time.now_ms()
+  return util.host_now_ms(host_api)
+end
+
 hollow.shape = require("hollow.shape")
 hollow.async = async
 hollow.host = require("hollow.host")
@@ -81,6 +87,7 @@ keymap.setup(hollow, host_api, state)
 hollow.route = route.setup(hollow, host_api)
 state.config.values.load_default_keymaps = true
 local events_runtime = events.setup(hollow, state, term_helpers)
+hollow.events.on("config:ready", require("hollow.ui.workspace.api").ready)
 hollow.events.on("term:context_menu", function(event)
   require("hollow.ui.widgets.terminal_menu").open(hollow, host_api, event)
 end)

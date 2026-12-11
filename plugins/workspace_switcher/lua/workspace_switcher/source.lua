@@ -1,12 +1,16 @@
-local program_status = require("hollow.program_status")
-local state = require("hollow.state").get()
-local util = require("hollow.util")
-local compat = require("hollow.ui.workspace.compat")
-local git = require("hollow.ui.workspace.git")
-local hosts = require("hollow.workspace.hosts")
-
 ---@type Hollow
-local hollow = _G.hollow
+local hollow = require("hollow")
+local program_status = hollow.ui.kit.program_status
+local util = hollow.util
+local discovery = hollow.workspace.discovery
+local descriptors, git, hosts = discovery.descriptors, discovery.git, discovery.hosts
+local switcher = {
+  cache_ttl_ms = 5000,
+  cache_loaded_at_ms = 0,
+  last_opened = {},
+  remembered_cwds = {},
+  listeners_registered = false,
+}
 ---@type HollowUi
 local ui = hollow.ui
 
@@ -18,8 +22,14 @@ local HOST_PAGE_SIZE = 256
 local HOST_ENTRY_LIMIT = 4096
 local HOST_STAT_CONCURRENCY = 4
 
+local observed_hosts_revision = hosts.revision()
 local function switcher_state()
-  return state.ui.workspace_switcher
+  local revision = hosts.revision()
+  if revision ~= observed_hosts_revision then
+    switcher.host_scan_revision = (switcher.host_scan_revision or 0) + revision - observed_hosts_revision
+    observed_hosts_revision = revision
+  end
+  return switcher
 end
 
 local function trim_string(value)
@@ -149,20 +159,20 @@ local function configured_sources()
   local sources = {}
   for _, value in ipairs(raw) do
     if type(value) == "table" then
-      local source, err = compat.source(value)
+      local source, err = descriptors.source(value)
       if source then
         if type(source.host) == "table" and source.host.type == "ssh" then
           source._ssh_spec = source.host
           source._host_deferred = true
         end
         sources[#sources + 1] = source
-      else compat.warn_invalid(value, err) end
+      else descriptors.warn_invalid(value, err) end
     end
   end
   if switcher.known_workspaces == nil and #normalized_list(switcher.project_roots) > 0 then
-    local raw_source = compat.project_roots(switcher.project_roots)
-    local source, err = compat.source(raw_source)
-    if source then sources[#sources + 1] = source else compat.warn_invalid(raw_source, err) end
+    local raw_source = descriptors.project_roots(switcher.project_roots)
+    local source, err = descriptors.source(raw_source)
+    if source then sources[#sources + 1] = source else descriptors.warn_invalid(raw_source, err) end
   end
   return hosts.prepare(sources)
 end
@@ -273,12 +283,8 @@ local function start_host_scan(sources, signature)
       and host_signature(configured_sources()) == signature
   end
   local function defer(fn)
-    local api = state.host_api
-    if type(api) == "table" and type(api.defer) == "function" then
-      local ok = pcall(api.defer, fn)
-      if ok then return end
-    end
-    fn()
+    local ok = pcall(hollow.defer, fn)
+    if not ok then fn() end
   end
   local function observe(promise, resolve, reject)
     if type(promise) == "table" then switcher_state().host_scan_active[promise] = true end
@@ -297,7 +303,7 @@ local function start_host_scan(sources, signature)
     if not scan then
       local s = switcher_state()
       s.host_scan_cache = { generation = generation, signature = signature,
-        loaded_at = util.host_now_ms(state.host_api), items = combined }
+        loaded_at = hollow.time.now_ms(), items = combined }
       s.host_scan_pending = nil
       s.host_scan_revision = (s.host_scan_revision or 0) + 1
       hollow.events.emit("workspace:items_changed", { revision = s.host_scan_revision })
@@ -369,7 +375,7 @@ local function start_host_scan(sources, signature)
                       local item = { name = name, cwd = path, domain = domain,
                         _host_key = scan.key, _host_source_index = scan.index }
                       combined[#combined + 1] = item
-                      local head = git.read(host, path)
+                      local head = switcher_state().git_branch == true and git.read(host, path)
                       if head then
                         local function done(page)
                           if not current() then return end
@@ -469,7 +475,7 @@ local function normalize_possible_workspace(item)
 end
 
 local function source_workspace_item(raw, source, resolved_domain)
-  raw = compat.item(source, raw)
+  raw = descriptors.item(source, raw)
   if type(raw) == "table" then
     raw = util.clone_value(raw)
     raw.domain = raw.domain or resolved_domain
@@ -521,7 +527,7 @@ local function ensure_last_opened(name, timestamp)
   end
 
   local switcher = switcher_state()
-  local value = tonumber(timestamp) or util.host_now_ms(state.host_api)
+  local value = tonumber(timestamp) or hollow.time.now_ms()
   local existing = switcher.last_opened[id]
   if existing == nil or value >= existing then
     switcher.last_opened[id] = value
@@ -589,7 +595,7 @@ end
 local function cached_known_workspaces(force_refresh)
   local switcher = switcher_state()
   local ttl = tonumber(switcher.cache_ttl_ms) or DEFAULT_CACHE_TTL_MS
-  local current = util.host_now_ms(state.host_api)
+  local current = hollow.time.now_ms()
   local sources = configured_sources()
   local signature = host_signature(sources)
   local has_host_source = false
@@ -611,6 +617,7 @@ local function cached_known_workspaces(force_refresh)
     and switcher.host_scan_cache.signature == signature
     and current - (switcher.host_scan_cache.loaded_at or 0) <= ttl
   local revision_changed = (switcher.cached_host_revision or -1) ~= (switcher.host_scan_revision or 0)
+    or switcher.cached_hosts_revision ~= hosts.revision()
   local fresh = switcher.cached_items ~= nil
     and ttl >= 0
     and (current - (switcher.cache_loaded_at_ms or 0)) <= ttl
@@ -652,6 +659,7 @@ local function cached_known_workspaces(force_refresh)
   switcher.cached_items = util.clone_value(items)
   switcher.cache_loaded_at_ms = current
   switcher.cached_host_revision = switcher.host_scan_revision or 0
+  switcher.cached_hosts_revision = hosts.revision()
   return items
 end
 
@@ -727,7 +735,7 @@ local function merged_workspace_items(force_refresh)
   local switcher = switcher_state()
   local merged = {}
   local seen = {}
-  local now = util.host_now_ms(state.host_api)
+  local now = hollow.time.now_ms()
 
   for _, workspace in ipairs(open_workspace_items()) do
     workspace.last_opened_at = workspace.last_opened_at or switcher.last_opened[workspace.id] or now
@@ -740,7 +748,7 @@ local function merged_workspace_items(force_refresh)
     end
   end
 
-  for _, item in ipairs(require("hollow.ui.workspace.sessions").items()) do
+  for _, item in ipairs(require("hollow.bundled.workspace_switcher.workspace_switcher.sessions").items()) do
     merged[#merged + 1] = item
   end
 
@@ -766,7 +774,7 @@ local function merged_workspace_items(force_refresh)
     end
   end
 
-  local projects = require("hollow.ui.workspace.projects")
+  local projects = require("hollow.bundled.workspace_switcher.workspace_switcher.projects")
   for _, item in ipairs(projects.items()) do append_unique(merged, seen, item) end
   for _, item in ipairs(projects.status_items()) do
     local combined = false
@@ -868,10 +876,13 @@ function M.configure(opts)
   local switcher = switcher_state()
   local invalidate = util.has_any_key(opts, { "known_workspaces", "sources", "project_roots", "git_branch" })
   util.merge_tables(switcher, opts)
+  if opts.workspace_color_fn ~= nil then
+    hollow.workspace.set_color_resolver(opts.workspace_color_fn)
+  end
   if type(opts.sources) == "table" then switcher.sources = opts.sources end
   if type(opts.project_roots) == "table" then switcher.project_roots = opts.project_roots end
   if invalidate then
-    require("hollow.ui.workspace.projects").reset()
+    require("hollow.bundled.workspace_switcher.workspace_switcher.projects").reset()
     invalidate_host_scan()
     switcher.cached_items = nil
     switcher.cache_loaded_at_ms = 0
@@ -896,7 +907,9 @@ end
 ---@return HollowUiWorkspaceItem[]
 function M.known_workspaces(force_refresh)
   local items = cached_known_workspaces(force_refresh == true)
-  for _, item in ipairs(require("hollow.ui.workspace.projects").items()) do items[#items + 1] = item end
+  for _, item in ipairs(require("hollow.bundled.workspace_switcher.workspace_switcher.projects").items()) do
+    items[#items + 1] = item
+  end
   return items
 end
 

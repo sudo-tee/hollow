@@ -43,7 +43,7 @@ describe("program status in navigation overlays", function()
   local env, hollow, tree, working, blocked, failed
 
   before_each(function()
-    env = harness.boot()
+    env = harness.boot_workspace_switcher({ activity_center = true })
     hollow = env.hollow
     working = { { state = "working", progress = 25 } }
     blocked = { { state = "blocked", kind = "permission", attention = true } }
@@ -184,7 +184,8 @@ describe("program status in navigation overlays", function()
 
   it("uses highest pending inbox severity for the topbar bell", function()
     local levels = require("hollow.theme").resolve_widget("select").notify_levels
-    local button = require("hollow.ui.widgets.attention").topbar_button()
+    local button =
+      require("hollow.bundled.activity_center.activity_center.attention").topbar_button()
     hollow._emit_builtin_event("window:blurred", {})
     hollow.ui.notify.warn("warning")
     hollow.ui.notify.error("failure")
@@ -310,7 +311,7 @@ describe("program status in navigation overlays", function()
 
   it("reformats mutated workspace items live", function()
     local items = { { name = "main", cwd = "first", workspace_id = 41 } }
-    require("hollow.ui.workspace.source").items = function()
+    harness.workspace_internal("source").items = function()
       return items
     end
     hollow.ui.workspace.open_switcher({
@@ -360,7 +361,8 @@ describe("program status in navigation overlays", function()
     end
     hollow._emit_builtin_event("term:program_status_changed", { pane_id = 101 })
     hollow._emit_builtin_event("term:bell", { pane_id = 101 })
-    local button = require("hollow.ui.widgets.attention").topbar_button()
+    local button =
+      require("hollow.bundled.activity_center.activity_center.attention").topbar_button()
     assert.equals("attention-button", button.id)
     assert.equals("󰂚 2", button.render().text)
     button.on_click()

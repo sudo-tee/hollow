@@ -4,7 +4,7 @@ local harness = require("tests.harness")
 describe("production Clay pickers", function()
   local env, ui, hollow
   before_each(function()
-    env = harness.boot()
+    env = harness.boot_workspace_switcher()
     hollow = env.hollow
     ui = hollow.ui
   end)
@@ -102,7 +102,7 @@ describe("production Clay pickers", function()
   end)
 
   local function workspaces(count)
-    local source = require("hollow.ui.workspace.source")
+    local source = harness.workspace_internal("source")
     source.items = function()
       local items = {}
       for i = 1, count do
@@ -151,7 +151,7 @@ describe("production Clay pickers", function()
       },
       { name = "other", cwd = "", domain = "local", has_bell = true },
     }
-    require("hollow.ui.workspace.source").items = function()
+    harness.workspace_internal("source").items = function()
       return items
     end
     local open = ui.select.open
@@ -184,7 +184,7 @@ describe("production Clay pickers", function()
 
   it("preserves custom workspace formatters and rename/create keyboard flows", function()
     workspaces(1)
-    require("hollow.ui.workspace.source").items = function()
+    harness.workspace_internal("source").items = function()
       return {
         {
           name = hollow.term.current_workspace().name,

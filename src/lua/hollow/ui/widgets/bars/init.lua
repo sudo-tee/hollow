@@ -22,6 +22,8 @@ local function active(surface)
 end
 
 mount.install(cache.invalidate, configured)
+ui.topbar.register = topbar.register
+ui.topbar.unregister = topbar.unregister
 sidebar.install()
 events.install(ui, function(surface)
   if surface == "sidebar" then

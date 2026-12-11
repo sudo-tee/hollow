@@ -1,4 +1,4 @@
--- Temporary legacy-config adapter. Platform knowledge must not leak into discovery.
+-- Workspace descriptor normalization and legacy-config adapter.
 local M = {}
 local warned = {}
 

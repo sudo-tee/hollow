@@ -1,15 +1,21 @@
-local hollow = _G.hollow
+local hollow = require("hollow")
 local ui = hollow.ui
-local icons = require("hollow.ui.icons")
-local shared = require("hollow.ui.shared")
-local styles = require("hollow.ui.recipes.topbar")
+local kit = ui.kit
+local icons = kit.icons
+-- Keep the original sheet name for existing topbar style overrides.
+local styles = kit.stylesheet.define("topbar", {
+  attention_button = {
+    padding = { left = 4, right = 4 },
+    radius = 4,
+    hover = { bg = "tab_hover_bg" },
+  },
+})
 
 local M = {}
-local LEVELS = styles.slots.attention.variants
 local severity = { info = 1, success = 1, warn = 2, error = 3 }
 
 function M.topbar_button()
-  local style = styles(shared.bar_palette()).attention_button
+  local style = styles(kit.bar_palette()).attention_button
   style.id = "attention-button"
   return ui.bar.custom({
     id = "attention-button",
@@ -26,10 +32,10 @@ function M.topbar_button()
         end
       end
       local selected_level = program_level or summary.level
-      local level = pending and LEVELS[selected_level] and selected_level or nil
+      local level = pending and severity[selected_level] and selected_level or nil
       return ui.span(
         pending and (icons.bell .. " " .. summary.count) or icons.bell_outline,
-        styles(shared.palette("select"), { variant = level }).attention
+        kit.program_status.attention_style(level)
       )
     end,
     on_click = function()

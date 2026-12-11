@@ -22,7 +22,6 @@ describe("bootstrap test suite", function()
   local ui_widgets_notify
   local ui_widgets_overlay
   local ui_widgets_select
-  local ui_widgets_workspace
   local util
 
   setup(function()
@@ -46,7 +45,6 @@ describe("bootstrap test suite", function()
     ui_widgets_notify = require("hollow.ui.widgets.notify")
     ui_widgets_overlay = require("hollow.ui.widgets.overlay")
     ui_widgets_select = require("hollow.ui.widgets.select")
-    ui_widgets_workspace = require("hollow.ui.widgets.workspace")
     util = require("hollow.util")
   end)
 
@@ -136,11 +134,8 @@ describe("bootstrap test suite", function()
       harness.assert_true(ui_widgets_select == true, "select widget module should be loadable")
     end)
 
-    it("loads the workspace widget module", function()
-      harness.assert_true(
-        ui_widgets_workspace == true,
-        "workspace widget module should be loadable"
-      )
+    it("exposes the core workspace UI shim", function()
+      harness.assert_true(type(hollow.ui.workspace.configure) == "function")
     end)
   end)
 
@@ -155,6 +150,10 @@ describe("bootstrap test suite", function()
   end)
 
   describe("util helpers", function()
+    it("exposes the host clock through the public time namespace", function()
+      assert.equal(env.recorded.now_ms, hollow.time.now_ms())
+    end)
+
     it("prefers the host clock", function()
       harness.assert_equal(
         util.host_now_ms(host_api),

@@ -95,8 +95,54 @@ fn luaModulePaths(b: *std.Build) []const []const u8 {
     return paths.items;
 }
 
+// Bundled plugins use the same on-disk layout as external plugins. Keep their
+// Lua files in the embedded module inventory even when no plugin is installed.
+fn bundledPluginModulePaths(b: *std.Build) []const []const u8 {
+    const io = b.graph.io;
+    // Detect creation of the initially absent plugins directory too.
+    b.dependOnDirectoryContents(b.path("."));
+    var dir = b.root.openDir(io, "plugins", .{ .iterate = true }) catch |err| switch (err) {
+        error.FileNotFound => return &.{},
+        else => std.debug.panic("cannot open plugins: {s}", .{@errorName(err)}),
+    };
+    defer dir.close(io);
+    var walker = dir.walk(b.allocator) catch @panic("OOM");
+    defer walker.deinit();
+    b.dependOnDirectoryContents(b.path("plugins"));
+    var paths: std.ArrayList([]const u8) = .empty;
+    while (walker.next(io) catch |err| std.debug.panic("cannot walk plugins: {s}", .{@errorName(err)})) |entry| {
+        if (entry.kind == .directory) {
+            b.dependOnDirectoryContents(b.path(b.fmt("plugins/{s}", .{entry.path})));
+            continue;
+        }
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.basename, ".lua")) continue;
+        const path = b.fmt("plugins/{s}", .{entry.path});
+        std.mem.replaceScalar(u8, path, '\\', '/');
+        const plugin_slash = std.mem.indexOfScalar(u8, path["plugins/".len..], '/') orelse continue;
+        const relative = path["plugins/".len + plugin_slash + 1 ..];
+        if (!std.mem.startsWith(u8, relative, "lua/") and !std.mem.startsWith(u8, relative, "hollow_plugin/")) continue;
+        paths.append(b.allocator, path) catch @panic("OOM");
+    }
+    std.mem.sort([]const u8, paths.items, {}, struct {
+        fn lessThan(_: void, a: []const u8, z: []const u8) bool {
+            return std.mem.lessThan(u8, a, z);
+        }
+    }.lessThan);
+    return paths.items;
+}
+
 pub fn build(b: *std.Build) void {
     const lua_modules = luaModulePaths(b);
+    const plugin_modules = bundledPluginModulePaths(b);
+    const plugin_files = b.addWriteFiles();
+    var plugin_source: []const u8 = "pub const sources = .{\n";
+    for (plugin_modules, 0..) |path, i| {
+        const name = b.fmt("{d}.lua", .{i});
+        _ = plugin_files.addCopyFile(b.path(path), name);
+        plugin_source = b.fmt("{s}    @embedFile(\"{s}\"),\n", .{ plugin_source, name });
+    }
+    plugin_source = b.fmt("{s}}};\n", .{plugin_source});
+    const plugin_module = b.createModule(.{ .root_source_file = plugin_files.add("bundled_plugins.zig", plugin_source) });
     const target = b.standardTargetOptions(.{});
     const requested_optimize = b.standardOptimizeOption(.{});
     // Fast edit loop: app code in Debug (about 3.5x faster to rebuild than
@@ -255,12 +301,14 @@ pub fn build(b: *std.Build) void {
     launcher_build_options.addOption([]const u8, "embedded_base_config", @embedFile("conf/init.lua"));
     launcher_build_options.addOption([]const u8, "embedded_types", @embedFile("types/hollow.lua"));
     launcher_build_options.addOption([]const []const u8, "lua_modules", lua_modules);
+    launcher_build_options.addOption([]const []const u8, "bundled_plugin_modules", plugin_modules);
     addShellIntegrationOptions(b, target, optimize, launcher_build_options, launcher_root_module);
     launcher_build_options.addOption(bool, "launcher_mode", true);
     launcher_build_options.addOption(bool, "headless", false);
     launcher_root_module.addImport("fonts", fonts_module);
     launcher_root_module.addImport("icon_data", icon_module);
     launcher_root_module.addOptions("build_options", launcher_build_options);
+    launcher_root_module.addImport("bundled_plugins", plugin_module);
     launcher_root_module.addImport("zluajit", zluajit_dep.module("zluajit"));
     launcher_root_module.addImport("nightwatch", nightwatch_dep.module("nightwatch"));
     @import("src/c_build.zig").addPosix(b, launcher_root_module, target, optimize);
@@ -276,12 +324,14 @@ pub fn build(b: *std.Build) void {
     build_options.addOption([]const u8, "embedded_base_config", @embedFile("conf/init.lua"));
     build_options.addOption([]const u8, "embedded_types", @embedFile("types/hollow.lua"));
     build_options.addOption([]const []const u8, "lua_modules", lua_modules);
+    build_options.addOption([]const []const u8, "bundled_plugin_modules", plugin_modules);
     addShellIntegrationOptions(b, target, optimize, build_options, root_module);
     build_options.addOption(bool, "launcher_mode", false);
     build_options.addOption(bool, "headless", false);
     root_module.addImport("fonts", fonts_module);
     root_module.addImport("icon_data", icon_module);
     root_module.addOptions("build_options", build_options);
+    root_module.addImport("bundled_plugins", plugin_module);
     root_module.addImport("zluajit", zluajit_dep.module("zluajit"));
     root_module.addImport("nightwatch", nightwatch_dep.module("nightwatch"));
     @import("src/c_build.zig").addPosix(b, root_module, target, optimize);
@@ -394,12 +444,14 @@ pub fn build(b: *std.Build) void {
         gui_build_options.addOption([]const u8, "embedded_base_config", @embedFile("conf/init.lua"));
         gui_build_options.addOption([]const u8, "embedded_types", @embedFile("types/hollow.lua"));
         gui_build_options.addOption([]const []const u8, "lua_modules", lua_modules);
+        gui_build_options.addOption([]const []const u8, "bundled_plugin_modules", plugin_modules);
         addShellIntegrationOptions(b, target, optimize, gui_build_options, gui_root_module);
         gui_build_options.addOption(bool, "launcher_mode", false);
         gui_build_options.addOption(bool, "headless", false);
         gui_root_module.addImport("fonts", fonts_module);
         gui_root_module.addImport("icon_data", icon_module);
         gui_root_module.addOptions("build_options", gui_build_options);
+        gui_root_module.addImport("bundled_plugins", plugin_module);
         gui_root_module.addImport("zluajit", zluajit_dep.module("zluajit"));
         gui_root_module.addImport("nightwatch", nightwatch_dep.module("nightwatch"));
         gui_root_module.addImport("sokol_c", translate.createModule());
