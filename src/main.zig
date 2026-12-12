@@ -505,8 +505,7 @@ fn parseArgs(allocator: std.mem.Allocator, args: []const []const u8) !Cli {
         }
 
         if (std.mem.eql(u8, arg, "--help")) {
-            try writeConsoleText("usage: hollow doctor [--config path]\n");
-        try writeConsoleText("usage: hollow [cli ...] [--config path] [--renderer-safe-mode] [--renderer-disable-swapchain-glyphs] [--renderer-disable-multi-pane-cache] [--startup-command text] [--startup-command-delay-frames n] [--list-fonts] [--match-font query] [--json]\n");
+            try writeConsoleText("usage: hollow [cli ...] [--config path] [--renderer-safe-mode] [--renderer-disable-swapchain-glyphs] [--renderer-disable-multi-pane-cache] [--startup-command text] [--startup-command-delay-frames n] [--list-fonts] [--match-font query] [--json]\n");
             std.process.exit(0);
         }
     }

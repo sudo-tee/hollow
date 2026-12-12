@@ -27,6 +27,10 @@ fn checkFile(dir: std.Io.Dir, path: []const u8, importance: Importance, out: *st
 }
 
 pub fn run(allocator: std.mem.Allocator, args: []const []const u8, out: *std.Io.Writer) !u8 {
+    if (args.len == 1 and std.mem.eql(u8, args[0], "--help")) {
+        try out.writeAll("usage: hollow doctor [--config path]\nCheck local runtime files without launching the GUI.\n");
+        return 0;
+    }
     if (args.len != 0 and (args.len != 2 or !std.mem.eql(u8, args[0], "--config"))) {
         try out.writeAll("usage: hollow doctor [--config path]\n");
         return 2;
@@ -81,5 +85,6 @@ test "doctor distinguishes optional helpers, defaults and missing required files
     try std.testing.expect(!try checkFile(tmp.dir, "helper", .required, &out));
     try tmp.dir.writeFile(io.get(), .{ .sub_path = "helper", .data = "installed" });
     try std.testing.expect(try checkFile(tmp.dir, "helper", .required, &out));
+    try std.testing.expectEqual(@as(u8, 0), try run(std.testing.allocator, &.{"--help"}, &out));
     try std.testing.expectEqual(@as(u8, 2), try run(std.testing.allocator, &.{"--config"}, &out));
 }
