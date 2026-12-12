@@ -36,6 +36,12 @@ pub const MAX_DROPPED_FILES = 8;
 /// on the frame thread inside tick() to avoid data races into the ghostty DLL.
 /// Covers both mouse/focus events and key/char events so ALL DLL calls are
 /// serialised through tick() on the frame thread.
+pub const WindowsKey = struct {
+    event: ghostty.Win32KeyEvent,
+    mods: u32,
+    layout_text: bool = false,
+};
+
 pub const PendingInputEvent = union(enum) {
     none,
     /// A button press or release.
@@ -209,6 +215,7 @@ pub const PendingInputEvent = union(enum) {
         action: ghostty.KeyAction,
         /// True when right Alt and Ctrl produced layout text (AltGr).
         altgr: bool,
+        windows: ?WindowsKey = null,
     },
     /// A printable character from a CHAR event (calls app.sendText on frame thread).
     /// Stored as a small UTF-8 byte array; len==0 means empty/invalid.
@@ -666,7 +673,7 @@ pub fn processInputQueue(self: *App) void {
                 }
 
                 const printable_fallback = text_helpers.legacyPrintableKeyText(k.key, k.mods, &fallback_buf);
-                var delivered = self.sendKey(k.key, k.mods, k.action, text, k.altgr) catch false;
+                var delivered = self.sendKeyWithWindowsEvent(k.key, k.mods, k.action, text, k.altgr, k.windows) catch false;
                 if (!delivered) {
                     if (printable_fallback == null) {
                         if (text) |bytes| {

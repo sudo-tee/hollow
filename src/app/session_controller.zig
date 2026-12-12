@@ -372,7 +372,7 @@ pub fn sendKeyToPane(self: *App, pane_id: usize, key_name: []const u8, mods: u32
     const effective_text = text_helpers.legacyPrintableKeyText(key, mods, &text_buf);
     const consumed: u32 = if (effective_text != null and (mods & ghostty.Mods.shift) != 0) ghostty.Mods.shift else ghostty.Mods.none;
 
-    if (term.encodeKey(rt, key, mods, .press, consumed, if (effective_text) |t| text_helpers.firstCodepoint(t) else 0, effective_text, &buf)) |bytes| {
+    if (term.encodeKey(rt, key, mods, .press, consumed, if (effective_text) |t| text_helpers.firstCodepoint(t) else 0, effective_text, null, &buf)) |bytes| {
         term.sendUserText(pane.allocator, bytes);
         self.signalWake();
         return true;

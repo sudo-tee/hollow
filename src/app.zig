@@ -488,8 +488,8 @@ pub const App = struct {
 
     /// Convenience wrapper for key-down events: enqueues a .key variant.
     /// Called from the event thread.
-    pub fn enqueueKey(self: *App, key: ghostty.Key, mods: u32, action: ghostty.KeyAction, altgr: bool) bool {
-        return self.enqueueMouse(.{ .key = .{ .key = key, .mods = mods, .action = action, .altgr = altgr } });
+    pub fn enqueueKey(self: *App, key: ghostty.Key, mods: u32, action: ghostty.KeyAction, altgr: bool, windows: ?input.WindowsKey) bool {
+        return self.enqueueMouse(.{ .key = .{ .key = key, .mods = mods, .action = action, .altgr = altgr, .windows = windows } });
     }
 
     /// Convenience wrapper for char events: enqueues a .char variant.
@@ -2038,6 +2038,10 @@ pub const App = struct {
     }
 
     pub fn sendKey(self: *App, key: ghostty.Key, mods: u32, action: ghostty.KeyAction, text: ?[]const u8, altgr: bool) !bool {
+        return self.sendKeyWithWindowsEvent(key, mods, action, text, altgr, null);
+    }
+
+    pub fn sendKeyWithWindowsEvent(self: *App, key: ghostty.Key, mods: u32, action: ghostty.KeyAction, text: ?[]const u8, altgr: bool, windows: ?input.WindowsKey) !bool {
         const pane = self.activePane() orelse return false;
         const term = pane.asTerminal() orelse return false;
         // Ctrl+D remains a local close for a taken view, without a per-pane
@@ -2057,6 +2061,52 @@ pub const App = struct {
             }
             return true;
         };
+        const rt = if (self.ghostty) |*r| r else return false;
+        if (comptime builtin.os.tag == .windows) {
+            const native_input = self.config.win32_input and term.pty != null and term.pty.?.usesConPty() and
+                rt.terminalMode(term.terminal, .win32_input) and rt.kittyKeyboardFlags(term.terminal) == 0;
+            if (native_input) {
+                if (windows) |native| {
+                    var event = native.event;
+                    const index = if (event.scan_code != 0)
+                        event.scan_code + @as(u16, if (event.extended) 256 else 0)
+                    else
+                        event.virtual_key + 512;
+                    if (action == .release and !term.win32_keys_down.isSet(index)) return true;
+                    if (text) |bytes| {
+                        const codepoint = text_helpers.firstCodepoint(bytes);
+                        // Ghostty pairs a high surrogate with the UTF-8 text.
+                        event.has_unicode_char = true;
+                        event.unicode_char = if (codepoint <= 0xFFFF)
+                            @intCast(codepoint)
+                        else
+                            @intCast(0xD800 + ((codepoint - 0x10000) >> 10));
+                    } else {
+                        // A dead key can have no WM_CHAR.
+                        event.has_unicode_char = native.layout_text and action != .release;
+                    }
+                    const consumed = if (altgr and text != null) ghostty.Mods.ctrl | ghostty.Mods.alt else 0;
+                    var buf: [128]u8 = undefined;
+                    if (term.encodeKey(rt, key, native.mods, action, consumed, 0, text, event, &buf)) |bytes| {
+                        switch (action) {
+                            .press, .repeat => {
+                                term.win32_keys_down.set(index);
+                                mux_ops.sendText(self, bytes);
+                            },
+                            .release => {
+                                term.win32_keys_down.unset(index);
+                                _ = mux_ops.sendTextToPane(self, pane.id, bytes);
+                            },
+                        }
+                        return true;
+                    }
+                    return false;
+                }
+            } else {
+                term.win32_keys_down = .empty;
+            }
+        }
+        if (key == .unidentified) return false;
         if (action == .press and key == .escape and mods == ghostty.Mods.none and text == null) {
             mux_ops.sendText(self, "\x1b");
             return true;
@@ -2068,12 +2118,11 @@ pub const App = struct {
             return true;
         }
 
-        const rt = if (self.ghostty) |*r| r else return false;
         var buf: [128]u8 = undefined;
         var derived_text_buf: [4]u8 = undefined;
         const effective_text = text orelse text_helpers.legacyPrintableKeyText(key, mods, &derived_text_buf);
         const consumed: u32 = if (effective_text != null and (mods & ghostty.Mods.shift) != 0) ghostty.Mods.shift else ghostty.Mods.none;
-        if (term.encodeKey(rt, key, mods, action, consumed, if (effective_text) |t| text_helpers.firstCodepoint(t) else 0, effective_text, &buf)) |bytes| {
+        if (term.encodeKey(rt, key, mods, action, consumed, if (effective_text) |t| text_helpers.firstCodepoint(t) else 0, effective_text, null, &buf)) |bytes| {
             mux_ops.sendText(self, bytes);
             return true;
         }

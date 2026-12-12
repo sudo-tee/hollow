@@ -1,0 +1,46 @@
+diff --git a/sokol_app.h b/sokol_app.h
+index 111acdd2..f3db779c 100644
+--- a/sokol_app.h
++++ b/sokol_app.h
+@@ -1624,6 +1624,8 @@ typedef struct sapp_event {
+     int window_height;
+     int framebuffer_width;              // = window_width * dpi_scale
+     int framebuffer_height;             // = window_height * dpi_scale
++    uint16_t win32_virtual_key;          // WPARAM of the Windows key message
++    uint16_t win32_scan_code;            // scan code including the extended bit
+ } sapp_event;
+
+ /*
+@@ -9433,11 +9435,15 @@ _SOKOL_PRIVATE void _sapp_win32_scroll_event(float x, float y) {
+     }
+ }
+
+-_SOKOL_PRIVATE void _sapp_win32_key_event(sapp_event_type type, int vk, bool repeat) {
+-    if (_sapp_events_enabled() && (vk < SAPP_MAX_KEYCODES)) {
++_SOKOL_PRIVATE void _sapp_win32_key_event(sapp_event_type type, WPARAM wParam, LPARAM lParam) {
++    const int scan_code = (int)(HIWORD(lParam) & 0x1FF);
++    if (_sapp_events_enabled() && (scan_code < SAPP_MAX_KEYCODES)) {
+         _sapp_init_event(type);
+         _sapp.event.modifiers = _sapp_win32_mods();
+-        _sapp.event.key_code = _sapp.keycodes[vk];
++        _sapp.event.key_code = _sapp.keycodes[scan_code];
++        _sapp.event.win32_virtual_key = (uint16_t) wParam;
++        _sapp.event.win32_scan_code = (uint16_t) scan_code;
++        const bool repeat = type == SAPP_EVENTTYPE_KEY_DOWN && (lParam & 0x40000000);
+         _sapp.event.key_repeat = repeat;
+         _sapp_call_event(&_sapp.event);
+         /* check if a CLIPBOARD_PASTED event must be sent too */
+@@ -9751,11 +9757,11 @@ _SOKOL_PRIVATE LRESULT CALLBACK _sapp_win32_wndproc(HWND hWnd, UINT uMsg, WPARAM
+                 break;
+             case WM_KEYDOWN:
+             case WM_SYSKEYDOWN:
+-                _sapp_win32_key_event(SAPP_EVENTTYPE_KEY_DOWN, (int)(HIWORD(lParam)&0x1FF), !!(lParam&0x40000000));
++                _sapp_win32_key_event(SAPP_EVENTTYPE_KEY_DOWN, wParam, lParam);
+                 break;
+             case WM_KEYUP:
+             case WM_SYSKEYUP:
+-                _sapp_win32_key_event(SAPP_EVENTTYPE_KEY_UP, (int)(HIWORD(lParam)&0x1FF), false);
++                _sapp_win32_key_event(SAPP_EVENTTYPE_KEY_UP, wParam, lParam);
+                 break;
+             case WM_ENTERSIZEMOVE:
+                 SetTimer(_sapp.win32.hwnd, 1, USER_TIMER_MINIMUM, NULL);

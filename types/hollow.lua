@@ -580,6 +580,7 @@
 ---@field terminal_menu? boolean Enable terminal context menus (default true)
 ---@field terminal_menu_items? (HollowTerminalMenuID|HollowTerminalMenuCallback)[] Replace the default terminal menu
 ---@field pane_controls? boolean|(HollowPaneControlID|HollowPaneControlButton)[] Enable defaults, disable, or replace the top-edge pane buttons
+---@field win32_input? boolean Encode Windows key records in native ConPTY panes that request mode 9001. Defaults to false.
 ---@field hide_mouse_cursor_when_typing? boolean
 ---@field max_fps? integer
 ---@field command_timing? boolean
