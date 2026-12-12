@@ -8364,12 +8364,8 @@ fn l_get_pane_text(state: *State) callconv(.c) c_int {
         0;
     var out_buf: [64 * 1024]u8 = undefined;
     const text = cbs.get_pane_text(cbs.app, pane_id, &out_buf);
-    const ztext = std.heap.page_allocator.dupeSentinel(u8, text, 0) catch {
-        api.push_string(state, "");
-        return 1;
-    };
-    defer std.heap.page_allocator.free(ztext);
-    api.push_string(state, ztext);
+    // Lua copies the slice synchronously and accepts embedded zero bytes.
+    api.push_lstring(state, text.ptr, text.len);
     return 1;
 }
 

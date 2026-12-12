@@ -336,9 +336,13 @@ tags are rejected. At most 64 tags per `set_pane_tags` call are kept.
 ```lua
 hollow.term.bell(pane_id?)
 hollow.term.send_text("hello", pane_id?)       -- Lua panes: decoded as key events
-hollow.term.get_pane_text(pane_id?)             -- scrollback contents
+hollow.term.get_pane_text(pane_id?)             -- current screen (up to 64 KiB)
 hollow.term.set_pane_foreground_process(pane_id, "vim")
 ```
+
+`get_pane_text` reads the current viewport, including when you have scrolled up.
+It trims trailing spaces per row and joins rows with newlines. Each row is
+limited to 4096 bytes. Use [Find](../../find.md) to search the full scrollback.
 
 ### Run a command and await completion
 
@@ -364,8 +368,7 @@ shell expansion. Nonzero exit status fulfills the promise normally.
 
 Completion requires both command lifecycle hooks and the following prompt
 readiness hook. This lets a `:next()` callback submit another `run` safely.
-Output is not captured; `get_pane_text` reads pane scrollback, not a command's
-isolated output. Promise callbacks returning another promise do not flatten it;
+`run` does not capture output. `get_pane_text` returns a screen snapshot. Promise callbacks returning another promise do not flatten it;
 use sequential `:await()` calls for multi-command scripts.
 
 Requires updated Hollow Bash, Zsh, or Fish integration (start a new shell after

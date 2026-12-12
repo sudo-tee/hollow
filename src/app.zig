@@ -4083,3 +4083,25 @@ test "cloneJsonValue deep copies nested JSON values" {
     try std.testing.expect(cloned_array.items.ptr != original_array.items.ptr);
     try std.testing.expect(cloned_array.items[0].string.ptr != original_array.items[0].string.ptr);
 }
+
+test "Lua pane text preserves embedded zeros and a full output buffer" {
+    const Fixture = struct {
+        fn read(_: *anyopaque, id: usize, out: []u8) []const u8 {
+            if (id == 1) return "a\x00b";
+            @memset(out, 'x');
+            return out;
+        }
+    };
+    const allocator = std.testing.allocator;
+    const app = try allocator.create(App);
+    defer allocator.destroy(app);
+    app.* = App.init(allocator);
+    defer app.deinit();
+    app.lua = try LuaRuntime.init(allocator, &app.config);
+    app.registerLuaCallbacks(&app.lua.?);
+    app.lua.?.context.app_callbacks.?.get_pane_text = Fixture.read;
+    try app.lua.?.runString(
+        \\assert(host_api.get_pane_text(1) == "a" .. string.char(0) .. "b")
+        \\assert(host_api.get_pane_text(2) == string.rep("x", 65536))
+    );
+}
