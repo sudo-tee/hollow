@@ -37,6 +37,8 @@ pub const Pane = struct {
     rows: u16 = 0,
     /// Retained texture damage, shared by terminal and Lua content.
     render_dirty: ghostty.RenderStateDirty = .false_value,
+    /// Scratch for the current PTY scheduling pass only.
+    visible_for_pty_tick: bool = false,
     title_dirty: bool = false,
     title_is_manual: bool = false,
     bell_dirty: bool = false,
