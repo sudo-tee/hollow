@@ -88,6 +88,44 @@ const PTY_READER_HIGH_WATER_BYTES: usize = 4 * 1024 * 1024;
 const PTY_READER_PRESSURE_BYTES: usize = PTY_READER_HIGH_WATER_BYTES * 3 / 4;
 const SYNCHRONIZED_OUTPUT_TIMEOUT_NS: i128 = 1000 * std.time.ns_per_ms;
 
+fn typesMatch(dir: std.Io.Dir, expected: []const u8) bool {
+    const file = dir.openFile(io.get(), "types/hollow.lua", .{}) catch return false;
+    defer file.close(io.get());
+    var reader = file.reader(io.get(), &.{});
+    var buffer: [8192]u8 = undefined;
+    var offset: usize = 0;
+    while (true) {
+        const n = reader.interface.readSliceShort(&buffer) catch return false;
+        if (n > expected.len - offset) return false;
+        if (!std.mem.eql(u8, buffer[0..n], expected[offset..][0..n])) return false;
+        offset += n;
+        if (n < buffer.len) return offset == expected.len;
+    }
+}
+
+fn installTypes(dir: std.Io.Dir, data: []const u8) !bool {
+    // Leave the file and its modification time alone on ordinary launches.
+    if (typesMatch(dir, data)) return false;
+    try dir.createDirPath(io.get(), "types");
+    try dir.writeFile(io.get(), .{ .sub_path = "types/hollow.lua", .data = data });
+    return true;
+}
+
+test "LuaLS types are written only when missing or changed" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try std.testing.expect(try installTypes(tmp.dir, "first"));
+    try std.testing.expect(!try installTypes(tmp.dir, "first"));
+    try std.testing.expect(try installTypes(tmp.dir, "other"));
+    try std.testing.expect(try installTypes(tmp.dir, "oth"));
+    try std.testing.expect(try installTypes(tmp.dir, "other"));
+    const block: [8193]u8 = @splat('a');
+    try std.testing.expect(try installTypes(tmp.dir, block[0..8192]));
+    try std.testing.expect(!try installTypes(tmp.dir, block[0..8192]));
+    try std.testing.expect(try installTypes(tmp.dir, &block));
+    try std.testing.expect(!try installTypes(tmp.dir, &block));
+}
+
 pub const SplitCommandMode = enum {
     send,
     spawn,
@@ -1203,11 +1241,9 @@ pub const App = struct {
                 if (std.Io.Dir.cwd().openDir(io.get(), config_dir, .{})) |captured| {
                     var dir = captured;
                     defer dir.close(io.get());
-                    dir.createDirPath(io.get(), "types") catch |err| {
-                        std.log.warn("could not create types dir for LuaLS: {s}", .{@errorName(err)});
-                    };
-                    dir.writeFile(io.get(), .{ .sub_path = "types/hollow.lua", .data = embedded_types }) catch |err| {
+                    _ = installTypes(dir, embedded_types) catch |err| blk: {
                         std.log.warn("failed to write LuaLS types: {s}", .{@errorName(err)});
+                        break :blk false;
                     };
                 } else |err| {
                     std.log.warn("could not open config dir for LuaLS types: {s}", .{@errorName(err)});
