@@ -3698,7 +3698,9 @@ test "malformed override preserves the active Lua session on reload" {
     app.* = App.init(a);
     defer app.deinit();
     app.using_embedded_base_config = true;
-    app.override_config_path = try tmp.dir.realPathFileAlloc(io.get(), "init.lua", a);
+    const root = try tmp.dir.realPathFileAlloc(io.get(), ".", a);
+    defer a.free(root);
+    app.override_config_path = try std.fs.path.join(a, &.{ root, "init.lua" });
     app.lua = try LuaRuntime.initForTests(a, &app.config);
     try app.lua.?.runString("live_config = 42");
     try std.testing.expect(!app.reloadConfig());
