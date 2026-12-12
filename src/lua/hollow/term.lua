@@ -358,9 +358,11 @@ function M.setup(hollow, host_api)
     if type(id) ~= "number" then
       error("hollow.term.workspace_by_id(id) expects a workspace id")
     end
-    for _, workspace in ipairs(hollow.term.workspaces()) do
-      if workspace.id == id then
-        return workspace
+    local count = host_api.get_workspace_count and host_api.get_workspace_count() or 0
+    for i = 0, count - 1 do
+      local candidate = host_api.get_workspace_id and host_api.get_workspace_id(i) or (i + 1)
+      if candidate == id then
+        return workspace_snapshot(i)
       end
     end
     return nil
@@ -586,12 +588,14 @@ function M.setup(hollow, host_api)
   end
 
   function hollow.term.tab_by_id(id)
-    for _, tab in ipairs(hollow.term.tabs()) do
-      if tab.id == id then
-        return tab
-      end
+    if type(id) ~= "number" or id < 0 or id % 1 ~= 0 then
+      return nil
     end
-    return nil
+    local index = host_api.get_tab_index_by_id(id)
+    if index == nil then
+      return nil
+    end
+    return tab_snapshot(id, index)
   end
 
   function hollow.term.new_tab(opts)
