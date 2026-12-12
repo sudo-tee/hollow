@@ -24,8 +24,8 @@ workspace, lose the tabs and panes inside it.
 
 ## Workspaces
 
-Workspaces are first-class. The default keymap binds `<C-A-n>` to
-`new_workspace`, `<C-A-p>` to `workspace_switcher`, and `<C-A-r>` to
+Workspaces are first-class. The default keymap binds `<C-S-n>` to
+`new_workspace`, `<C-S-p>` to `workspace_switcher`, and `<C-S-r>` to
 `rename_workspace`. The workspace switcher is a filterable picker that
 combines open workspaces, recently used ones, and configured discovery
 sources.

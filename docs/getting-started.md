@@ -1,117 +1,97 @@
 # Getting started
 
-Hollow is a terminal emulator for Windows with a Lua-configurable runtime
-and Ghostty's VT core.
-This page gets you from zero to a running window with your own overrides.
-
-## What ships today
-
-- A Windows-native terminal with tabs, split panes, floating panes, maximized panes, and workspaces
-- A Lua configuration layer; reload the config without restarting
-- A Lua API for UI, events, keymaps, and shell-to-host integration
-- A native `hollow cli …` subcommand for host-side automation
-- A bundled Linux `hollow-agent` that runs WSL, SSH and container panes without ConPTY
-
-The primary validated target is Windows.
-WSL is a first-class shell domain.
-Linux and macOS are not part of the supported matrix yet; see
-[Platforms](platforms/README.md).
+In five minutes you'll have an editor pane, a second shell for tests and
+a shortcut of your own. You can use Hollow without a config file.
 
 ## Install a release
 
-The latest release is on GitHub: [Releases](https://github.com/sudo-tee/hollow/releases).
+Download the archive for your platform from [GitHub Releases](https://github.com/sudo-tee/hollow/releases)
+and extract the whole archive.
 
-A Windows release contains two application executables that belong next to each other, plus helpers:
+- **Windows** — Run `hollow.exe`. Keep `hollow-native.exe`, `lua.dll` and
+  `agents/` together with the launcher. The default shell is `pwsh.exe`.
+  If you use Windows PowerShell instead, see [Windows setup](platforms/windows.md).
+- **WSL** — Start the Windows app. Hollow discovers installed distributions
+  and sets up its agent automatically. You don't need a second GUI in Linux.
+  See [WSL setup](platforms/wsl.md) if a distribution is missing.
+- **Linux** — Run `./hollow` from the extracted directory under X11 or
+  XWayland. [Linux support](platforms/linux.md) is basic. Native Wayland
+  and [macOS](platforms/macos.md) are planned.
 
-| File | Role |
+Prefer to compile it yourself? Follow the [build instructions](development.md).
+
+## Open your first workspace
+
+A **domain** tells Hollow where to run a shell. A **workspace** groups
+the tabs for one project. A **tab** holds one or more **panes**.
+
+Use the shell that opened with Hollow, or press `Ctrl+Shift+P` to choose
+a different environment. To start fresh, highlight a domain such as
+`UbuntuWSL`, press `Ctrl+N` and give the workspace a name.
+The [workspace picker](workspace-picker.md) also lists open workspaces.
+
+## Run two things side by side
+
+1. In the first pane, open your editor or run `git status` in a repository.
+2. Press `Ctrl+\` to split vertically. In the new pane, change to your
+   project directory and run your usual test command.
+3. Press `Ctrl+Shift+M` to fill the tab with the test output. Press it
+   again to see both panes. Use `Ctrl+Shift` with an arrow to change focus.
+4. Press `Ctrl+Shift+T` for a separate tab. Use `Ctrl+Tab` to cycle back.
+
+Prefer the mouse? [Drag panes between tabs](pane-drag-and-drop.md) or
+use the [pane controls](pane-controls.md) to float or maximize them.
+
+## Find your way around
+
+Press **Ctrl+Space**, release both keys and pause. Hollow shows the next
+keys you can press. This is the **leader** used throughout the docs.
+Press `Esc` to cancel.
+
+<!-- Screenshot: Capture the default leader preview over the two-pane layout.
+![Available shortcuts after pressing Ctrl+Space](../assets/leader-preview.png)
+-->
+
+| After the leader, press… | To… |
 | --- | --- |
-| `hollow.exe` | CLI launcher and `hollow cli …` host |
-| `hollow-native.exe` | Actual GUI process |
-| `hollow-cli` | Python HTP client (optional, OSC over tty) |
-| `agents/linux-<arch>/hollow-agent` | Static Linux guest agent, auto-deployed into WSL/SSH/containers |
-| `agents/SHA256SUMS` | Checksums for the bundled agents |
-
-Debug symbols (`.pdb` files) are not bundled in releases.
-For crash symbolication, see
-[Packaging → Crash reports](packaging.md#crash-reports).
-
-Keep the `agents/` folder next to the executables. Hollow deploys the agent
-into WSL distros automatically; nothing needs installing inside WSL.
-See [WSL → Agent PTY](platforms/wsl.md#agent-pty).
+| `p` | Browse actions in the command palette |
+| `n` | Navigate the tree of workspaces, tabs and panes |
+| `f` | [Find text](find.md) in the current pane |
+| `q` | [Open a visible URL or copy a path](quick-select.md) |
+| `r` | Rename the current tab |
+| `u` then `u` | Reload your configuration |
 
 ## Write a personal config
 
-Hollow resolves one base config and one override config.
-The base config is the shipped default in `conf/init.lua`.
-Your override is what you actually own; it merges on top of the base.
+Create the parent directory if needed and open the file for the machine
+running the GUI. For WSL panes in the Windows app, use the Windows path.
 
-Default override locations:
+| GUI | Personal config |
+| --- | --- |
+| Windows | `%APPDATA%\hollow\init.lua` |
+| Linux | `$XDG_CONFIG_HOME/hollow/init.lua` or `~/.config/hollow/init.lua` |
 
-- Windows: `%APPDATA%\hollow\init.lua`
-- Non-Windows hosts: `$XDG_CONFIG_HOME/hollow/init.lua` or
-  `$HOME/.config/hollow/init.lua`
-
-You can also pass `--config path/to/init.lua` on the command line, which takes
-precedence over the default path.
-
-Minimal override:
+Hollow loads [the defaults](../conf/init.lua) first. Add only your changes
+to this file. You can also select another file with `--config path/to/init.lua`.
 
 ```lua
 local hollow = require("hollow")
 
 hollow.config.set({
-  fonts = { size = 16, family = "Cascadia Mono" },
-  scrollback = 128_000_000,
-  window_titlebar_show = false,
+  theme = "kanagawa-wave",
+  fonts = { size = 16 },
 })
+
+hollow.keymap.set("<leader>e", "split_vertical", { desc = "Extra shell" })
 ```
 
-Reload with `<leader>uu` (the default config binds that to
-`hollow.config.reload()` and shows a toast).
-
-See [Configuration](configuration.md) for the full model.
-
-## Mental model
-
-Hollow exposes a single Lua global: `hollow`.
-The shipped namespaces are:
-
-| Namespace | Purpose |
-| --- | --- |
-| `hollow.config` | Read and write configuration |
-| `hollow.term` | Tabs, panes, workspaces, text and process helpers |
-| `hollow.events` | Subscribe to host events |
-| `hollow.keymap` | Bind keys to actions or Lua callbacks |
-| `hollow.ui` | Top bar, sidebars, overlays, widgets |
-| `hollow.htp` | Register shell-to-host query and emit channels |
-| `hollow.fonts`, `hollow.json` | Font and JSON helpers |
-| `hollow.workspace`, `hollow.async` | Workspace bootstrap and async |
-| `hollow.process`, `hollow.fs` | Process spawning and filesystem |
-| `hollow.theme`, `hollow.util`, `hollow.platform` | Theme, utility, and platform |
-| `hollow.plugins` | Plugin loader |
-| _All of the above_ | See [Reference](reference/lua/README.md) for full API |
-
-Snapshots returned from `hollow.term` (tabs, panes, workspaces) are
-read-only — treat them as values, not live references.
-
-## Build from source
-
-The repo builds with Zig `0.17.0` (pinned via `.tool-versions`).
-The full toolchain walkthrough lives in [Development](development.md);
-the short version:
-
-```bash
-./scripts/setup.sh   # one-time
-./launch.sh          # build and run on Windows from WSL
-```
-
-`launch.sh` cross-builds `x86_64-windows-gnu` and runs `zig-out/bin/hollow.exe`.
-Use `./launch.sh --install --build-only` from WSL to build and copy artifacts
-to `C:\Applications\Hollow` without launching.
+Save, press `Ctrl+Space`, release, then type `u` twice. Press `Ctrl+Space`
+again and look for **Extra shell**. Press `e` to open it. To undo the change,
+remove the snippet and reload. If the shortcut is missing, check the
+[config path and logs](troubleshooting.md).
 
 ## Next steps
 
-- [Configuration](configuration.md) — what knobs exist, which ones to touch first
-- [Keybindings](keybindings.md) — the default keymap and how to override it
-- [Panes, tabs, workspaces](panes-tabs-workspaces.md) — the layout primitives
-- [Shell integration](shell-integration.md) — make shells report cwd, process, and exit status
+- [Try project layouts, custom UI and persistent sessions](workflows.md).
+- [Change the default shell or appearance](configuration.md).
+- [Explore all shortcuts](keybindings.md) or [browse the guides](README.md).
