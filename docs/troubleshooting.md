@@ -8,6 +8,25 @@ For deeper platform-specific notes see
 [Windows](platforms/windows.md#troubleshooting) and
 [WSL](platforms/wsl.md#troubleshooting).
 
+## Check the installation
+
+Run `hollow doctor` from a shell. It prints the installation directory,
+log location and personal config path without starting a window, running
+Lua or connecting to a guest. Check paths for private details before sharing.
+
+- A missing personal config is normal. To check a specific file, use
+  `hollow doctor --config path/to/init.lua`. This takes precedence over
+  `HOLLOW_CONFIG_PATH`.
+- On Windows, the check also looks for the GUI, Lua runtime, standalone
+  CLI and session helpers next to the launcher. Extract the complete
+  release archive if required files are missing.
+- Exit code 0 allows warnings about optional helpers. Code 1 means a required
+  file or explicitly selected config failed the check. Code 2 means invalid
+  arguments.
+
+This checks local files only. It does not validate Lua syntax, helper
+versions, checksums or connectivity.
+
 ## Build
 
 ### `zig version` is not `0.17.0`
