@@ -1294,6 +1294,20 @@ pub const Runtime = struct {
         return true;
     }
 
+    /// Compile without executing. The caller owns any returned diagnostic.
+    pub fn checkFile(self: *Runtime, allocator: std.mem.Allocator, path: []const u8) !?[]u8 {
+        const zpath = try allocator.dupeSentinel(u8, path, 0);
+        defer allocator.free(zpath);
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        const api = self.context.api;
+        const top = api.get_top(self.state);
+        defer api.set_top(self.state, top);
+        if (api.load_file(self.state, zpath) == 0) return null;
+        const message = luaErrorToOwnedString(allocator, api, self.state) orelse return error.OutOfMemory;
+        return message;
+    }
+
     pub fn runFile(self: *Runtime, path: []const u8) !void {
         const zpath = try self.allocator.dupeSentinel(u8, path, 0);
         defer self.allocator.free(zpath);
@@ -9811,6 +9825,37 @@ fn l_process_poll(state: *State) callconv(.c) c_int {
     api.push_boolean(state, if (job.canceled) 1 else 0);
     api.set_field(state, -2, "canceled");
     return 1;
+}
+
+test "config checks leave Lua state intact for valid, malformed and missing files" {
+    const allocator = std.testing.allocator;
+    var cfg = config.Config.init(allocator);
+    defer cfg.deinit();
+    var runtime = try Runtime.initForTests(allocator, &cfg);
+    defer runtime.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io.get(), ".", allocator);
+    defer allocator.free(root);
+    const path = try std.fs.path.join(allocator, &.{ root, "init.lua" });
+    defer allocator.free(path);
+
+    const top = runtime.context.api.get_top(runtime.state);
+    const missing = (try runtime.checkFile(allocator, path)).?;
+    defer allocator.free(missing);
+    try std.testing.expect(missing.len > 0);
+    try std.testing.expectEqual(top, runtime.context.api.get_top(runtime.state));
+
+    try tmp.dir.writeFile(io.get(), .{ .sub_path = "init.lua", .data = "local =" });
+    const malformed = (try runtime.checkFile(allocator, path)).?;
+    defer allocator.free(malformed);
+    try std.testing.expect(std.mem.indexOf(u8, malformed, "init.lua") != null);
+    try std.testing.expectEqual(top, runtime.context.api.get_top(runtime.state));
+
+    try tmp.dir.writeFile(io.get(), .{ .sub_path = "init.lua", .data = "config_check_ran = true" });
+    try std.testing.expect(try runtime.checkFile(allocator, path) == null);
+    try std.testing.expectEqual(top, runtime.context.api.get_top(runtime.state));
+    try runtime.runString("assert(config_check_ran == nil)");
 }
 
 test "pane host API callbacks retain Lua bridge context" {

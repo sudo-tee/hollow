@@ -621,8 +621,7 @@ pub fn luaSetTabTitleByIdCallback(app_ptr: *anyopaque, tab_id: usize, title: []c
 
 pub fn luaReloadConfigCallback(app_ptr: *anyopaque) bool {
     const app: *App = @ptrCast(@alignCast(app_ptr));
-    _ = app.enqueueMouse(.reload_config);
-    return true;
+    return app.enqueueMouse(.reload_config);
 }
 
 pub fn luaRefreshLiveConfigCallback(app_ptr: *anyopaque) void {
