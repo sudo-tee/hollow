@@ -148,6 +148,18 @@ Bind these with `{ mode = "copy_mode" }`. See [Copy mode](../copy-mode.md).
 The [Activity Center plugin](lua/activity.md) provides `activity_center` and
 `notification_history` when enabled.
 
+## Recent actions
+
+Press **Ctrl+Space**, release, then press **p**. With the search box empty,
+the palette puts up to five recently used actions at the top. Choosing one
+again moves it to the front. Each appears once. Start typing to search the
+usual categories, or clear the query to see Recent again.
+
+Only successful palette invocations count. An action that reports failure
+or returns `false` stays out of the list. Asynchronous work can still fail
+after an action returns. Custom pickers and keyboard shortcuts leave the
+order alone. The palette keeps only action names in memory until Lua reloads.
+
 ## Debug actions
 
 | Action | Description |

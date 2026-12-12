@@ -15,6 +15,7 @@ local ui = hollow.ui
 ui.command_palette = ui.command_palette or {}
 
 local CATEGORIES = {
+  ["palette:recent"] = { label = "Recent", order = 0 },
   tab = { label = "Tab", order = 1 },
   pane = { label = "Pane", order = 2 },
   workspace = { label = "Workspace", order = 3 },
@@ -61,6 +62,19 @@ local function new_entry(fields)
   entry.category_label = entry.category_label or category_label(entry.category)
   entry.searchable = entry.searchable or entry.name
   return entry
+end
+
+-- Keep names only. Resolve availability and callbacks anew on each open.
+local recent = {}
+local function remember(name)
+  for i, previous in ipairs(recent) do
+    if previous == name then
+      table.remove(recent, i)
+      break
+    end
+  end
+  table.insert(recent, 1, name)
+  recent[6] = nil
 end
 
 local providers = {}
@@ -114,6 +128,8 @@ function providers.actions()
           local result = hollow.action.invoke(a.name, nil, { origin = "palette" })
           if not result.success then
             hollow.ui.notify.error(result.error)
+          elseif result.value ~= false then
+            remember(a.name)
           end
         end,
         workspace_targetable = a.workspace_targetable or false,
@@ -172,9 +188,6 @@ local function filtered_entries(all_entries, query)
   local entries = hollow
     .tbl(all_entries)
     :filter_map(function(entry)
-      if query == "" then
-        return util.merge_tables(hollow.tbl(entry):entries(), { score = 0 })
-      end
       local matches, score = shared.select_item_matches(query, entry.searchable, true)
       if not matches then
         return
@@ -183,22 +196,23 @@ local function filtered_entries(all_entries, query)
     end)
     :get()
 
-  if query ~= "" then
-    hollow.tbl(entries):sort(function(a, b)
-      if a.score ~= b.score then
-        return a.score > b.score
-      elseif a.name ~= b.name then
-        return a.name < b.name
-      end
-      return a.category < b.category
-    end)
-  end
+  hollow.tbl(entries):sort(function(a, b)
+    if a.score ~= b.score then
+      return a.score > b.score
+    elseif a.name ~= b.name then
+      return a.name < b.name
+    end
+    return a.category < b.category
+  end)
 
   return entries
 end
 
-local function grouped_entries(entries, sections, query)
+local function grouped_entries(entries, sections, query, ranks)
   local groups, order = util.group_by(entries, function(entry)
+    if ranks and ranks[entry.name] then
+      return "palette:recent"
+    end
     return entry.category
   end)
   return hollow
@@ -208,6 +222,12 @@ local function grouped_entries(entries, sections, query)
     end)
     :flat_map(function(category)
       local items = groups[category]
+      local is_recent = ranks and category == "palette:recent"
+      if is_recent then
+        table.sort(items, function(a, b)
+          return ranks[a.name] < ranks[b.name]
+        end)
+      end
       local children = sections.is_collapsed(category, query) and {}
         or hollow
           .tbl(items)
@@ -219,7 +239,7 @@ local function grouped_entries(entries, sections, query)
         .tbl({
           {
             _type = "header",
-            label = items[1].category_label,
+            label = is_recent and "Recent" or items[1].category_label,
             category = category,
             collapsed = sections.is_collapsed(category, query),
           },
@@ -287,6 +307,14 @@ function ui.command_palette.open(opts)
     backdrop = theme.backdrop
   end
   local category_keys = {}
+  local ranks
+  if not opts.entries and #recent > 0 then
+    ranks = {}
+    category_keys["palette:recent"] = 0
+    for i, name in ipairs(recent) do
+      ranks[name] = i
+    end
+  end
   local all_entries = hollow
     .tbl(opts.entries or providers.actions())
     :map(function(entry, index)
@@ -303,7 +331,11 @@ function ui.command_palette.open(opts)
   local clay_budget, section_units, reveal_start = math.min(20, list_row_budget(opts)), 1, false
 
   local function current_flat()
-    return grouped_entries(filtered_entries(all_entries, filter.value), sections, filter.value)
+    local query = filter.value
+    if query == "" then
+      return grouped_entries(all_entries, sections, query, ranks)
+    end
+    return grouped_entries(filtered_entries(all_entries, query), sections, query)
   end
 
   local function entry_key(entry)
