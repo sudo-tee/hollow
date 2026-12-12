@@ -94,6 +94,7 @@ The full list, grouped by intent:
 | --- | --- |
 | `scrollback_line_up` | Scroll the active pane up one line |
 | `scrollback_line_down` | Scroll the active pane down one line |
+| `find_panes` | [Search pane screens across workspaces](../find.md#find-a-pane-across-workspaces) with `<leader>F` |
 | `scrollback_page_up` | Scroll the active pane up one page |
 | `scrollback_page_down` | Scroll the active pane down one page |
 | `scrollback_top` | Scroll the active pane to the top |
