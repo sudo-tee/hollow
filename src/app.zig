@@ -305,6 +305,7 @@ pub const App = struct {
     allocator: std.mem.Allocator,
     config: Config,
     lifecycle: Lifecycle = .{},
+    startup_profile: @import("app/startup_profile.zig").Profile = .{},
     lua: ?LuaRuntime = null,
     ghostty: ?GhosttyRuntime = null,
     renderer: ?Backend = null,
@@ -1215,7 +1216,9 @@ pub const App = struct {
             }
         }
 
+        self.startup_profile.mark("config_paths_and_types");
         self.tryInitLua();
+        self.startup_profile.mark("lua_config");
         std.log.info("config: command_timing={}", .{self.config.command_timing});
         cmd_ipc.syncCommandTimingEnv(self);
 
@@ -1232,11 +1235,14 @@ pub const App = struct {
         mux.pty_host = .{ .context = self, .callback = pane_lifecycle.ptyHost };
         errdefer mux.deinit(runtime);
 
+        self.startup_profile.mark("terminal_runtime");
         cmd_ipc.startCommandTransport(self);
+        self.startup_profile.mark("command_transport");
         const cbs = terminal_callbacks.terminalCallbacks();
         const persistent_startup = self.config.persistForDomain(null);
         if (!persistent_startup) try mux.bootstrapSingle(runtime, cbs, self.config, self.cell_width_px, self.cell_height_px, self.config.window_width, self.config.window_height);
 
+        self.startup_profile.mark("initial_mux");
         self.mux = mux;
         self.mux.?.pane_created = pane_lifecycle.created;
         self.mux.?.pane_closing = pane_lifecycle.closing;
@@ -1250,6 +1256,7 @@ pub const App = struct {
 
         if (self.activePane()) |pane| pane_lifecycle.created(self, pane);
 
+        self.startup_profile.mark("renderer_and_callbacks");
         // A startup command needs its own fresh pane, so it never restores into
         // the default persistent domain; remembered extras still come back.
         const restore_domain = if (persistent_startup and self.startup_command == null) self.config.defaultDomainName() else null;
@@ -1262,8 +1269,10 @@ pub const App = struct {
             };
         }
 
+        self.startup_profile.mark("session_startup");
         try self.tick();
         self.startConfigWatcher();
+        self.startup_profile.mark("first_tick_and_watcher");
     }
 
     pub fn fireGuiReady(self: *App) void {

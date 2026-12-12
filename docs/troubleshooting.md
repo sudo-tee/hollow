@@ -36,6 +36,27 @@ It fetches missing Zig packages and reapplies project patches in `patches/` to p
 
 ## Runtime
 
+### Slow startup or a frozen first window
+
+Run `hollow --profile-startup` and look for `startup.profile` in the
+[GUI log](#logs). On Windows, run this in PowerShell after launching Hollow.
+
+```powershell
+Get-Content "$env:APPDATA\hollow\hollow.log" -Tail 500 | Select-String 'startup.profile'
+```
+
+Group lines by process ID. Each line names a completed phase. `elapsed_us`
+measures that phase and `total_us` counts from entry into the GUI process,
+both in microseconds. A long `lua_config` interval includes configuration,
+plugin setup and any synchronous WSL discovery. `initial_mux` includes
+ordinary shell creation. Persistent connections may still be loading after
+`session_startup`.
+
+The last sample, `first_commit`, ends at the first graphics submission.
+The launcher, time before GUI entry, actual display and shell readiness
+are outside this measurement. Profiling adds log I/O. Compare multiple
+launches with the same settings.
+
 ### Window opens but renders garbage
 
 Try the safe-render path:

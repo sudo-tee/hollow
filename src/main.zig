@@ -270,10 +270,18 @@ pub fn main(init: std.process.Init) !void {
     return try guiMain(init.minimal.args);
 }
 
+fn logStartupPhase(phase: []const u8, delta_ns: i128, total_ns: i128) void {
+    // Explicit diagnostics must also work in builds that omit info logs.
+    fileLogFn(.info, .startup, "startup.profile phase={s} elapsed_us={d} total_us={d}", .{
+        phase, @divFloor(delta_ns, std.time.ns_per_us), @divFloor(total_ns, std.time.ns_per_us),
+    });
+}
+
 fn guiMain(process_args: std.process.Args) !void {
     const App = @import("app.zig").App;
     const sokol_runtime = @import("render/sokol_runtime.zig");
 
+    const gui_start_ns = io.nanoTimestamp();
     // Open log file before GUI startup (works even without a console).
     initLogProcessLock();
     defer deinitLogProcessLock();
@@ -307,6 +315,10 @@ fn guiMain(process_args: std.process.Args) !void {
     }
 
     var app = App.init(allocator);
+    if (cli.profile_startup) {
+        app.startup_profile.start(gui_start_ns, logStartupPhase);
+        app.startup_profile.mark("gui_init");
+    }
     defer app.deinit();
     try app.configureAutomation(cli.startup_command, cli.startup_command_delay_frames);
 
@@ -420,6 +432,7 @@ fn appendWindowsCommandArg(allocator: std.mem.Allocator, out: *std.ArrayListUnma
 
 const Cli = struct {
     config_path: ?[]u8 = null,
+    profile_startup: bool = false,
     renderer_safe_mode: bool = false,
     renderer_disable_swapchain_glyphs: bool = false,
     renderer_disable_multi_pane_cache: bool = false,
@@ -439,6 +452,11 @@ fn parseArgs(allocator: std.mem.Allocator, args: []const []const u8) !Cli {
             i += 1;
             if (i >= args.len) return error.MissingConfigPath;
             cli.config_path = try allocator.dupe(u8, args[i]);
+            continue;
+        }
+
+        if (std.mem.eql(u8, arg, "--profile-startup")) {
+            cli.profile_startup = true;
             continue;
         }
 
@@ -489,7 +507,7 @@ fn parseArgs(allocator: std.mem.Allocator, args: []const []const u8) !Cli {
         }
 
         if (std.mem.eql(u8, arg, "--help")) {
-            try writeConsoleText("usage: hollow [cli ...] [--config path] [--renderer-safe-mode] [--renderer-disable-swapchain-glyphs] [--renderer-disable-multi-pane-cache] [--startup-command text] [--startup-command-delay-frames n] [--list-fonts] [--match-font query] [--json]\n");
+            try writeConsoleText("usage: hollow [cli ...] [--config path] [--profile-startup] [--renderer-safe-mode] [--renderer-disable-swapchain-glyphs] [--renderer-disable-multi-pane-cache] [--startup-command text] [--startup-command-delay-frames n] [--list-fonts] [--match-font query] [--json]\n");
             std.process.exit(0);
         }
     }
@@ -670,4 +688,11 @@ test {
     _ = @import("powerline.zig");
     _ = @import("render/box_draw.zig");
     _ = @import("render/ft_renderer.zig");
+}
+
+test "startup profiling is opt-in and accepts renderer flags" {
+    const plain = try parseArgs(std.testing.allocator, &.{"hollow"});
+    try std.testing.expect(!plain.profile_startup);
+    const profiled = try parseArgs(std.testing.allocator, &.{ "hollow", "--profile-startup", "--renderer-safe-mode" });
+    try std.testing.expect(profiled.profile_startup and profiled.renderer_safe_mode);
 }
