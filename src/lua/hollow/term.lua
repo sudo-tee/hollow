@@ -322,6 +322,18 @@ function M.setup(hollow, host_api)
     return workspaces
   end
 
+  -- Lookups must respect list providers replaced by config or plugins.
+  local native_tabs, native_workspaces = hollow.term.tabs, hollow.term.workspaces
+
+  local function by_id(items, id)
+    for _, item in ipairs(items) do
+      if item.id == id then
+        return item
+      end
+    end
+    return nil
+  end
+
   --- Workspaces with their tabs and workspace-scoped `docks`; global docks
   --- are listed by `hollow.term.docks()`.
   function hollow.term.mux_tree()
@@ -357,6 +369,9 @@ function M.setup(hollow, host_api)
   function hollow.term.workspace_by_id(id)
     if type(id) ~= "number" then
       error("hollow.term.workspace_by_id(id) expects a workspace id")
+    end
+    if hollow.term.workspaces ~= native_workspaces then
+      return by_id(hollow.term.workspaces(), id)
     end
     local count = host_api.get_workspace_count and host_api.get_workspace_count() or 0
     for i = 0, count - 1 do
@@ -588,6 +603,9 @@ function M.setup(hollow, host_api)
   end
 
   function hollow.term.tab_by_id(id)
+    if hollow.term.tabs ~= native_tabs or not host_api.get_tab_index_by_id then
+      return by_id(hollow.term.tabs(), id)
+    end
     if type(id) ~= "number" or id < 0 or id % 1 ~= 0 then
       return nil
     end
@@ -1457,7 +1475,12 @@ function M.setup(hollow, host_api)
   return {
     domain_snapshot = domain_snapshot,
     pane_snapshot = pane_snapshot,
-    workspace_snapshot = workspace_snapshot,
+    workspace_snapshot = function(index)
+      if hollow.term.workspaces ~= native_workspaces then
+        return hollow.term.workspaces()[index + 1]
+      end
+      return workspace_snapshot(index)
+    end,
     tab_snapshot = tab_snapshot,
     command_started = command_started,
     command_finished = command_finished,

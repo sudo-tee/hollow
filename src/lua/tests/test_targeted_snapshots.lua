@@ -2,6 +2,25 @@ package.path = "src/lua/?.lua;src/lua/?/init.lua;" .. package.path
 local harness = require("tests.harness")
 
 describe("targeted terminal snapshots", function()
+  it("respects replacement list providers for events and lookups", function()
+    local h = harness.boot().hollow
+    local ws, tab = { id = 900 }, { id = 901 }
+    h.term.workspaces = function()
+      return { ws }
+    end
+    h.term.tabs = function()
+      return { tab }
+    end
+    assert.are.equal(ws, h.term.workspace_by_id(900))
+    assert.are.equal(tab, h.term.tab_by_id(901))
+    local received
+    h.events.once("workspace:new", function(event)
+      received = event.workspace
+    end)
+    h._emit_builtin_event("workspace:new", { workspace_index = 0 })
+    assert.are.equal(ws, received)
+  end)
+
   it("only reads details for the workspace requested by ID or event", function()
     local env = harness.boot()
     local host, hollow = env.host_api, env.hollow
