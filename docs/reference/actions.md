@@ -144,6 +144,8 @@ Bind these with `{ mode = "copy_mode" }`. See [Copy mode](../copy-mode.md).
 | `command_palette` | Open the command palette |
 | `command_line` | Run an action or `=Lua` in a compact bottom prompt (default `<leader>c`); see [Command line](../command-line.md) |
 | `activity_center` | Open the inbox (`<leader>a`, `<C-S-.>`) |
+| `command_history` | [Browse completed shell commands](../command-history.md) after opting in |
+| `clear_command_history` | Clear this window’s optional command history |
 | `notification_history` | Open session activity history (`<leader>h`) |
 | `mux_navigator` | Navigate workspaces, tabs, and panes (`<leader>n`) |
 | `attention_navigator` | Open the existing pane-attention filter |
