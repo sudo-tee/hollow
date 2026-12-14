@@ -287,6 +287,10 @@ fn guiMain(process_args: std.process.Args) !void {
     const args = try io.argsAlloc(allocator, process_args);
     defer io.argsFree(allocator, args);
 
+    if (args.len > 1 and std.mem.eql(u8, args[1], "doctor")) {
+        return runDoctor(allocator, args[2..]);
+    }
+
     if (args.len > 1 and std.mem.eql(u8, args[1], "cli")) {
         const status = native_cli.run(allocator, args[2..]);
         if (status != 0) std.process.exit(status);
@@ -327,6 +331,14 @@ fn guiMain(process_args: std.process.Args) !void {
     };
 }
 
+fn runDoctor(allocator: std.mem.Allocator, args: []const []const u8) !void {
+    var report = std.Io.Writer.Allocating.init(allocator);
+    defer report.deinit();
+    const status = try @import("doctor.zig").run(allocator, args, &report.writer);
+    try writeConsoleText(report.written());
+    if (status != 0) std.process.exit(status);
+}
+
 fn launcherMain(process_args: std.process.Args) !void {
     var gpa: std.heap.DebugAllocator(.{ .thread_safe = true }) = .init;
     defer _ = gpa.deinit();
@@ -334,6 +346,10 @@ fn launcherMain(process_args: std.process.Args) !void {
 
     const args = try io.argsAlloc(allocator, process_args);
     defer io.argsFree(allocator, args);
+
+    if (args.len > 1 and std.mem.eql(u8, args[1], "doctor")) {
+        return runDoctor(allocator, args[2..]);
+    }
 
     if (args.len > 1 and std.mem.eql(u8, args[1], "cli")) {
         const status = native_cli.run(allocator, args[2..]);
@@ -663,6 +679,7 @@ test {
     _ = @import("render/background_image.zig");
     _ = @import("render/post_shader.zig");
     _ = @import("render/shaders/shadertoy.zig");
+    _ = @import("doctor.zig");
     _ = @import("render/shaders/validation.zig");
     _ = @import("render/shaping.zig");
     _ = @import("render/glyph_batch.zig");
