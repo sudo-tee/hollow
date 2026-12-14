@@ -42,7 +42,11 @@ hollow.keymap.cancel()                          -- cancel the current sequence
 `default` has the same signature as `set` but stores the binding as a
 _pending default_ instead of registering it immediately. When
 `apply_defaults()` runs (automatically after config loading), each pending
-entry is registered via `set` unless `load_default_keymaps` is `false`.
+entry fills an unbound shortcut unless `load_default_keymaps` is `false`.
+An explicit `set` takes precedence without a warning. If two defaults in the
+same batch map the same shortcut in the same mode to different actions,
+the first wins and Hollow logs `Conflicting defaults` with both shortcuts
+and actions. For example, `<C-S-x>` and `<C-S-X>` resolve to the same keys.
 
 This is how `conf/init.lua` registers its shipped keymaps — they are
 deferred so the user's override config can disable them before they take

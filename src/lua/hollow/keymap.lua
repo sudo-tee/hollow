@@ -396,6 +396,7 @@ local function set_binding(store, chord, action, opts)
   local key, mods = parse_chord(chord)
   store[key] = store[key] or {}
   store[key][mods] = normalize_binding(action, opts)
+  return store[key][mods]
 end
 
 local function del_binding(store, chord)
@@ -648,6 +649,7 @@ local function set_leader_binding(keymap_state, chord, style, action, opts)
   node.action = binding.action
   node.desc = binding.desc
   node.args = binding.args
+  return node
 end
 
 local function set_sequence_binding(root, steps, action, opts)
@@ -659,6 +661,7 @@ local function set_sequence_binding(root, steps, action, opts)
   node.action = binding.action
   node.desc = binding.desc
   node.args = binding.args
+  return node
 end
 
 local function del_sequence_binding(root, steps)
@@ -848,20 +851,24 @@ function M.setup(hollow, host_api, state)
   hollow.keymap.format_chord = format_chord
   hollow.keymap.parse_chord = parse_chord
 
-  function hollow.keymap.set(chord, action, opts)
+  local function bind(chord, action, opts)
     local mode_state =
       get_mode_state(keymap_state, type(opts) == "table" and opts.mode or nil, true)
     local use_leader, resolved, style = split_leader_chord(chord)
     if use_leader then
-      set_leader_binding(mode_state, resolved, style, action, opts)
+      return set_leader_binding(mode_state, resolved, style, action, opts)
     else
       local steps = parse_vim_sequence(resolved)
       if steps ~= nil and #steps > 1 then
-        set_sequence_binding(mode_state.sequence_bindings, steps, action, opts)
+        return set_sequence_binding(mode_state.sequence_bindings, steps, action, opts)
       else
-        set_binding(mode_state.bindings, resolved, action, opts)
+        return set_binding(mode_state.bindings, resolved, action, opts)
       end
     end
+  end
+
+  function hollow.keymap.set(chord, action, opts)
+    bind(chord, action, opts)
   end
 
   function hollow.keymap.del(chord, opts)
@@ -880,7 +887,7 @@ function M.setup(hollow, host_api, state)
     return del_binding(mode_state.bindings, resolved)
   end
 
-  function hollow.keymap.get(chord, opts)
+  local function lookup(chord, opts)
     local mode_state = get_mode_state(keymap_state, mode_for_lookup(opts), false)
     if mode_state == nil then
       return nil
@@ -891,16 +898,18 @@ function M.setup(hollow, host_api, state)
       if steps == nil then
         return nil
       end
-      local binding = get_sequence_binding(mode_state.leader_bindings, steps)
-      return binding and binding.action or nil
+      return get_sequence_binding(mode_state.leader_bindings, steps)
     end
     local steps = parse_vim_sequence(resolved)
     if steps ~= nil and #steps > 1 then
-      local binding = get_sequence_binding(mode_state.sequence_bindings, steps)
-      return binding and binding.action or nil
+      return get_sequence_binding(mode_state.sequence_bindings, steps)
     end
     local key, mods = parse_chord(resolved)
-    local binding = get_binding(mode_state.bindings, key, mods)
+    return get_binding(mode_state.bindings, key, mods)
+  end
+
+  function hollow.keymap.get(chord, opts)
+    local binding = lookup(chord, opts)
     return binding and binding.action or nil
   end
 
@@ -952,10 +961,28 @@ function M.setup(hollow, host_api, state)
     keymap_state.pending_defaults = {}
 
     if state.config.values.load_default_keymaps ~= false then
+      -- Use the resolved binding itself as the key. Aliases share a node,
+      -- while different modes and leader sequences have separate nodes.
+      local installed = {}
       for _, entry in ipairs(pending) do
-        -- Explicit config and plugin bindings take precedence over defaults.
-        if hollow.keymap.get(entry.chord, entry.opts) == nil then
-          hollow.keymap.set(entry.chord, entry.action, entry.opts)
+        local binding = lookup(entry.chord, entry.opts)
+        if not binding then
+          installed[bind(entry.chord, entry.action, entry.opts)] = entry.chord
+        elseif installed[binding] then
+          local other = normalize_binding(entry.action, entry.opts)
+          if binding.action ~= other.action or binding.args ~= other.args then
+            local function label(action)
+              return type(action) == "string" and action or "Lua callback"
+            end
+            hollow.log(string.format(
+              "Conflicting defaults (%s): %s keeps %s, ignoring %s for %s",
+              mode_for_lookup(entry.opts),
+              installed[binding],
+              label(binding.action),
+              entry.chord,
+              label(other.action)
+            ))
+          end
         end
       end
     end
