@@ -314,6 +314,7 @@ hollow.keymap.default("<leader>uu", "reload_config", { desc = "reload config" })
 hollow.keymap.default("<leader>p", "command_palette", { desc = "command palette" })
 hollow.keymap.default("<leader>c", "command_line", { desc = "command line" })
 hollow.keymap.default("<leader>l", "lua_repl", { desc = "Lua REPL" })
+hollow.keymap.default("<leader>b", "last_workspace", { desc = "last workspace" })
 hollow.keymap.default("<leader>n", "mux_navigator", { desc = "mux navigator" })
 hollow.keymap.default("<leader>m", "select_minimized_pane", { desc = "select minimized pane" })
 hollow.keymap.default(

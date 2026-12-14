@@ -4,6 +4,11 @@ Open the workspace switcher to switch among open workspaces, reattach persistent
 Open workspaces stay in **OPENED** at the top; everything else is grouped by terminal domain.
 Search matches loaded workspaces and projects globally, including domain names and persistent session IDs.
 
+To go back to the workspace you just left, press **Ctrl+Space**, release,
+then press **b**. Repeat to toggle between two projects. The
+[`last_workspace` action](reference/actions.md#workspaces) works even if
+you disable the bundled picker.
+
 ## Domain actions
 
 Headings share the reusable collapsible category component with the command palette.

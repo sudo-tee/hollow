@@ -75,7 +75,13 @@ The full list, grouped by intent:
 | `rename_workspace` | Rename the active workspace |
 | `close_workspace` | Close the active workspace |
 | `next_workspace` | Switch to the next workspace |
-| `prev_workspace` | Switch to the previous workspace |
+| `prev_workspace` | Switch to the previous workspace in list order |
+| `last_workspace` | Jump back to the last workspace you used with `<leader>b` |
+
+Press **Ctrl+Space**, release, then press **b** to switch back. Repeat to
+alternate between two projects. Hollow remembers the last 32 workspace IDs
+in this window, skips closed workspaces and does nothing if there's nowhere
+to go back to. Reloading the Lua runtime clears this history.
 
 ## Clipboard
 
