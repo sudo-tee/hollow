@@ -100,35 +100,37 @@ This is the keymap shipped in
 Override any entry by calling `hollow.keymap.set(...)` again with the
 same chord and a new action — last set wins.
 
+Press `Ctrl+Shift+X` to enter copy mode. To close a tab, press `Ctrl+Space`,
+release both keys, then press `x`. Uppercase and lowercase letters inside
+modified chords name the same key.
+
 ### Clipboard
 
 | Chord        | Action            |
 | ------------ | ----------------- |
-| `<C-S-c>`    | `copy_selection`  |
-| `<C-S-v>`    | `paste_clipboard` |
 | `<S-Insert>` | `paste_clipboard` |
 
 ### Tabs
 
 | Chord         | Action      |
 | ------------- | ----------- |
-| `<C-t>`       | `new_tab`   |
-| `<C-w>`       | `close_tab` |
+| `<C-S-t>`     | `new_tab`   |
+| `<leader>x`   | `close_tab` |
 | `<C-Tab>`     | `next_tab`  |
 | `<C-S-Tab>`   | `prev_tab`  |
-| `<C-A-Right>` | `next_tab`  |
-| `<C-A-Left>`  | `prev_tab`  |
+| `<S-A-Right>` | `next_tab`  |
+| `<S-A-Left>`  | `prev_tab`  |
 
 ### Workspaces
 
 | Chord         | Action               |
 | ------------- | -------------------- |
-| `<C-A-n>`     | `new_workspace`      |
-| `<C-A-p>`     | `workspace_switcher` |
-| `<C-A-r>`     | `rename_workspace`   |
-| `<C-A-w>`     | `close_workspace`    |
-| `<C-A-Right>` | `next_workspace`     |
-| `<C-A-Left>`  | `prev_workspace`     |
+| `<C-S-n>`     | `new_workspace`      |
+| `<C-S-p>`     | `workspace_switcher` |
+| `<C-S-r>`     | `rename_workspace`   |
+| `<C-S-q>`     | `close_workspace`    |
+| `<C-S-PageUp>` | `next_workspace`     |
+| `<C-S-PageDown>`  | `prev_workspace`     |
 
 ### Panes
 
@@ -162,8 +164,8 @@ same chord and a new action — last set wins.
 
 | Chord           | Action              |
 | --------------- | ------------------- |
-| `<C-A-S-Left>`  | `resize_pane_left`  |
-| `<C-A-S-Right>` | `resize_pane_right` |
+| `<C-A-Left>`  | `resize_pane_left`  |
+| `<C-A-Right>` | `resize_pane_right` |
 | `<C-A-Up>`      | `resize_pane_up`    |
 | `<C-A-Down>`    | `resize_pane_down`  |
 
@@ -182,8 +184,7 @@ same chord and a new action — last set wins.
 
 | Chord       | Action              |
 | ----------- | ------------------- |
-| `<C-S-x>`   | `copy_mode`         |
-| `<C-S-X>`   | `copy_mode` (alias) |
+| `<C-S-x>`   | `copy_mode` |
 
 See [Copy mode](copy-mode.md) for the modal bindings.
 
@@ -191,6 +192,10 @@ See [Copy mode](copy-mode.md) for the modal bindings.
 
 | Chord        | Action                      |
 | ------------ | --------------------------- |
+| `<leader>n` | Navigate workspaces, tabs and panes |
+| `<leader>l` | Open the Lua REPL |
+| `<leader>c` | Open the command line |
+| `<leader>a` | Open Activity Center |
 | `<leader>r`  | Rename current tab          |
 | `<leader>uu` | Reload config               |
 | `<leader>p`  | Open the command palette    |
@@ -208,9 +213,7 @@ See [Copy mode](copy-mode.md) for the modal bindings.
 | `<C-S-equal>` | Increase font size by 0.5 |
 | `<C-0>`       | Reset font size           |
 
-These are bound to inline Lua callbacks in `conf/init.lua`; see
-[Config snippets](examples/config-snippets.md#font-size-shortcuts) for the
-pattern.
+See the [default font actions](../conf/init.lua).
 
 ## Overriding keymaps
 
@@ -219,7 +222,7 @@ local hollow = require("hollow")
 
 -- Replace an action
 hollow.keymap.set("<C-t>", function()
-  hollow.term.new_tab({ domain = "UbuntuWsl" })
+  hollow.term.new_tab({ domain = "UbuntuWSL" })
 end, { desc = "new tab in wsl" })
 
 -- Remove a binding
@@ -246,7 +249,7 @@ hollow.config.set({ load_default_keymaps = false })
 
 -- Define only the bindings you want
 hollow.keymap.set("<C-t>", "new_tab")
-hollow.keymap.set("<C-S-x>", "close_tab")
+hollow.keymap.set("<leader>x", "close_tab")
 ```
 
 Note: `set_leader` is not affected by this flag — it is config, not a
