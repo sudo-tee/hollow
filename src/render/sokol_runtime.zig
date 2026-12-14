@@ -7405,6 +7405,7 @@ fn frameCb(user_data: ?*anyopaque) callconv(.c) void {
         } else cmd_ipc.finishScreenshot(app, null, 0, 0);
     }
     c.sg_commit();
+    app.startup_profile.finish();
     if (shader_notice.slice().len != 0) {
         if (app.lua) |*runtime| runtime.notifyError(shader_notice.slice());
     }
