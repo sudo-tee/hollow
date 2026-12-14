@@ -908,7 +908,7 @@ function M.setup(hollow, host_api)
   register(hollow, "reload_config", {
     run = function()
       hollow.config.reload()
-      hollow.ui.notify.info("Config reloaded", { ttl = 1200 })
+      hollow.ui.notify.info("Config reload requested", { ttl = 1200 })
     end,
     desc = "Reload configuration",
     category = "general",

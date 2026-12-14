@@ -281,8 +281,14 @@ Programmatic reload:
 hollow.config.reload()
 ```
 
-Reloading re-runs base + override and reapplies the merged result, so
-behaviour matches startup.
+Reload is queued. Before replacing the active Lua session, Hollow checks
+the base and override files on disk for read and syntax errors. If a check
+fails, Hollow shows the error and keeps your current settings and bindings.
+Fix the file, save it, and reload again.
+
+After the checks pass, Hollow loads the base and override again as it does
+at startup. Runtime errors, errors in imported modules, and files changed
+between checking and loading can still cause a partial reload.
 
 ## Source of truth
 

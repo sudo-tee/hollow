@@ -2251,6 +2251,28 @@ pub const App = struct {
     pub fn reloadConfig(self: *App) bool {
         if (!self.using_embedded_base_config and self.base_config_path == null and self.override_config_path == null) return false;
 
+        // Check the same disk files as tryInitLua before disturbing the live session.
+        if (self.lua) |*lua| {
+            const paths = [_]?[]const u8{
+                if (self.using_embedded_base_config) null else self.base_config_path,
+                self.override_config_path,
+            };
+            for (paths) |maybe_path| {
+                const path = maybe_path orelse continue;
+                const diagnostic = lua.checkFile(self.allocator, path) catch |err| {
+                    std.log.warn("config reload cancelled for {s}: {s}", .{ path, @errorName(err) });
+                    lua.notifyError("Could not check config. Kept current settings.");
+                    return false;
+                };
+                if (diagnostic) |message| {
+                    defer self.allocator.free(message);
+                    std.log.warn("config reload cancelled: {s}", .{message});
+                    lua.notifyError(message);
+                    return false;
+                }
+            }
+        }
+
         const command_states = if (self.lua) |*lua| lua.exportCommandStates() catch |err| {
             std.log.err("config reload: could not preserve command state: {s}", .{@errorName(err)});
             return false;
@@ -3664,6 +3686,25 @@ test "factory pane metadata and reload retain native identity while rebuilding L
     @import("app/lua_panes.zig").restoreAll(app);
     try std.testing.expect(pane.asLua().?.ref >= 0);
     try std.testing.expectEqual(@as(c_int, 0), app.lua.?.context.api.get_top(app.lua.?.state));
+}
+
+test "malformed override preserves the active Lua session on reload" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io.get(), .{ .sub_path = "init.lua", .data = "local =" });
+    const app = try a.create(App);
+    defer a.destroy(app);
+    app.* = App.init(a);
+    defer app.deinit();
+    app.using_embedded_base_config = true;
+    const root = try tmp.dir.realPathFileAlloc(io.get(), ".", a);
+    defer a.free(root);
+    app.override_config_path = try std.fs.path.join(a, &.{ root, "init.lua" });
+    app.lua = try LuaRuntime.initForTests(a, &app.config);
+    try app.lua.?.runString("live_config = 42");
+    try std.testing.expect(!app.reloadConfig());
+    try app.lua.?.runString("assert(live_config == 42)");
 }
 
 test "Lua pane tags share the command store and survive Lua reloads" {
