@@ -2726,6 +2726,7 @@ fn selectionRedrawRange(previous: ?selection.Range, current: ?selection.Range) ?
 const ROW_MAP_EMPTY: ghostty.RowId = 0; // sentinel: slot is unoccupied
 const PaneCacheEntry = struct {
     pane: *const Pane,
+    pane_id: usize,
     cache: PaneCache,
     /// Newly created or resized render targets must be cleared on their next
     /// render pass; LOAD on an uninitialized RT leaves visible garbage.
@@ -2780,6 +2781,7 @@ const PaneCacheEntry = struct {
     has_cursor_state: bool = false,
     last_selection_range: ?selection.Range = null,
 };
+var g_checked_close_generation: ?u64 = null;
 var g_pane_caches: [MAX_PANE_CACHES]?PaneCacheEntry = @splat(null);
 
 /// Find or create a PaneCacheEntry for the given pane at the given pixel dimensions.
@@ -2834,6 +2836,7 @@ fn getOrCreatePaneCacheEntry(pane: *const Pane, w: u32, h: u32) ?*PaneCacheEntry
     }
     var new_entry = PaneCacheEntry{
         .pane = pane,
+        .pane_id = pane.id,
         .cache = PaneCache.init(w, h),
         .needs_clear = true,
         .force_full_frames = 2,
@@ -2875,6 +2878,7 @@ fn releasePaneCache(pane: *const Pane) void {
 }
 
 fn releaseAllPaneCaches() void {
+    g_checked_close_generation = null;
     for (&g_pane_caches) |*slot| {
         if (slot.*) |*entry| {
             entry.cache.deinit();
@@ -5895,13 +5899,20 @@ fn initCb(user_data: ?*anyopaque) callconv(.c) void {
 /// Called once per frame after tick() has already cleaned up dead panes.
 /// O(MAX_PANE_CACHES × live_pane_count) — negligible cost.
 fn evictStalePaneCaches(app: *App) void {
+    // Most frames only update existing panes. Coalesce all closures from
+    // this tick into one sweep, after the mux has removed the dead panes.
+    const generation = app.mux.?.pane_close_generation;
+    if (g_checked_close_generation == generation) return;
+    g_checked_close_generation = generation;
+
     for (&g_pane_caches) |*slot| {
         const entry = if (slot.*) |*entry| entry else continue;
         // Check if this pane pointer is still alive in the mux.
         var found = false;
         var iter = app.mux.?.paneIterator();
         while (iter.next()) |live_pane| {
-            if (live_pane == entry.pane) {
+            // The allocator can reuse a closed pane's address in the same tick.
+            if (live_pane == entry.pane and live_pane.id == entry.pane_id) {
                 found = true;
                 break;
             }

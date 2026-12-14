@@ -57,6 +57,8 @@ pub const Mux = struct {
     host_context: ?*anyopaque = null,
     host_wake: @import("../pty/wake.zig").Wake = .{},
     pane_created: ?*const fn (*anyopaque, *Pane) void = null,
+    /// Changes before a published pane is destroyed, including child exits.
+    pane_close_generation: u64 = 0,
     pane_closing: ?*const fn (*anyopaque, *Pane) void = null,
     spawn_filter: @import("../pty/spawn_spec.zig").Filter = .{},
     pty_host: @import("../pty/spawn_spec.zig").HostResolver = .{},
@@ -161,6 +163,7 @@ pub const Mux = struct {
     }
 
     fn notifyClosing(self: *Mux, pane: *Pane) void {
+        self.pane_close_generation +%= 1;
         const context = self.host_context orelse return;
         if (self.pane_closing) |callback| callback(context, pane);
     }

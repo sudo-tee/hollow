@@ -106,7 +106,9 @@ test "pane lifecycle callbacks cover creation closure and moves without duplicat
     try std.testing.expect(mux.movePaneToWorkspace(&runtime, first.id, 1));
     try std.testing.expectEqual(@as(usize, 5), recorder.created);
     try std.testing.expectEqual(@as(usize, 0), recorder.closed);
+    try std.testing.expectEqual(@as(u64, 0), mux.pane_close_generation);
     _ = mux.closePaneById(&runtime, first.id);
+    try std.testing.expectEqual(@as(u64, 1), mux.pane_close_generation);
     try std.testing.expectEqual(@as(usize, 1), recorder.closed);
     _ = mux.closeTabAt(&runtime, 0);
     try std.testing.expectEqual(@as(usize, 2), recorder.closed);
@@ -120,7 +122,9 @@ test "pane lifecycle callbacks cover creation closure and moves without duplicat
     try std.testing.expect(mux.closeWorkspace(&runtime, null));
     try std.testing.expectEqual(@as(usize, 7), recorder.created);
     try std.testing.expectEqual(@as(usize, 7), recorder.closed);
+    try std.testing.expectEqual(@as(u64, 7), mux.pane_close_generation);
     _ = mux.closePaneById(&runtime, 0);
+    try std.testing.expectEqual(@as(u64, 7), mux.pane_close_generation);
     try std.testing.expectEqual(@as(usize, 7), recorder.closed);
     try std.testing.expect(recorder.all_panes_resolved);
 }
