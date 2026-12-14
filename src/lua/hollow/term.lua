@@ -322,6 +322,18 @@ function M.setup(hollow, host_api)
     return workspaces
   end
 
+  -- Lookups must respect list providers replaced by config or plugins.
+  local native_tabs, native_workspaces = hollow.term.tabs, hollow.term.workspaces
+
+  local function by_id(items, id)
+    for _, item in ipairs(items) do
+      if item.id == id then
+        return item
+      end
+    end
+    return nil
+  end
+
   --- Workspaces with their tabs and workspace-scoped `docks`; global docks
   --- are listed by `hollow.term.docks()`.
   function hollow.term.mux_tree()
@@ -358,9 +370,14 @@ function M.setup(hollow, host_api)
     if type(id) ~= "number" then
       error("hollow.term.workspace_by_id(id) expects a workspace id")
     end
-    for _, workspace in ipairs(hollow.term.workspaces()) do
-      if workspace.id == id then
-        return workspace
+    if hollow.term.workspaces ~= native_workspaces then
+      return by_id(hollow.term.workspaces(), id)
+    end
+    local count = host_api.get_workspace_count and host_api.get_workspace_count() or 0
+    for i = 0, count - 1 do
+      local candidate = host_api.get_workspace_id and host_api.get_workspace_id(i) or (i + 1)
+      if candidate == id then
+        return workspace_snapshot(i)
       end
     end
     return nil
@@ -586,12 +603,17 @@ function M.setup(hollow, host_api)
   end
 
   function hollow.term.tab_by_id(id)
-    for _, tab in ipairs(hollow.term.tabs()) do
-      if tab.id == id then
-        return tab
-      end
+    if hollow.term.tabs ~= native_tabs or not host_api.get_tab_index_by_id then
+      return by_id(hollow.term.tabs(), id)
     end
-    return nil
+    if type(id) ~= "number" or id < 0 or id % 1 ~= 0 then
+      return nil
+    end
+    local index = host_api.get_tab_index_by_id(id)
+    if index == nil then
+      return nil
+    end
+    return tab_snapshot(id, index)
   end
 
   function hollow.term.new_tab(opts)
@@ -1453,7 +1475,12 @@ function M.setup(hollow, host_api)
   return {
     domain_snapshot = domain_snapshot,
     pane_snapshot = pane_snapshot,
-    workspace_snapshot = workspace_snapshot,
+    workspace_snapshot = function(index)
+      if hollow.term.workspaces ~= native_workspaces then
+        return hollow.term.workspaces()[index + 1]
+      end
+      return workspace_snapshot(index)
+    end,
     tab_snapshot = tab_snapshot,
     command_started = command_started,
     command_finished = command_finished,

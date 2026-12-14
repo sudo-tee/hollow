@@ -73,7 +73,7 @@ function M.setup(hollow, state, term_helpers)
     return { tab = hollow.term.tab_by_id(payload.tab_id) }
   end
   local function adapt_workspace_new(payload)
-    local w = hollow.term.workspaces()[payload.workspace_index + 1]
+    local w = term_helpers.workspace_snapshot(payload.workspace_index)
     return { workspace = w, index = payload.workspace_index + 1 }
   end
   local function adapt_workspace_closed(payload)
