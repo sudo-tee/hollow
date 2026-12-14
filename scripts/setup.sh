@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$SCRIPT_DIR/.."
 PATCHES_DIR="$ROOT/patches"
 BUSTED_VERSION="${BUSTED_VERSION:-2.3.0}"
-GHOSTTY_PACKAGE="ghostty-1.4.1-dev-5UdBC7-oiwU2k4MgCVO7s24JpeCZz0yPwjEUgqE2H4Ob"
+GHOSTTY_PACKAGE="ghostty-1.4.1-dev-5UdBC9VIsAXr_WTePhvqdPvkznxtDut6pE0flQdofJ-u"
 
 "$SCRIPT_DIR/check-zig-version.sh"
 
@@ -101,6 +101,7 @@ apply_package_patch() {
 apply_patch "third_party/sokol" "$PATCHES_DIR/sokol-no-vsync.patch"
 apply_patch "third_party/sokol" "$PATCHES_DIR/sokol-image-region.patch"
 apply_patch "third_party/sokol" "$PATCHES_DIR/sokol-win32-startup.patch"
+apply_patch "third_party/sokol" "$PATCHES_DIR/sokol-win32-key-event.patch"
 apply_patch "third_party/sokol" "$PATCHES_DIR/sokol-transparent-window.patch"
 apply_patch "third_party/sokol" "$PATCHES_DIR/sokol-not-allowed-cursor.patch"
 

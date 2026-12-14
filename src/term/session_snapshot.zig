@@ -83,14 +83,11 @@ fn encode(terminal: ?*anyopaque) ![]u8 {
 }
 
 fn plain(terminal: ?*anyopaque) ![]u8 {
-    var options = std.mem.zeroes(g.GhosttyFormatterTerminalOptions);
-    options.size = @sizeOf(g.GhosttyFormatterTerminalOptions);
-    options.emit = @intCast(g.GHOSTTY_FORMATTER_FORMAT_PLAIN);
-    options.extra.size = @sizeOf(g.GhosttyFormatterTerminalExtra);
-    options.extra.screen.size = @sizeOf(g.GhosttyFormatterScreenExtra);
     var formatter: g.GhosttyFormatter = null;
-    try check(g.ghostty_formatter_terminal_new(null, &formatter, @ptrCast(terminal), options));
+    try check(g.ghostty_formatter_terminal_new(null, &formatter, @ptrCast(terminal)));
     defer g.ghostty_formatter_free(formatter);
+    const trim = false;
+    try check(g.ghostty_formatter_set(formatter, g.GHOSTTY_FORMATTER_OPT_TRIM, &trim));
     var ptr: [*c]u8 = null;
     var len: usize = 0;
     try check(g.ghostty_formatter_format_alloc(formatter, null, &ptr, &len));

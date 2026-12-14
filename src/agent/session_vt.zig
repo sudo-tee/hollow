@@ -221,30 +221,15 @@ pub const Vt = struct {
     /// VT formatter fallback for clients with a different ghostty build:
     /// active screen and scrollback with styles, modes, and cursor.
     pub fn formatVt(self: *Vt, allocator: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
-        var screen_extra = std.mem.zeroes(g.GhosttyFormatterScreenExtra);
-        screen_extra.size = @sizeOf(g.GhosttyFormatterScreenExtra);
-        screen_extra.cursor = true;
-        screen_extra.style = true;
-        screen_extra.hyperlink = true;
-        screen_extra.protection = true;
-        screen_extra.kitty_keyboard = true;
-        screen_extra.charsets = true;
-        var extra = std.mem.zeroes(g.GhosttyFormatterTerminalExtra);
-        extra.size = @sizeOf(g.GhosttyFormatterTerminalExtra);
-        extra.palette = true;
-        extra.modes = true;
-        extra.scrolling_region = true;
-        extra.tabstops = true;
-        extra.pwd = true;
-        extra.keyboard = true;
-        extra.screen = screen_extra;
-        var options = std.mem.zeroes(g.GhosttyFormatterTerminalOptions);
-        options.size = @sizeOf(g.GhosttyFormatterTerminalOptions);
-        options.emit = @intCast(g.GHOSTTY_FORMATTER_FORMAT_VT);
-        options.extra = extra;
         var formatter: g.GhosttyFormatter = null;
-        try check(g.ghostty_formatter_terminal_new(null, &formatter, self.terminal, options));
+        try check(g.ghostty_formatter_terminal_new(null, &formatter, self.terminal));
         defer g.ghostty_formatter_free(formatter);
+        const emit: g.GhosttyFormatterFormat = g.GHOSTTY_FORMATTER_FORMAT_VT;
+        const extras: g.GhosttyFormatterExtras = g.GHOSTTY_FORMATTER_EXTRAS_ALL;
+        const trim = false;
+        try check(g.ghostty_formatter_set(formatter, g.GHOSTTY_FORMATTER_OPT_EMIT, &emit));
+        try check(g.ghostty_formatter_set(formatter, g.GHOSTTY_FORMATTER_OPT_EXTRAS, &extras));
+        try check(g.ghostty_formatter_set(formatter, g.GHOSTTY_FORMATTER_OPT_TRIM, &trim));
         var sink: Sink = .{ .allocator = allocator, .out = out };
         const writer: g.GhosttyWriter = .{ .write = Sink.write, .userdata = &sink };
         check(g.ghostty_formatter_format(formatter, writer)) catch |err| {
@@ -357,14 +342,11 @@ pub fn restore(bytes: []const u8, scrollback_bytes: usize) !g.GhosttyTerminal {
 
 /// Plain text of the active screen and scrollback (tests and debugging).
 pub fn plain(terminal: g.GhosttyTerminal, allocator: std.mem.Allocator) ![]u8 {
-    var options = std.mem.zeroes(g.GhosttyFormatterTerminalOptions);
-    options.size = @sizeOf(g.GhosttyFormatterTerminalOptions);
-    options.emit = @intCast(g.GHOSTTY_FORMATTER_FORMAT_PLAIN);
-    options.extra.size = @sizeOf(g.GhosttyFormatterTerminalExtra);
-    options.extra.screen.size = @sizeOf(g.GhosttyFormatterScreenExtra);
     var formatter: g.GhosttyFormatter = null;
-    try check(g.ghostty_formatter_terminal_new(null, &formatter, terminal, options));
+    try check(g.ghostty_formatter_terminal_new(null, &formatter, terminal));
     defer g.ghostty_formatter_free(formatter);
+    const trim = false;
+    try check(g.ghostty_formatter_set(formatter, g.GHOSTTY_FORMATTER_OPT_TRIM, &trim));
     var ptr: [*c]u8 = null;
     var len: usize = 0;
     try check(g.ghostty_formatter_format_alloc(formatter, null, &ptr, &len));

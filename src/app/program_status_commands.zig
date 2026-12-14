@@ -247,10 +247,10 @@ test "socket and OSC queries share state, pane targeting, and validation without
     defer done.deinit(a);
     try std.testing.expect(@import("session_controller.zig").sendTextToPane(app, pane.id, "script input"));
     pane.program_status.setFocused(true);
-    try std.testing.expect(app.enqueueKey(.escape, ghostty.Mods.none, .release, false));
+    try std.testing.expect(app.enqueueKey(.escape, ghostty.Mods.none, .release, false, null));
     @import("input.zig").processInputQueue(app);
     try std.testing.expectEqual(@as(usize, 1), pane.program_status.records.items.len);
-    try std.testing.expect(app.enqueueKey(.escape, ghostty.Mods.none, .press, false));
+    try std.testing.expect(app.enqueueKey(.escape, ghostty.Mods.none, .press, false, null));
     @import("input.zig").processInputQueue(app);
     try std.testing.expectEqual(@as(usize, 0), pane.program_status.records.items.len);
     var done_again = try execute(app, pane.id, "program_status_set", completed.value);

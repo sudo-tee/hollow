@@ -8851,6 +8851,7 @@ fn handleKeyDown(app: *App, event: c.sapp_event) void {
         .mods = mods,
         .is_altgr = is_altgr,
         .repeat = event.key_repeat,
+        .windows = if (app.config.win32_input) windowsKey(event, mods) else null,
     };
     g_char_claimed = false;
     if (key_down.typesText()) {
@@ -8883,12 +8884,14 @@ const PendingKeyDown = struct {
     mods: u32,
     is_altgr: bool,
     repeat: bool,
+    windows: ?input.WindowsKey = null,
 
     /// Plain, Shift or AltGr layout keys: their text depends on the keyboard
     /// layout, while key names are US physical positions.
     fn typesText(self: PendingKeyDown) bool {
         const can_have_paired_char = (self.mods & (ghostty.Mods.ctrl | ghostty.Mods.alt | ghostty.Mods.super)) == 0 or self.is_altgr;
-        return can_have_paired_char and text_helpers.isLayoutTextKey(self.key);
+        return can_have_paired_char and (text_helpers.isLayoutTextKey(self.key) or
+            (self.windows != null and self.windows.?.layout_text));
     }
 };
 
@@ -8946,7 +8949,11 @@ fn finishKeyDown(app: *App, k: PendingKeyDown, text: ?[]const u8, frame_count: u
     // Defer the actual DLL call (encodeKey) to the frame thread via the queue.
     // This prevents a data race with syncKeyEncoder / syncMouseEncoder which
     // run on the frame thread inside tickPanes / resizeAllPanes.
-    if (k.key != .unidentified) _ = app.enqueueKey(k.key, k.mods, if (k.repeat) .repeat else .press, k.is_altgr);
+    if (k.key != .unidentified or k.windows != null) {
+        var windows = k.windows;
+        if (windows) |*native| native.layout_text = k.typesText();
+        _ = app.enqueueKey(k.key, k.mods, if (k.repeat) .repeat else .press, k.is_altgr, windows);
+    }
     return false;
 }
 
@@ -8986,7 +8993,8 @@ fn handleKeyUp(app: *App, event: c.sapp_event) void {
         c.sapp_consume_event();
         return;
     }
-    if (key != .unidentified) _ = app.enqueueKey(key, mods, .release, is_altgr);
+    const windows = if (app.config.win32_input) windowsKey(event, mods) else null;
+    if (key != .unidentified or windows != null) _ = app.enqueueKey(key, mods, .release, is_altgr, windows);
 }
 
 fn handleChar(app: *App, event: c.sapp_event) void {
@@ -9002,7 +9010,9 @@ fn handleChar(app: *App, event: c.sapp_event) void {
             encodeCodepoint(event.char_code, &text_buf) orelse ""
         else
             "";
-        if (finishKeyDown(app, pending, typed, event.frame_count)) {
+        if ((pending.key == .unidentified and typed.len > 0 and dispatchOrphanText(app, typed)) or
+            finishKeyDown(app, pending, typed, event.frame_count))
+        {
             c.sapp_consume_event();
             return;
         }
@@ -10324,6 +10334,30 @@ pub fn altGrAdjustedModsFor(mods: u32, alt_right_down: bool) u32 {
 
 fn altGrAdjustedMods(mods: u32) u32 {
     return altGrAdjustedModsFor(mods, g_right_alt_down);
+}
+
+fn windowsKey(event: c.sapp_event, mods: u32) ?input.WindowsKey {
+    if (comptime builtin.os.tag != .windows) return null;
+    const vk = event.win32_virtual_key;
+    // VK_PROCESSKEY and VK_PACKET can produce independent IME/compose text.
+    if (vk == 0 or vk > 0xFF or vk == 0xE5 or vk == 0xE7) return null;
+    var encoder_mods = mods;
+    if (win32.GetKeyState(0x14) & 1 != 0) encoder_mods |= ghostty.Mods.caps_lock; // VK_CAPITAL
+    if (win32.GetKeyState(0x90) & 1 != 0) encoder_mods |= ghostty.Mods.num_lock; // VK_NUMLOCK
+    if (win32.GetKeyState(0xA1) < 0) encoder_mods |= ghostty.Mods.shift_side; // VK_RSHIFT
+    if (win32.GetKeyState(0xA3) < 0) encoder_mods |= ghostty.Mods.ctrl_side; // VK_RCONTROL
+    if (win32.rightAltDown()) encoder_mods |= ghostty.Mods.alt_side;
+    if (win32.GetKeyState(0x5C) < 0) encoder_mods |= ghostty.Mods.super_side; // VK_RWIN
+    return .{
+        .event = .{
+            .virtual_key = vk,
+            .scan_code = event.win32_scan_code & 0xFF,
+            .extended = event.win32_scan_code & 0x100 != 0,
+        },
+        .mods = encoder_mods,
+        // VK_NUMPAD0 through VK_DIVIDE includes digits and operators.
+        .layout_text = vk >= 0x60 and vk <= 0x6F,
+    };
 }
 
 fn ghosttyMods(modifiers: u32) u32 {

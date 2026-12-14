@@ -4,9 +4,10 @@
     .fingerprint = 0x523e250065f12856,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
+        // libghostty-vt 1.1.0
         .ghostty = .{
-            .url = "git+https://github.com/ghostty-org/ghostty.git#fef7af4e19f6d8b0361c49e6190b81f3a64a999b",
-            .hash = "ghostty-1.4.1-dev-5UdBC7-oiwU2k4MgCVO7s24JpeCZz0yPwjEUgqE2H4Ob",
+            .url = "git+https://github.com/ghostty-org/ghostty.git#58deb5fb92503433c9da25047f9e7932b0ef1a2c",
+            .hash = "ghostty-1.4.1-dev-5UdBC9VIsAXr_WTePhvqdPvkznxtDut6pE0flQdofJ-u",
         },
         .fontdeps = .{ .path = "vendor/ghostty-fontdeps", .lazy = true },
         .zluajit = .{ .path = "third_party/lua-zluajit" },

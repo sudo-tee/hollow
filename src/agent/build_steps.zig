@@ -64,6 +64,7 @@ fn addSessionVt(b: *std.Build, module: *std.Build.Module, target: std.Build.Reso
         .optimize = if (optimize == .debug) .fast else optimize,
         .simd = true,
         .@"emit-lib-vt" = true,
+        .@"app-runtime" = .none,
     });
     const vt = ghostty.artifact("ghostty-vt-static");
     module.linkLibrary(vt);

@@ -55,6 +55,7 @@ in the shipped base config.
 | `vsync`                                                                           | boolean                        | Renderer vsync                                                  |
 | `synchronized_output`                                                             | boolean                        | Hold last frame during DEC mode 2026 (default `true`)           |
 | `alternate_screen_resize_nudge`                                                   | boolean                        | Delayed resize cycle on alternate-screen entry (default `true`) |
+| `win32_input` | boolean | Enable Win32 key records for native ConPTY panes that advertise mode 9001. Defaults to false. Leave it disabled for programs that require raw VT keyboard input. |
 | `hide_mouse_cursor_when_typing`                                                   | boolean                        | Hide OS mouse cursor during keyboard input                      |
 | `paste_protection`                                                                | boolean                        | Confirm pastes that could run commands (default `true`)         |
 | `terminal_menu`                                                                   | boolean                        | Right-click terminal menu (default `true`)                      |

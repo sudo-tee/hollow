@@ -61,24 +61,14 @@ static GhosttyTerminal new_source(uint16_t cols, uint16_t rows) {
 }
 
 static void format(GhosttyTerminal t, bool vt, uint8_t **out, size_t *len) {
-  GhosttyFormatterTerminalOptions opts = GHOSTTY_INIT_SIZED(GhosttyFormatterTerminalOptions);
-  opts.emit = vt ? GHOSTTY_FORMATTER_FORMAT_VT : GHOSTTY_FORMATTER_FORMAT_PLAIN;
-  opts.extra = (GhosttyFormatterTerminalExtra)GHOSTTY_INIT_SIZED(GhosttyFormatterTerminalExtra);
-  opts.extra.palette = vt;
-  opts.extra.modes = vt;
-  opts.extra.scrolling_region = vt;
-  opts.extra.tabstops = vt;
-  opts.extra.pwd = vt;
-  opts.extra.keyboard = vt;
-  opts.extra.screen = (GhosttyFormatterScreenExtra)GHOSTTY_INIT_SIZED(GhosttyFormatterScreenExtra);
-  opts.extra.screen.cursor = vt;
-  opts.extra.screen.style = vt;
-  opts.extra.screen.hyperlink = vt;
-  opts.extra.screen.protection = vt;
-  opts.extra.screen.kitty_keyboard = vt;
-  opts.extra.screen.charsets = vt;
   GhosttyFormatter f = NULL;
-  CHECK(ghostty_formatter_terminal_new(NULL, &f, t, opts));
+  CHECK(ghostty_formatter_terminal_new(NULL, &f, t));
+  const GhosttyFormatterFormat emit = vt ? GHOSTTY_FORMATTER_FORMAT_VT : GHOSTTY_FORMATTER_FORMAT_PLAIN;
+  const GhosttyFormatterExtras extras = vt ? GHOSTTY_FORMATTER_EXTRAS_ALL : GHOSTTY_FORMATTER_EXTRAS_NONE;
+  const bool trim = false;
+  CHECK(ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_EMIT, &emit));
+  CHECK(ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_EXTRAS, &extras));
+  CHECK(ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_TRIM, &trim));
   CHECK(ghostty_formatter_format_alloc(f, NULL, out, len));
   ghostty_formatter_free(f);
 }

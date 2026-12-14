@@ -578,6 +578,7 @@ pub const Config = struct {
     max_fps: u32 = 120,
     /// Hide the OS mouse cursor while keyboard input is active. Mouse motion
     /// shows it again.
+    win32_input: bool = false,
     hide_mouse_cursor_when_typing: bool = true,
     /// Optional lower frame cap applied only when the app is visually idle.
     /// Set to 0 to disable the idle-specific cap.

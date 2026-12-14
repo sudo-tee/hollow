@@ -64,6 +64,15 @@ pub const Pty = union(enum) {
         };
     }
 
+    pub fn usesConPty(self: *const Pty) bool {
+        if (comptime builtin.os.tag != .windows) return false;
+        return switch (self.*) {
+            .native => true,
+            .session => |*session| session.connection.options.connector.argv.len == 0,
+            .agent => false,
+        };
+    }
+
     pub fn setFocused(self: *Pty, focused: bool) void {
         if (self.* == .agent) self.agent.setFocused(focused);
     }
