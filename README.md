@@ -32,7 +32,8 @@ a layout you like, save it with the project and open it again from the workspace
 ## Try it without writing any Lua
 
 Extract the complete [release](https://github.com/sudo-tee/hollow/releases)
-and run `hollow.exe` on Windows. Keep the `agents/` folder beside it.
+and run `hollow.exe` on Windows.
+Keep `hollow-native.exe`, `lua.dll` and the `agents/` folder beside it.
 Hollow discovers your installed WSL distributions and deploys its Linux helper
 when you connect. [Linux support](docs/platforms/linux.md) is basic and
 requires X11 or XWayland. [macOS](docs/platforms/macos.md) is planned.
@@ -42,7 +43,7 @@ requires X11 or XWayland. [macOS](docs/platforms/macos.md) is planned.
 | See what I can do | Press `Ctrl+Space`, release it and pause for hints |
 | Open a project or switch shells | `Ctrl+Shift+P` opens the [workspace picker](docs/workspace-picker.md) |
 | Run tests next to my editor | `Ctrl+\` splits the pane vertically |
-| Give one pane the whole tab | Press `Ctrl+Shift+M` again to return to the split |
+| Give one pane the whole tab | Press `Ctrl+Shift+M` to toggle the maximized pane |
 | Find an error in the output | `Ctrl+Space` then `f` opens [Find](docs/find.md) |
 | Jump to a pane in another tab | `Ctrl+Space` then `n` opens the navigator |
 
@@ -56,9 +57,7 @@ Keep an editor and a test watcher in one tab and a server in another.
 [`.hollow/workspace.json`](docs/workflows.md#open-a-project-with-its-tools-ready)
 so the next person who opens the project can use it too.
 
-<!-- Screenshot: Show the editor and test watcher with a floating Git shell. Uncomment after adding the file.
-![An editor, test watcher and floating shell in one tab](assets/project-layout.png)
--->
+![Neovim beside a test watcher, with a floating Git shell and a separate Server tab](assets/project-layout.png)
 
 ### Move between Windows, WSL and a remote machine
 
@@ -67,9 +66,7 @@ workspace for logs. Hollow calls each shell or connection a **domain**.
 The [picker](docs/workspace-picker.md) groups projects and sessions by domain.
 You can also [work inside Docker or Podman](docs/reference/lua/host.md).
 
-<!-- Screenshot: Expand a WSL domain alongside an SSH host with an open workspace above them.
-![Workspace picker with local and remote projects](assets/workspace-picker.png)
--->
+![Workspace picker with open workspaces, UbuntuWSL projects and an option to load the staging SSH domain](assets/workspace-picker.png)
 
 ### Make the interface yours
 
@@ -79,9 +76,7 @@ shells, add a sidebar or open an interactive picker. Start with a
 [small custom bar](docs/workflows.md#build-a-smaller-top-bar) or explore
 [UI recipes](docs/examples/ui-recipes.md) and [plugins](docs/plugins.md).
 
-<!-- Screenshot: Use the same project as above, with a custom bar and Lua sidebar.
-![The same project with a custom top bar and sidebar](assets/custom-ui.png)
--->
+![The Field Notes workspace with a custom top bar and Lua project sidebar](assets/custom-ui.png)
 
 ### Keep an eye on builds and agents
 
@@ -91,9 +86,7 @@ or [wait for a command to finish](docs/reference/cli/events.md).
 [Coding agents](docs/agent-integrations.md) can use the same CLI to inspect
 output and target a specific pane.
 
-<!-- Screenshot: Capture a running build and a completed task in Activity Center.
-![Activity Center showing build progress and recent results](assets/activity-center.png)
--->
+![Activity Center showing a build at 62% and a completed test run](assets/activity-center.png)
 
 ## We have rex at home
 

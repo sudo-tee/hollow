@@ -13,41 +13,42 @@ Replace those commands with your own, or omit `command` for a plain shell.
 
 1. Save this as `.hollow/workspace.json` inside the project.
 
-```json
-{
-  "name": "web",
-  "tabs": [
-    {
-      "name": "editor",
-      "panes": [{ "cwd": ".", "command": "nvim", "main": true }]
-    },
-    {
-      "name": "dev",
-      "layout": "vertical",
-      "panes": [
-        { "cwd": ".", "command": "npm run dev" },
-        { "cwd": ".", "size": 0.35 }
-      ]
-    }
-  ]
-}
-```
+   ```json
+   {
+     "name": "web",
+     "tabs": [
+       {
+         "name": "editor",
+         "panes": [{ "cwd": ".", "command": "nvim", "main": true }]
+       },
+       {
+         "name": "dev",
+         "layout": "vertical",
+         "panes": [
+           { "cwd": ".", "command": "npm run dev" },
+           { "cwd": ".", "size": 0.35 }
+         ]
+       }
+     ]
+   }
+   ```
 
 2. Tell the picker where to find your projects. For a Windows checkout
    at `C:/code/web`, use the parent directory as the root.
 
-```lua
-local hollow = require("hollow")
+   ```lua
+   local hollow = require("hollow")
 
-hollow.ui.workspace.configure({
-  sources = {
-    { domain = "pwsh", roots = { "C:/code" } },
-  },
-})
-```
+   hollow.ui.workspace.configure({
+     sources = {
+       { domain = "pwsh", roots = { "C:/code" } },
+     },
+   })
+   ```
 
-3. Reload and press `Ctrl+Shift+P`. Search for the project and open its
-   project entry. Switch to **dev** with `Ctrl+Tab` and run tests in the spare shell.
+3. Reload and press `Ctrl+Shift+P`.
+   Search for the project and open its project entry.
+   Press `Ctrl+Tab` to switch to the second tab and run tests in the spare shell.
 
 For a checkout inside WSL, replace the `pwsh` source with the following
 entry. Adjust the distribution, domain and Linux path to match your setup.
@@ -87,12 +88,12 @@ hollow.config.set({
 2. In Bash, run `export HOLLOW_CHECK=still_here`.
 3. Save any work in temporary shells first. **Close the GUI window** to
    detach. Closing a pane, tab or workspace ends the corresponding processes.
-4. Reopen Hollow. If **builds** hasn't reopened, select it in the picker.
-   Run `echo "$HOLLOW_CHECK"`. Seeing `still_here` confirms you got the same shell back.
+4. Reopen Hollow.
+   If **builds** hasn't reopened, select it under **long_jobs** in the picker.
+   Run `echo "$HOLLOW_CHECK"`.
+   Seeing `still_here` confirms you got the same shell back.
 
-<!-- Screenshot: Show the saved builds session under long_jobs before reattaching.
-![The builds session available for reconnection](../assets/reattach.png)
--->
+![The detached builds workspace listed under long_jobs in the picker](../assets/reattach.png)
 
 The WSL distribution and session host must stay alive for this to work.
 [Program resume](program-resume.md) can start supported programs again

@@ -48,9 +48,7 @@ Press **Ctrl+Space**, release both keys and pause. Hollow shows the next
 keys you can press. This is the **leader** used throughout the docs.
 Press `Esc` to cancel.
 
-<!-- Screenshot: Capture the default leader preview over the two-pane layout.
-![Available shortcuts after pressing Ctrl+Space](../assets/leader-preview.png)
--->
+![Leader shortcut hints over an editor and test-output split](../assets/leader-preview.png)
 
 | After the leader, press… | To… |
 | --- | --- |
