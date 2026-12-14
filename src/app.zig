@@ -181,6 +181,35 @@ fn viewportIteratorRowIndex(visual_row: usize, visible_rows: usize) ?usize {
     return visual_row;
 }
 
+fn markVisibleTerminals(leaves: []const LayoutLeaf, active: ?*Pane) usize {
+    var count: usize = 0;
+    for (leaves) |leaf| {
+        const pane = leaf.pane;
+        if (pane.visible_for_pty_tick or !pane.isTerminal()) continue;
+        pane.visible_for_pty_tick = true;
+        if (pane != active) count += 1;
+    }
+    return count;
+}
+
+test "visible PTY budget counts each non-active terminal once" {
+    var active = Pane.init(std.testing.allocator);
+    var split = Pane.init(std.testing.allocator);
+    var surface: @import("ui/lua_surface.zig").LuaSurface = undefined;
+    var widget = Pane.initLua(std.testing.allocator, &surface);
+    const bounds = mux_mod.PaneBounds{ .x = 0, .y = 0, .width = 80, .height = 24 };
+    const leaves = [_]LayoutLeaf{
+        .{ .pane = &active, .bounds = bounds },
+        .{ .pane = &split, .bounds = bounds },
+        .{ .pane = &widget, .bounds = bounds },
+        .{ .pane = &split, .bounds = bounds },
+    };
+    try std.testing.expectEqual(@as(usize, 1), markVisibleTerminals(&leaves, &active));
+    try std.testing.expect(active.visible_for_pty_tick);
+    try std.testing.expect(split.visible_for_pty_tick);
+    try std.testing.expect(!widget.visible_for_pty_tick);
+}
+
 fn selectPtyBudgetNs(now_ns: i128, last_input_ns: i128, last_resize_ns: i128, last_output_ns: i128, previous_frame_slow: bool, pending_output_bytes: usize) i128 {
     const recent_input = last_input_ns != 0 and now_ns - last_input_ns < PTY_RECENT_ACTIVITY_NS;
     const recent_resize = last_resize_ns != 0 and now_ns - last_resize_ns < PTY_RECENT_ACTIVITY_NS;
@@ -2799,15 +2828,15 @@ pub const App = struct {
                 .nanoseconds = if (interacting) 500_000 else 1_000_000,
                 .panes = 0,
             };
+            // Rebuild visibility for this tick, even when the frame counter
+            // hasn't advanced (for example during startup or a tab switch).
             var count_panes = mux.paneIterator();
             while (count_panes.next()) |pane| {
-                if (!pane.isTerminal()) continue;
-                if (pane == active_pane) continue;
-                const is_visible = for (visible) |leaf| {
-                    if (leaf.pane == pane) break true;
-                } else false;
-                if (is_visible) visible_budget.panes += 1 else hidden_budget.panes += 1;
+                pane.visible_for_pty_tick = false;
+                if (pane != active_pane and pane.isTerminal()) hidden_budget.panes += 1;
             }
+            visible_budget.panes = markVisibleTerminals(visible, active_pane);
+            hidden_budget.panes -= visible_budget.panes;
             var panes = mux.paneIteratorActiveFirst();
             var pane_idx: usize = 0;
             var total_pty_read_ns: i128 = 0;
@@ -2830,9 +2859,7 @@ pub const App = struct {
                 if (!pane_has_keyboard_focus) term.clipboard_read.revoke(self.allocator);
                 term.clipboard_read.expire(self.allocator, io.nanoTimestamp());
                 const active_screen_before = term.active_screen;
-                const pane_is_visible = for (visible) |leaf| {
-                    if (leaf.pane == pane) break true;
-                } else false;
+                const pane_is_visible = pane.visible_for_pty_tick;
                 const background_budget = if (pane_is_visible) &visible_budget else &hidden_budget;
                 const pty_read_loops: usize = (pane_mod.PTY_HARD_BYTE_LIMIT + pane_mod.PTY_PARSE_CHUNK_BYTES - 1) / pane_mod.PTY_PARSE_CHUNK_BYTES;
                 const pty_read_bytes: usize = if (pane_is_active) pane_mod.PTY_HARD_BYTE_LIMIT else background_budget.byteQuota();
