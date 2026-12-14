@@ -29,6 +29,24 @@ dialog prevents it from opening. Find itself is stackable, like the Lua REPL,
 so another dialog can open above it without replacing that dialog's input.
 Lua-rendered panes are not searchable.
 
+## Find a pane across workspaces
+
+Forgot which shell printed an error? Press **Ctrl+Space**, release, then
+press **Shift+F**. You can also run `find_panes` from the command palette.
+
+1. Enter literal text such as `error.log` and press Enter.
+2. Each matching terminal appears once, with its location and a matching line.
+   Type to filter the results, or press Escape to stop.
+3. Press Enter on a result to focus that pane and open Find with the same
+   query. Use Enter and Shift+Enter to navigate its scrollback.
+
+The picker checks each open terminal's current viewport, including hidden
+panes and docks, in small batches. It uses the same limits as
+[`get_pane_text`](reference/lua/term.md) and matches within a single
+display row. It skips Lua panes and doesn't reconnect sessions. Output
+can change while the picker is open. For older output or a match that
+wraps across rows, open the pane and use **Ctrl+Space** then **f**.
+
 ## Lua
 
 ```lua

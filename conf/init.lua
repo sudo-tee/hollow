@@ -275,6 +275,7 @@ hollow.keymap.default("<C-S-x>", "copy_mode")
 hollow.keymap.default("<A-S-Up>", "prompt_jump_prev")
 hollow.keymap.default("<A-S-Down>", "prompt_jump_next")
 hollow.keymap.default("<leader>f", "find", { desc = "find text" })
+hollow.keymap.default("<leader>F", "find_panes", { desc = "search pane screens" })
 hollow.keymap.default("<leader>/", "find", { desc = "search" })
 hollow.keymap.default("<leader>q", "quick_select", { desc = "quick select" })
 

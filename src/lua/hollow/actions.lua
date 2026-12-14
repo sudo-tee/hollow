@@ -741,6 +741,14 @@ function M.setup(hollow, host_api)
     category = "scroll",
   })
 
+  register(hollow, "find_panes", {
+    run = function()
+      require("hollow.ui.widgets.find_panes").open(hollow)
+    end,
+    desc = "Search pane screens across workspaces",
+    category = "scroll",
+  })
+
   register(hollow, "copy_mode_search", {
     run = function()
       if copy_mode.is_active() then
