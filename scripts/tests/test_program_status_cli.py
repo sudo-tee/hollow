@@ -13,7 +13,8 @@ import threading
 import json
 import unittest
 
-MODULE = runpy.run_path(str(pathlib.Path(__file__).with_name("hollow-cli")))
+HOLLOW_CLI = pathlib.Path(__file__).resolve().parents[1] / "hollow-cli"
+MODULE = runpy.run_path(str(HOLLOW_CLI))
 
 
 class ProgramStatusCliTests(unittest.TestCase):
@@ -107,7 +108,7 @@ class ProgramStatusSocketTests(unittest.TestCase):
         return requests[0], result
 
     def clients(self):
-        return ([sys.executable, str(pathlib.Path(__file__).with_name("hollow-cli"))],
+        return ([sys.executable, str(HOLLOW_CLI)],
                 [os.environ["HOLLOW_NATIVE_CLI"], "cli"])
 
     def test_both_clients_send_shared_set_get_clear_requests(self):

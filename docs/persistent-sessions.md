@@ -110,7 +110,7 @@ Windows GUI connects to the named pipe directly.
 - The owner exits when its last session ends. It never kills live sessions on
   idle. `kill-server` is the escape hatch.
 - Linux and WSL owners with live sessions upgrade in place by re-executing the
-  new agent; see [the upgrade plan](persistent-sessions-upgrade-plan.md).
+  new agent; see [the upgrade plan](archive/persistent-sessions-upgrade-plan.md).
 - No auth token: same trust model as tmux. Connectors (ssh, wsl.exe)
   authenticate remote access.
 - Only the `session` subcommand is ported to Windows. Platform code lives in
@@ -797,7 +797,7 @@ The production launcher test now verifies independence from a known kill-on-clos
 Shared metadata validation includes portable Linux/Windows tests, 53 owner-loop tests across Debug/ReleaseSafe/ReleaseSmall, and real Linux plus Windows-to-WSL detach/restore coverage.
 Windows CI also runs the standalone portable metadata tests.
 
-The [program resume plan](program-resume-plan.md) records the design for recovering layouts and relaunching trusted programs after owner loss.
+The [program resume plan](archive/program-resume-plan.md) records the design for recovering layouts and relaunching trusted programs after owner loss.
 
 The workspace picker now groups non-open sessions and projects by domain beneath **OPEN**.
 It reuses command-palette section rows and provides domain-scoped creation from the heading's **+** or `<C-n>`.

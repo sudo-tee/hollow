@@ -306,7 +306,7 @@ SSH sessions and configured SSH project sources load only on explicit demand, in
 Loading has elapsed feedback, a configurable 15-second default deadline, and generation-guarded late replies; empty/error states remain visible.
 The SSH project scanner is independent of local scans and bounded to 256-entry pages, four concurrent stats, 4096 entries per load, and 64 domain states.
 Row columns reserve pill/badge widths before truncating names/paths.
-Guide: [workspace-picker.md](workspace-picker.md); implementation plan: [workspace-picker-plan.md](workspace-picker-plan.md).
+Guide: [workspace-picker.md](workspace-picker.md); implementation plan: [workspace-picker-plan.md](archive/workspace-picker-plan.md).
 Manual GUI verification of category creation, narrow widths, and SSH empty/error states is still required.
 Collapse/layout refinement validation passes: 977 Lua tests, bundled LuaJIT syntax checks, and the ReleaseFast Windows GUI cross-build.
 Restart the rebuilt GUI for the newly embedded category modules; owner processes and persistent sessions can stay running.

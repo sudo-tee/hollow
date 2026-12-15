@@ -1,6 +1,6 @@
 # Program resume (OSC 7577) plan
 
-Status: implementation history. See [Program resume](program-resume.md) for the current behavior and setup.
+Status: implementation history. See [Program resume](../program-resume.md) for the current behavior and setup.
 
 ## Goal
 
@@ -16,7 +16,7 @@ Supporting the same protocol as Rex means existing integrations such as `nvim-os
   An owner crash, a host reboot, or `wsl --shutdown` loses every process, which is exactly the case resume covers.
 - The owner writes `<state>/hollow/sessions/<id>.json` (`id`, `revision`, `layout`, and panes `{id, spawn, title, cwd, exit}`) atomically with mode 0600 on every change (`saveState` in `src/agent/session_posix.zig`).
 - Nothing reads that file back.
-  [Persistent sessions](persistent-sessions.md#crash-and-reboot) promises dead-pane placeholders after a crash or reboot, but that path is not implemented.
+  [Persistent sessions](../persistent-sessions.md#crash-and-reboot) promises dead-pane placeholders after a crash or reboot, but that path is not implemented.
 - `drainSignals` handles SIGTERM by calling `endSession` for every session, and `endSession` unlinks the state file.
   A clean system shutdown therefore deletes the very state a reboot restore needs.
 - Each owner pane feeds its output through a headless ghostty terminal (`src/agent/session_vt.zig`).

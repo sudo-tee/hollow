@@ -391,7 +391,7 @@ Catch new slop automatically in local and CI harness runs without slowing down n
 - [x] Phase 6A: Split `src/lua_bridge.zig`
 - [x] Phase 6B: Split `src/render/sokol_runtime.zig`
 - [x] Phase 6C: Trim `src/app.zig`
-- [ ] Phase 7: Organize `scripts/` and prune completed plan docs
+- [x] Phase 7: Organize `scripts/` and prune completed plan docs
 - [ ] Phase 8: Add `scripts/tests/test_repo_hygiene.py` guardrails
 
 ## Findings
@@ -469,3 +469,12 @@ Catch new slop automatically in local and CI harness runs without slowing down n
 - Trimmed `src/app.zig` (4,163L → 3,092L) by extracting pane polling/redraw scheduling, bar cache refresh timing, session takeover sync, and layout resize handling into `src/app/pane_tick.zig` (729L) and JSON/screen/layout/UI-semantics snapshot builders into `src/app/snapshots.zig` (524L), keeping thin forwarding methods on `App`.
 - Root Zig test counts: 683 pass / 14 skip (697 total) before and after, confirming zero dropped tests.
 - `zig build test-all`, standalone `test-cli`, and `./launch.sh --build-only` passed.
+
+### Phase 7
+
+- Audited the flagged scripts: `agent_connectors.py` is imported by 11 agent scripts, and the benchmark/profiler/typecheck helpers are referenced by docs and dev workflows; kept them intact.
+- Deduplicated the shared picker benchmark harness into `scripts/picker_bench.lua` for `scripts/bench-pickers.lua` and `scripts/bench-picker-memory.lua`, and updated them plus `scripts/diagnose-picker-lifecycle.lua` to boot the bundled `workspace_switcher` plugin via `harness.boot_workspace_switcher()`.
+- Moved `scripts/test-program-status-cli.py` and `scripts/test_windows_process_group.py` into `scripts/tests/` so `python3 -m unittest discover -s scripts/tests` runs them automatically (95 tests passing in `zig build test-harness`), and removed the redundant standalone CI step from `.github/workflows/agent.yml`.
+  Kept `scripts/test_agent_pane_bench.py`, `scripts/test_agent_mux.py`, and `scripts/test_zig_cli.py` at top-level because their Zig build steps pass compiled binaries via arguments/env.
+- Archived the 7 completed plan docs (`clay-migration-plan.md`, `ui-components-plan.md`, `context-menu-plan.md`, `dock-ux-plan.md`, `persistent-sessions-upgrade-plan.md`, `program-resume-plan.md`, `workspace-picker-plan.md`) into `docs/archive/`, updated all relative links, and verified zero broken doc links.
+- `zig build test-harness` (95 tests) and `scripts/test-launch.sh` passed.
