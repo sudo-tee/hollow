@@ -32,7 +32,7 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io) !void {
     serve(allocator, io, parsed.value, &reader) catch |err| reportError(err, "pty");
 }
 
-fn ignoreSignal(_: c_int) callconv(.c) void {}
+const ignoreSignal = @import("util.zig").ignoreSignal;
 
 /// setenv() replaces libc's environ, so refresh the snapshot the shell
 /// integration helpers read from.
@@ -508,11 +508,7 @@ fn setNonBlocking(fd: c_int) void {
     if (flags >= 0) _ = c.fcntl(fd, c.F_SETFL, flags | c.O_NONBLOCK);
 }
 
-fn nowMs() i64 {
-    var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.MONOTONIC, &ts);
-    return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
-}
+const nowMs = @import("util.zig").monotonicMs;
 
 fn errno() c_int {
     return c.__errno_location().*;

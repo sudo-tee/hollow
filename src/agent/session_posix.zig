@@ -2522,22 +2522,14 @@ fn clampTimeout(current: i32, ms: i64) i32 {
     return if (current < 0) bounded else @min(current, bounded);
 }
 
-fn ignoreSignal(_: c_int) callconv(.c) void {}
+const ignoreSignal = @import("util.zig").ignoreSignal;
 
 fn errno() c_int {
     return c.__errno_location().*;
 }
 
-pub fn nowMs() i64 {
-    return clockMs(.MONOTONIC);
-}
+pub const nowMs = @import("util.zig").monotonicMs;
 
 fn realMs() i64 {
-    return clockMs(.REALTIME);
-}
-
-fn clockMs(clock: std.c.clockid_t) i64 {
-    var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(clock, &ts);
-    return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
+    return @import("util.zig").clockMs(.REALTIME);
 }

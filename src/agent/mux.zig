@@ -717,16 +717,14 @@ fn nonblocking(fd: c_int) !void {
     if (flags < 0 or c.fcntl(fd, c.F_SETFL, flags | c.O_NONBLOCK) < 0) return error.NonblockingFailed;
 }
 
-fn ignoreSignal(_: c_int) callconv(.c) void {}
+const ignoreSignal = @import("util.zig").ignoreSignal;
 fn stopSignal(_: c_int) callconv(.c) void {
     stopping.store(true, .monotonic);
 }
 fn errno() c_int {
     return c.__errno_location().*;
 }
-fn nowMs() i64 {
-    return @divTrunc(nowNs(), 1_000_000);
-}
+const nowMs = @import("util.zig").monotonicMs;
 fn nowNs() i64 {
     var ts: std.c.timespec = undefined;
     _ = std.c.clock_gettime(.MONOTONIC, &ts);

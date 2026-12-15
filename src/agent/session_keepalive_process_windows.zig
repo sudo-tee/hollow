@@ -91,29 +91,7 @@ fn channel(a: std.mem.Allocator) !Channel {
 }
 
 fn appendArg(a: std.mem.Allocator, out: *std.ArrayList(u8), arg: []const u8) !void {
-    // Match normal Windows argv construction. In particular wsl.exe reparses
-    // its --exec tail and must not receive gratuitously quoted option words.
-    if (arg.len > 0 and std.mem.indexOfAny(u8, arg, " \t\n\r\"") == null) {
-        try out.appendSlice(a, arg);
-        return;
-    }
-    try out.append(a, '"');
-    var slashes: usize = 0;
-    for (arg) |ch| switch (ch) {
-        '\\' => slashes += 1,
-        '"' => {
-            try out.appendNTimes(a, '\\', slashes * 2 + 1);
-            try out.append(a, '"');
-            slashes = 0;
-        },
-        else => {
-            try out.appendNTimes(a, '\\', slashes);
-            try out.append(a, ch);
-            slashes = 0;
-        },
-    };
-    try out.appendNTimes(a, '\\', slashes * 2);
-    try out.append(a, '"');
+    return @import("windows_args.zig").appendArg(a, out, arg, .when_needed);
 }
 
 test "Windows keeper argv does not quote the WSL exec option tail gratuitously" {

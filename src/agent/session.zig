@@ -577,7 +577,7 @@ fn writeAll(fd: c_int, bytes: []const u8) !void {
     }
 }
 
-fn ignoreSignal(_: c_int) callconv(.c) void {}
+const ignoreSignal = @import("util.zig").ignoreSignal;
 
 fn errno() c_int {
     return c.__errno_location().*;
