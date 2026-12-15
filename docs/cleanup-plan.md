@@ -392,7 +392,7 @@ Catch new slop automatically in local and CI harness runs without slowing down n
 - [x] Phase 6B: Split `src/render/sokol_runtime.zig`
 - [x] Phase 6C: Trim `src/app.zig`
 - [x] Phase 7: Organize `scripts/` and prune completed plan docs
-- [ ] Phase 8: Add `scripts/tests/test_repo_hygiene.py` guardrails
+- [x] Phase 8: Add `scripts/tests/test_repo_hygiene.py` guardrails
 
 ## Findings
 
@@ -478,3 +478,12 @@ Catch new slop automatically in local and CI harness runs without slowing down n
   Kept `scripts/test_agent_pane_bench.py`, `scripts/test_agent_mux.py`, and `scripts/test_zig_cli.py` at top-level because their Zig build steps pass compiled binaries via arguments/env.
 - Archived the 7 completed plan docs (`clay-migration-plan.md`, `ui-components-plan.md`, `context-menu-plan.md`, `dock-ux-plan.md`, `persistent-sessions-upgrade-plan.md`, `program-resume-plan.md`, `workspace-picker-plan.md`) into `docs/archive/`, updated all relative links, and verified zero broken doc links.
 - `zig build test-harness` (95 tests) and `scripts/test-launch.sh` passed.
+
+### Phase 8
+
+- Added `scripts/tests/test_repo_hygiene.py` under `scripts/tests/` so `zig build test-harness` and CI enforce:
+  1. zero orphan `src/**/*_test.zig` files,
+  2. zero `package.path` overrides in Lua tests (allowing only `test_plugins.lua`'s `after_each` restore),
+  3. zero legacy `harness.assert_*` calls in Lua tests, and
+  4. a 1,000-line ratchet budget covering all `src/` and `plugins/` source files with an explicit allowlist of the 35 existing files over 1,000 lines.
+- `zig build test-harness` (99 tests) and `zig build test-all --summary failures` passed.
