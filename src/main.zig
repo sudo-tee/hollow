@@ -675,6 +675,7 @@ test {
     _ = @import("app/command_dispatcher.zig");
     _ = @import("app/action_queue.zig");
     _ = @import("app/hyperlinks.zig");
+    _ = @import("render/app_profile.zig");
     _ = @import("render/sokol_runtime.zig");
     _ = @import("render/layout_drag.zig");
     _ = @import("mux/pane_drop.zig");
