@@ -43,10 +43,15 @@ phases and boundaries.
 
 Publish standalone plugin repositories on GitHub that solve daily workflows and serve as canonical examples:
 
-- **Plugin template repository:** Ready-to-use GitHub template with LuaLS typings wiring, Busted test harness, and CI.
-- **Neovim integration:** Graduate `examples/plugins/smart-splits` into a standalone repository.
+- **Plugin template repository:** Published as [hollow-plugin-template]
+  with LuaLS typings, a Busted test harness, and CI.
+- **Neovim integration:** Published as [hollow-smart-splits]
+  with a Neovim backend for smart-splits.nvim.
 - **Coding-agent monitor:** Curated Activity Center rules, live status indicators, and quick-jump navigation for coding agents (Claude Code, OpenCode, Codex, and similar CLIs).
 - **Git worktree workspaces:** Create, switch, and clean up git worktrees as Hollow workspaces across local, WSL, and SSH hosts.
+
+[hollow-plugin-template]: https://github.com/sudo-tee/hollow-plugin-template
+[hollow-smart-splits]: https://github.com/sudo-tee/hollow-smart-splits
 
 ### 4. Onboarding and documentation polish
 

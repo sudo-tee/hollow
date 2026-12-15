@@ -5,10 +5,15 @@ The runtime clones git-based plugins, autoloads any `hollow_plugin/*.lua`
 files, and calls `setup(opts)` on the module if it provides one.
 
 For the API see [`hollow.plugins`](reference/lua/plugins.md).
+To start a new plugin, use the [Hollow plugin template][plugin-template].
+For Neovim pane navigation and resizing, use [Hollow smart-splits][smart-splits].
 For working examples see
 [`examples/plugins/hollow-spirit`](../examples/plugins/hollow-spirit) (general)
 and [`examples/plugins/smart-splits`](../examples/plugins/smart-splits) (nvim
 integration).
+
+[plugin-template]: https://github.com/sudo-tee/hollow-plugin-template
+[smart-splits]: https://github.com/sudo-tee/hollow-smart-splits
 
 ## Declaring plugins
 
