@@ -130,21 +130,29 @@ fn openLogFile() ?std.Io.File {
     return std.Io.Dir.createFileAbsolute(io.get(), log_path, .{ .read = true, .truncate = false }) catch null;
 }
 
+const LogFileGuard = struct {
+    file: std.Io.File,
+    needs_lock: bool,
+    lock: LogLock,
+
+    fn acquire(file: std.Io.File) LogFileGuard {
+        const needs_lock = g_log_recursion_depth == 0;
+        g_log_recursion_depth += 1;
+        if (needs_lock) g_log_mutex.lockUncancelable(io.get());
+        return .{ .file = file, .needs_lock = needs_lock, .lock = if (needs_lock) lockLogFile(file) else .none };
+    }
+
+    fn release(self: LogFileGuard) void {
+        unlockLogFile(self.file, self.lock);
+        g_log_recursion_depth -= 1;
+        if (self.needs_lock) g_log_mutex.unlock(io.get());
+    }
+};
+
 fn writeLogLine(prefix: []const u8, text: []const u8) void {
     if (g_log_file) |f| {
-        const needs_lock = g_log_recursion_depth == 0;
-        if (needs_lock) {
-            g_log_recursion_depth = 1;
-            g_log_mutex.lockUncancelable(io.get());
-        } else {
-            g_log_recursion_depth += 1;
-        }
-        defer {
-            g_log_recursion_depth -= 1;
-            if (needs_lock) g_log_mutex.unlock(io.get());
-        }
-        const log_lock = if (needs_lock) lockLogFile(f) else .none;
-        defer unlockLogFile(f, log_lock);
+        const guard = LogFileGuard.acquire(f);
+        defer guard.release();
         var buf: [1024]u8 = undefined;
         var w = f.writer(io.get(), &buf);
         if (!seekLogWriterToEnd(f, &w)) return;
@@ -157,19 +165,8 @@ fn writeLogLine(prefix: []const u8, text: []const u8) void {
 
 fn writeCurrentStackToLog(start_addr: ?usize) void {
     if (g_log_file) |f| {
-        const needs_lock = g_log_recursion_depth == 0;
-        if (needs_lock) {
-            g_log_recursion_depth = 1;
-            g_log_mutex.lockUncancelable(io.get());
-        } else {
-            g_log_recursion_depth += 1;
-        }
-        defer {
-            g_log_recursion_depth -= 1;
-            if (needs_lock) g_log_mutex.unlock(io.get());
-        }
-        const log_lock = if (needs_lock) lockLogFile(f) else .none;
-        defer unlockLogFile(f, log_lock);
+        const guard = LogFileGuard.acquire(f);
+        defer guard.release();
         var buf: [2048]u8 = undefined;
         var w = f.writer(io.get(), &buf);
         if (!seekLogWriterToEnd(f, &w)) return;
@@ -204,19 +201,8 @@ fn fileLogFn(
 // I/O out of each per-format-string instantiation of fileLogFn.
 noinline fn appendLogBytes(bytes: []const u8) void {
     if (g_log_file) |f| {
-        const needs_lock = g_log_recursion_depth == 0;
-        if (needs_lock) {
-            g_log_recursion_depth = 1;
-            g_log_mutex.lockUncancelable(io.get());
-        } else {
-            g_log_recursion_depth += 1;
-        }
-        defer {
-            g_log_recursion_depth -= 1;
-            if (needs_lock) g_log_mutex.unlock(io.get());
-        }
-        const log_lock = if (needs_lock) lockLogFile(f) else .none;
-        defer unlockLogFile(f, log_lock);
+        const guard = LogFileGuard.acquire(f);
+        defer guard.release();
         var file_buf: [1024]u8 = undefined;
         var file_writer = f.writer(io.get(), &file_buf);
         if (!seekLogWriterToEnd(f, &file_writer)) return;
@@ -230,19 +216,8 @@ pub fn panic(msg: []const u8, trace: ?*std.builtin.StackTrace, ra: ?usize) noret
     writeLogLine("panic", msg);
     if (trace) |t| {
         if (g_log_file) |f| {
-            const needs_lock = g_log_recursion_depth == 0;
-            if (needs_lock) {
-                g_log_recursion_depth = 1;
-                g_log_mutex.lockUncancelable(io.get());
-            } else {
-                g_log_recursion_depth += 1;
-            }
-            defer {
-                g_log_recursion_depth -= 1;
-                if (needs_lock) g_log_mutex.unlock(io.get());
-            }
-            const log_lock = if (needs_lock) lockLogFile(f) else .none;
-            defer unlockLogFile(f, log_lock);
+            const guard = LogFileGuard.acquire(f);
+            defer guard.release();
             var buf: [2048]u8 = undefined;
             var w = f.writer(io.get(), &buf);
             if (!seekLogWriterToEnd(f, &w)) std.process.abort();
