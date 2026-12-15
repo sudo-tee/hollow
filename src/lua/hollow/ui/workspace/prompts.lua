@@ -1,16 +1,7 @@
 local hollow = _G.hollow
 local ui = hollow.ui
+local trim_string = require("hollow.util").trim
 local M = {}
-
-local function trim_string(value)
-  return type(value) == "string" and value:match("^%s*(.-)%s*$") or ""
-end
-
-local function notify_warn(message)
-  if ui.notify and type(ui.notify.warn) == "function" then
-    ui.notify.warn(message, { ttl = 1400 })
-  end
-end
 
 -- The optional hooks let a picker maintain its own discovery history.
 function M.open_create_input(opts, open)
@@ -23,7 +14,7 @@ function M.open_create_input(opts, open)
   input_opts.on_confirm = function(value)
     local name = trim_string(value)
     if name == "" then
-      notify_warn("Workspace name cannot be empty")
+      ui.kit.notify_warn("Workspace name cannot be empty", 1400)
       return
     end
     local item = { name = name, cwd = "", domain = opts.domain }
@@ -48,7 +39,7 @@ function M.open_rename_input(workspace, opts, renamed)
       and hollow.term.workspace_by_id(id)
     or nil
   if target == nil then
-    notify_warn("Only open workspaces can be renamed")
+    ui.kit.notify_warn("Only open workspaces can be renamed", 1400)
     return
   end
   local target_name = trim_string(target.name)
@@ -63,12 +54,12 @@ function M.open_rename_input(workspace, opts, renamed)
   input_opts.on_confirm = function(value)
     local live = hollow.term.workspace_by_id(target.id)
     if live == nil then
-      notify_warn("Workspace is no longer open")
+      ui.kit.notify_warn("Workspace is no longer open", 1400)
       return
     end
     local name = trim_string(value)
     if name == "" then
-      notify_warn("Workspace name cannot be empty")
+      ui.kit.notify_warn("Workspace name cannot be empty", 1400)
       return
     end
     hollow.term.set_workspace_name(name, target.id)

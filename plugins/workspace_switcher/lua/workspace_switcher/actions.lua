@@ -1,20 +1,9 @@
 local hollow = require("hollow")
 local source = require("hollow.bundled.workspace_switcher.workspace_switcher.source")
 local ui = hollow.ui
+local trim_string = hollow.util.trim
 
 local M = {}
-
-local function trim_string(value)
-  return source.trim_string(value)
-end
-
-local function notify_warn(message, ttl)
-  local notify = ui.notify
-  local warn = notify and notify.warn
-  if type(warn) == "function" then
-    warn(message, { ttl = ttl or 1400 })
-  end
-end
 
 local function shell_quote(value)
   value = trim_string(value)
@@ -111,7 +100,7 @@ local function open_workspace(opts)
 
   local configured_source = source.find_source(source_name)
   if configured_source == nil then
-    notify_warn("Workspace source not found: " .. source_name, 1800)
+    ui.kit.notify_warn("Workspace source not found: " .. source_name, 1800)
     return
   end
 
@@ -122,7 +111,7 @@ local function open_workspace(opts)
   )
 
   if item == nil then
-    notify_warn("Could not resolve workspace from source: " .. source_name, 1800)
+    ui.kit.notify_warn("Could not resolve workspace from source: " .. source_name, 1800)
     return
   end
 

@@ -1138,6 +1138,8 @@ These helpers are subject to change before 1.0.
 | `kit.printable_char(key, mods?)` | Get the text produced by a key, if any. |
 | `kit.tooltip(node, options, label, action?)` | Add a tooltip to a clickable bar node. |
 | `kit.workspace_menu(event, switch?)` | Open the workspace context menu. |
+| `kit.notify_warn(message, ttl_ms)` | Show a warning for a set duration. |
+| `kit.mux_layout_events(...)` | Copy the mux refresh events and add names. |
 
 Treat shared palettes, icons, and presets as read-only.
 `kit.program_status.badge(panes?, now_ms?)` reads badge state from pane snapshots.

@@ -15,6 +15,13 @@ describe("utility helpers", function()
   it("normalizes path segments", function()
     assert.equals("alpha/beta", util.join_path("alpha/", "beta/"))
   end)
+
+  it("trims only surrounding whitespace and treats non-strings as empty", function()
+    assert.equals("alpha beta", util.trim(" \talpha beta\n"))
+    assert.equals("", util.trim(" \t\n"))
+    assert.equals("", util.trim(nil))
+    assert.equals("", util.trim(42))
+  end)
 end)
 
 describe("UTF-8 utility truncation", function()

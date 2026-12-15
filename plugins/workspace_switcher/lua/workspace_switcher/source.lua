@@ -2,6 +2,7 @@
 local hollow = require("hollow")
 local program_status = hollow.ui.kit.program_status
 local util = hollow.util
+local trim_string = util.trim
 local discovery = hollow.workspace.discovery
 local descriptors, git, hosts = discovery.descriptors, discovery.git, discovery.hosts
 local switcher = {
@@ -30,19 +31,6 @@ local function switcher_state()
     observed_hosts_revision = revision
   end
   return switcher
-end
-
-local function trim_string(value)
-  if type(value) ~= "string" then
-    return ""
-  end
-
-  return value:match("^%s*(.-)%s*$") or ""
-end
-
-local function notify_warn(message, ttl)
-  local notify = ui.notify
-  notify.warn(message, { ttl = ttl or 1800 })
 end
 
 local function safe_table_result(callback)
@@ -274,7 +262,7 @@ local function start_host_scan(sources, signature)
   local function warn_host_scan()
     if warned then return end
     warned = true
-    notify_warn("Workspace host scan failed")
+    ui.kit.notify_warn("Workspace host scan failed", 1800)
   end
   local scan_index = 0
   local function current()
@@ -806,10 +794,6 @@ end
 
 ---@param value any
 ---@return string
-function M.trim_string(value)
-  return trim_string(value)
-end
-
 ---@param value any
 ---@return string|nil
 function M.normalize_domain(value)

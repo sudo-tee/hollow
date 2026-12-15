@@ -1,33 +1,7 @@
 local M = {}
+local invalidate_bars = require("hollow.ui.widgets.bars.invalidation").invalidate
 
 local THEME_KEYS = { "theme" }
-
-local function invalidate_bars()
-  if type(_G.hollow) == "table" and type(_G.hollow.ui) == "table" then
-    if
-      type(_G.hollow.ui.topbar) == "table" and type(_G.hollow.ui.topbar.invalidate) == "function"
-    then
-      _G.hollow.ui.topbar.invalidate()
-    end
-    if
-      type(_G.hollow.ui.bottombar) == "table"
-      and type(_G.hollow.ui.bottombar.invalidate) == "function"
-    then
-      _G.hollow.ui.bottombar.invalidate()
-    end
-    return
-  end
-
-  local ok_state, state = pcall(function()
-    return require("hollow.state").get()
-  end)
-  if not ok_state or type(state) ~= "table" or type(state.ui) ~= "table" then
-    return
-  end
-
-  state.ui.topbar_cache_dirty = true
-  state.ui.bottombar_cache_dirty = true
-end
 
 ---@param entry string
 local function ensure_package_path_entry(entry)

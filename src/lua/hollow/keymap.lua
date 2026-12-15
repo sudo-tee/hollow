@@ -1,27 +1,6 @@
 local M = {}
 local util = require("hollow.util")
-
-local function invalidate_bars()
-  if type(_G.hollow) == "table" and type(_G.hollow.ui) == "table" then
-    local topbar = _G.hollow.ui.topbar
-    if type(topbar) == "table" and type(topbar.invalidate) == "function" then
-      topbar.invalidate()
-    end
-
-    local bottombar = _G.hollow.ui.bottombar
-    if type(bottombar) == "table" and type(bottombar.invalidate) == "function" then
-      bottombar.invalidate()
-    end
-  end
-
-  local ok_state, state = pcall(function()
-    return require("hollow.state").get()
-  end)
-  if ok_state and type(state) == "table" and type(state.ui) == "table" then
-    state.ui.topbar_cache_dirty = true
-    state.ui.bottombar_cache_dirty = true
-  end
-end
+local invalidate_bars = require("hollow.ui.widgets.bars.invalidation").invalidate
 
 local function push_leader_state(active, expires_at_ms)
   if type(_G.host_api) == "table" and type(_G.host_api.set_leader_state) == "function" then
@@ -30,7 +9,7 @@ local function push_leader_state(active, expires_at_ms)
 end
 
 local function sequence_changed()
-  invalidate_bars()
+  invalidate_bars(true)
   local preview = _G.hollow and _G.hollow.ui and _G.hollow.ui.leader_preview
   if preview then
     preview._changed()

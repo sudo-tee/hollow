@@ -31,6 +31,11 @@ hollow.util.darken_hex_color(value, amount, fallback?)
 `amount` can be a fraction (0..1) or a percentage string like `"+10%"`.
 `fallback` is returned when `value` is not a hex color.
 
+## String helpers
+
+`hollow.util.trim(value)` strips leading and trailing whitespace.
+It returns an empty string for non-string values.
+
 ## Table helpers
 
 ```lua

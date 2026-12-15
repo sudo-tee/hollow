@@ -45,10 +45,6 @@ function M.setup(hollow, host_api)
   local api = {}
   hollow.activity = api
 
-  local function now()
-    return util.host_now_ms(host_api)
-  end
-
   local function changed()
     hollow.ui.topbar.invalidate()
     hollow.ui.bottombar.invalidate()
@@ -218,7 +214,7 @@ function M.setup(hollow, host_api)
     entry.title = opts.title or "Notification"
     entry.message = message
     entry.level = opts.level or "info"
-    entry.timestamp_ms = now()
+    entry.timestamp_ms = util.host_now_ms(host_api)
     entry.pending = background(pane)
     local id = store:append(entry).id
     if entry.pending and not previous then
@@ -242,7 +238,7 @@ function M.setup(hollow, host_api)
   function api.running()
     local result = {}
     local seen = {}
-    local current_ms = now()
+    local current_ms = util.host_now_ms(host_api)
     -- Program status carries no start time, so remember when each state was first seen.
     local function since(id, state)
       local mark = live_since[id]
@@ -334,7 +330,7 @@ function M.setup(hollow, host_api)
       if record.state == "working" or record.state == "blocked" then
         local mark = live_since[live_id]
         if not mark or mark.state ~= record.state then
-          live_since[live_id] = { state = record.state, ms = now() }
+          live_since[live_id] = { state = record.state, ms = util.host_now_ms(host_api) }
         end
       else
         live_since[live_id] = nil
@@ -349,7 +345,7 @@ function M.setup(hollow, host_api)
           entry.level = record.state == "error" and "error"
             or record.state == "done" and "success"
             or "warn"
-          entry.timestamp_ms = now()
+          entry.timestamp_ms = util.host_now_ms(host_api)
           entry.pending = background(pane)
           entry = store:append(entry)
           if entry.pending and not silent then
@@ -401,11 +397,12 @@ function M.setup(hollow, host_api)
     local entry = store:pending(key)
     if entry then
       entry.count = entry.count + 1
-      entry.timestamp_ms = now()
+      entry.timestamp_ms = util.host_now_ms(host_api)
     else
       entry = context(pane)
       entry.kind, entry.key, entry.title = "bell", key, "Terminal bell"
-      entry.level, entry.timestamp_ms, entry.pending = "warn", now(), background(pane)
+      entry.level, entry.timestamp_ms, entry.pending =
+        "warn", util.host_now_ms(host_api), background(pane)
       store:append(entry)
     end
     changed()

@@ -4,6 +4,7 @@ local ui = hollow.ui
 local bottombar = require("hollow.ui.widgets.bars.bottombar")
 local cache = require("hollow.ui.widgets.bars.bar_cache")
 local events = require("hollow.ui.widgets.bars.bar_events")
+local invalidation = require("hollow.ui.widgets.bars.invalidation")
 local mount = require("hollow.ui.widgets.bars.bar_mount")
 local serializer = require("hollow.ui.widgets.bars.bar_serialize")
 local sidebar = require("hollow.ui.widgets.bars.sidebar")
@@ -88,8 +89,7 @@ function ui._register_bar_invalidation_hooks()
 
   state.ui._bar_invalidation_hooks_registered = true
   local function invalidate_bars()
-    ui.topbar.invalidate()
-    ui.bottombar.invalidate()
+    invalidation.invalidate()
     -- The overlay sidebar repaints every frame; a docked one is retained.
     if ui.sidebar.is_docked() then
       ui.sidebar.invalidate()

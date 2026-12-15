@@ -219,17 +219,11 @@ local function optional_table(value)
   return type(value) == "table" and value or nil
 end
 
----@param value any
----@return HollowUiNodeStyle
-local function clone_table(value)
-  return util.clone_value(value or {})
-end
-
 ---@param base HollowUiNodeStyle|nil
 ---@param overlay HollowUiNodeStyle|nil
 ---@return HollowUiNodeStyle
 local function merged_clone(base, overlay)
-  local result = clone_table(base)
+  local result = util.clone_value(base or {})
   if type(overlay) == "table" then
     util.merge_tables(result, overlay)
   end
@@ -293,7 +287,7 @@ local function flatten_node(node, inherited_style, out)
   end
 
   if node_type == "spacer" then
-    out[#out + 1] = { text = " ", spacer = true, style = clone_table(inherited_style) }
+    out[#out + 1] = { text = " ", spacer = true, style = util.clone_value(inherited_style or {}) }
     return
   end
 
@@ -385,7 +379,7 @@ function M.normalize_text_shorthand(value)
     return { _type = "span", text = tostring(value or "") }
   end
 
-  local style = optional_table(value.style) and clone_table(value.style) or nil
+  local style = optional_table(value.style) and util.clone_value(value.style) or nil
   for key, entry in pairs(value) do
     if type(key) ~= "number" and key ~= "_type" and key ~= "text" and key ~= "style" then
       style = style or {}
