@@ -390,7 +390,7 @@ Catch new slop automatically in local and CI harness runs without slowing down n
 - [x] Phase 5: Split oversized Lua `M.setup` closures and `harness.lua`
 - [x] Phase 6A: Split `src/lua_bridge.zig`
 - [x] Phase 6B: Split `src/render/sokol_runtime.zig`
-- [ ] Phase 6C: Trim `src/app.zig`
+- [x] Phase 6C: Trim `src/app.zig`
 - [ ] Phase 7: Organize `scripts/` and prune completed plan docs
 - [ ] Phase 8: Add `scripts/tests/test_repo_hygiene.py` guardrails
 
@@ -463,3 +463,9 @@ Catch new slop automatically in local and CI harness runs without slowing down n
   Decomposed the 1,615-line `frameCb` into `tickAndReapFrame`, `renderOffscreenPanes`, `renderSwapchainPass`, and `recordFrameTimings` sharing a `FrameContext`.
 - Root Zig test counts: 682 pass / 14 skip (696 total) before → 683 pass / 14 skip (697 total, +1 `test` wrapper block importing `sokol/tests.zig`) after, confirming all 33 moved tests run.
 - `zig build test-all`, standalone `test-cli`, and `./launch.sh --build-only` (exercising Windows-only `win32_window.zig`) passed.
+
+### Phase 6C
+
+- Trimmed `src/app.zig` (4,163L → 3,092L) by extracting pane polling/redraw scheduling, bar cache refresh timing, session takeover sync, and layout resize handling into `src/app/pane_tick.zig` (729L) and JSON/screen/layout/UI-semantics snapshot builders into `src/app/snapshots.zig` (524L), keeping thin forwarding methods on `App`.
+- Root Zig test counts: 683 pass / 14 skip (697 total) before and after, confirming zero dropped tests.
+- `zig build test-all`, standalone `test-cli`, and `./launch.sh --build-only` passed.
