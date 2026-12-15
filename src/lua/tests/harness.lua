@@ -20,8 +20,6 @@ local function reset_modules()
   _G.host_api = nil
 end
 
-package.path = "src/lua/?.lua;src/lua/?/init.lua;src/lua/?.lua;" .. package.path
-
 local function encode_fixture(value, indent, out)
   local kind = type(value)
   if kind == "table" then

@@ -1,4 +1,3 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;src/lua/?.lua;" .. package.path
 local clay = require("tests.clay_helpers")
 local harness = require("tests.harness")
 

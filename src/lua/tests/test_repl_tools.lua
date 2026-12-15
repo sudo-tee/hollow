@@ -1,4 +1,3 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;" .. package.path
 local tools = require("hollow.ui.widgets.lua_repl.tools")
 
 describe("REPL introspection", function()

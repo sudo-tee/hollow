@@ -1,4 +1,3 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;" .. package.path
 local harness = require("tests.harness")
 
 local CTX = { width = 800, height = 600, cell_w = 8, cell_h = 19 }
