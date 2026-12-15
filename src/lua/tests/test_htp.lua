@@ -5,7 +5,7 @@ describe("HTP test suite", function()
   local hollow
   local recorded
 
-  setup(function()
+  before_each(function()
     env = harness.boot()
     hollow = env.hollow
     recorded = env.recorded
@@ -14,69 +14,61 @@ describe("HTP test suite", function()
   describe("HTP queries", function()
     it("handles the pane query", function()
       local ok_query, pane_query = hollow.htp._handle_query("pane", nil, 101)
-      harness.assert_true(ok_query, "built-in HTP pane query should succeed")
-      harness.assert_equal(pane_query.id, 101, "HTP pane query should expose pane snapshots")
+      assert.is_true(ok_query, "built-in HTP pane query should succeed")
+      assert.equals(101, pane_query.id, "HTP pane query should expose pane snapshots")
     end)
 
     it("handles the current_domain query", function()
       local ok_domain_query, domain_query = hollow.htp._handle_query("current_domain", nil, 101)
-      harness.assert_true(ok_domain_query, "built-in HTP current_domain query should succeed")
-      harness.assert_equal(
-        domain_query.name,
+      assert.is_true(ok_domain_query, "built-in HTP current_domain query should succeed")
+      assert.equals(
         "main",
+        domain_query.name,
         "HTP current_domain query should expose domain snapshots"
       )
     end)
 
     it("handles the panes query", function()
       local ok_panes_query, panes_query = hollow.htp._handle_query("panes", nil, 101)
-      harness.assert_true(ok_panes_query, "built-in HTP panes query should succeed")
-      harness.assert_equal(panes_query[1].id, 101, "HTP panes query should expose pane snapshots")
+      assert.is_true(ok_panes_query, "built-in HTP panes query should succeed")
+      assert.equals(101, panes_query[1].id, "HTP panes query should expose pane snapshots")
     end)
 
     it("filters the panes query by tag", function()
       hollow.term.add_pane_tag("test-runner", 101)
       local ok_tagged_panes_query, tagged_panes_query =
         hollow.htp._handle_query("panes", { tag = "test-runner" }, 101)
-      harness.assert_true(ok_tagged_panes_query, "HTP tagged panes query should succeed")
-      harness.assert_equal(
-        tagged_panes_query[1].id,
-        101,
-        "HTP tagged panes query should filter by tag"
-      )
+      assert.is_true(ok_tagged_panes_query, "HTP tagged panes query should succeed")
+      assert.equals(101, tagged_panes_query[1].id, "HTP tagged panes query should filter by tag")
     end)
 
     it("includes docked panes in the tagged panes query", function()
       hollow.term.split_pane({ edge = "bottom", dock = "global", ratio = 0.25, tag = "scratch" })
       local docked_id = hollow.term.docks()[1].id
       local ok, tagged = hollow.htp._handle_query("panes", { tag = "scratch" }, 101)
-      harness.assert_true(ok, "HTP tagged panes query should succeed")
-      harness.assert_equal(#tagged, 1, "docked pane should match its tag once")
-      harness.assert_equal(tagged[1].id, docked_id, "HTP panes query should include docks")
+      assert.is_true(ok, "HTP tagged panes query should succeed")
+      assert.equals(1, #tagged, "docked pane should match its tag once")
+      assert.equals(docked_id, tagged[1].id, "HTP panes query should include docks")
       hollow.term.undock_pane(docked_id)
     end)
 
     it("supports targeted tab lookups", function()
       local ok_tab_query, tab_query = hollow.htp._handle_query("tab", { id = 201 }, 101)
-      harness.assert_true(ok_tab_query, "built-in HTP tab query should succeed")
-      harness.assert_equal(tab_query.id, 201, "HTP tab query should support targeted lookups")
+      assert.is_true(ok_tab_query, "built-in HTP tab query should succeed")
+      assert.equals(201, tab_query.id, "HTP tab query should support targeted lookups")
     end)
 
     it("supports targeted workspace lookups", function()
       local ok_workspace_query, workspace_query =
         hollow.htp._handle_query("workspace", { id = 41 }, 101)
-      harness.assert_true(ok_workspace_query, "built-in HTP workspace query should succeed")
-      harness.assert_equal(
-        workspace_query.id,
-        41,
-        "HTP workspace query should support targeted lookups"
-      )
+      assert.is_true(ok_workspace_query, "built-in HTP workspace query should succeed")
+      assert.equals(41, workspace_query.id, "HTP workspace query should support targeted lookups")
     end)
 
     it("returns pane text", function()
       local ok_pane_text, pane_text = hollow.htp._handle_query("pane_text", { id = 101 }, 101)
-      harness.assert_true(ok_pane_text, "HTP pane_text should succeed")
-      harness.assert_equal(pane_text, "line one\nline two", "HTP pane_text should return pane text")
+      assert.is_true(ok_pane_text, "HTP pane_text should succeed")
+      assert.equals("line one\nline two", pane_text, "HTP pane_text should return pane text")
     end)
   end)
 
@@ -87,96 +79,80 @@ describe("HTP test suite", function()
         started = started + 1
       end)
       hollow.htp._handle_emit("session_foreground_process", { command = "nvim" }, 101)
-      harness.assert_equal(hollow.term.pane_by_id(101).foreground_process, "nvim")
-      harness.assert_equal(started, 0)
+      assert.equals("nvim", hollow.term.pane_by_id(101).foreground_process)
+      assert.equals(0, started)
       hollow.htp._handle_emit("session_foreground_process", { command = "" }, 101)
-      harness.assert_equal(hollow.term.pane_by_id(101).foreground_process, "")
+      assert.equals("", hollow.term.pane_by_id(101).foreground_process)
       hollow.events.off(listener)
     end)
 
     it("dispatches move_pane", function()
       local ok_emit =
         hollow.htp._handle_emit("move_pane", { direction = "left", amount = 0.2 }, 101)
-      harness.assert_true(ok_emit, "built-in HTP emit handler should succeed")
-      harness.assert_equal(
-        recorded.move_pane.direction,
-        "left",
-        "HTP emit should dispatch term actions"
-      )
-      harness.assert_equal(
-        recorded.move_pane.amount,
-        0.2,
-        "HTP emit should preserve payload values"
-      )
+      assert.is_true(ok_emit, "built-in HTP emit handler should succeed")
+      assert.equals("left", recorded.move_pane.direction, "HTP emit should dispatch term actions")
+      assert.equals(0.2, recorded.move_pane.amount, "HTP emit should preserve payload values")
     end)
 
     it("dispatches set_pane_visible", function()
-      harness.assert_true(
+      assert.is_true(
         hollow.htp._handle_emit("set_pane_visible", { id = 101, visible = false }, 101),
         "HTP set_pane_visible should succeed"
       )
-      harness.assert_equal(
-        recorded.set_pane_visible.id,
-        101,
-        "HTP set_pane_visible targets pane ids"
-      )
-      harness.assert_equal(recorded.set_pane_visible.visible, false, "HTP set_pane_visible hides")
+      assert.equals(101, recorded.set_pane_visible.id, "HTP set_pane_visible targets pane ids")
+      assert.equals(false, recorded.set_pane_visible.visible, "HTP set_pane_visible hides")
       hollow.htp._handle_emit("set_pane_visible", { id = 101 }, 101)
-      harness.assert_equal(recorded.set_pane_visible.visible, true, "visible defaults to true")
+      assert.equals(true, recorded.set_pane_visible.visible, "visible defaults to true")
     end)
 
     it("dispatches dock_pane and undock_pane", function()
-      harness.assert_true(
+      assert.is_true(
         hollow.htp._handle_emit("dock_pane", { id = 101, edge = "left", scope = "workspace" }, 101),
         "HTP dock_pane should succeed"
       )
-      harness.assert_equal(recorded.dock_pane.edge, "left", "HTP dock_pane forwards the edge")
-      harness.assert_equal(recorded.dock_pane.scope, "workspace", "HTP dock_pane forwards scope")
-      harness.assert_true(
+      assert.equals("left", recorded.dock_pane.edge, "HTP dock_pane forwards the edge")
+      assert.equals("workspace", recorded.dock_pane.scope, "HTP dock_pane forwards scope")
+      assert.is_true(
         hollow.htp._handle_emit("undock_pane", { id = 101 }, 101),
         "HTP undock_pane should succeed"
       )
-      harness.assert_equal(recorded.undock_pane, 101, "HTP undock_pane targets pane ids")
+      assert.equals(101, recorded.undock_pane, "HTP undock_pane targets pane ids")
     end)
 
     it("dispatches close_pane", function()
       local ok_close_pane = hollow.htp._handle_emit("close_pane", { id = 101 }, 101)
-      harness.assert_true(ok_close_pane, "HTP close_pane should succeed")
-      harness.assert_equal(recorded.close_pane, 101, "HTP close_pane should target pane ids")
+      assert.is_true(ok_close_pane, "HTP close_pane should succeed")
+      assert.equals(101, recorded.close_pane, "HTP close_pane should target pane ids")
     end)
 
     it("dispatches focus_pane", function()
       local ok_focus_pane = hollow.htp._handle_emit("focus_pane", { direction = "right" }, 101)
-      harness.assert_true(ok_focus_pane, "HTP focus_pane should succeed")
-      harness.assert_equal(recorded.focus_pane, "right", "HTP focus_pane should forward direction")
+      assert.is_true(ok_focus_pane, "HTP focus_pane should succeed")
+      assert.equals("right", recorded.focus_pane, "HTP focus_pane should forward direction")
     end)
 
     it("dispatches resize_pane", function()
       local ok_resize_pane =
         hollow.htp._handle_emit("resize_pane", { axis = "horizontal", delta = 5 }, 101)
-      harness.assert_true(ok_resize_pane, "HTP resize_pane should succeed")
-      harness.assert_equal(
-        recorded.resize_pane.axis,
-        "horizontal",
-        "HTP resize_pane should forward axis"
-      )
-      harness.assert_equal(recorded.resize_pane.amount, 5, "HTP resize_pane should forward delta")
+      assert.is_true(ok_resize_pane, "HTP resize_pane should succeed")
+      assert.equals("horizontal", recorded.resize_pane.axis, "HTP resize_pane should forward axis")
+      assert.equals(5, recorded.resize_pane.amount, "HTP resize_pane should forward delta")
     end)
 
     it("dispatches send_text", function()
       local ok_send_text = hollow.htp._handle_emit("send_text", { text = "ls\n", id = 101 }, 101)
-      harness.assert_true(ok_send_text, "HTP send_text should succeed")
-      harness.assert_equal(
-        recorded.send_text[#recorded.send_text],
+      assert.is_true(ok_send_text, "HTP send_text should succeed")
+      assert.equals(
         "ls\n",
+        recorded.send_text[#recorded.send_text],
         "HTP send_text should forward text to the pane"
       )
     end)
 
     it("dispatches bell", function()
       local ok_bell = hollow.htp._handle_emit("bell", { id = 101 }, 101)
-      harness.assert_true(ok_bell, "HTP bell should succeed")
-      harness.assert_equal(recorded.bell, 101, "HTP bell should target pane ids")
+      assert.is_true(ok_bell, "HTP bell should succeed")
+      assert.equals(101, recorded.bell, "HTP bell should target pane ids")
     end)
   end)
 
@@ -193,67 +169,51 @@ describe("HTP test suite", function()
       end)
       hollow.htp.on_emit("command_started", function(ctx)
         custom_handler_called = true
-        harness.assert_true(ctx.pane.busy, "custom HTP handler should see updated command state")
+        assert.is_true(ctx.pane.busy, "custom HTP handler should see updated command state")
       end)
 
       recorded.now_ms = 5000
       local ok_start =
         hollow.htp._handle_emit("command_started", { command = "cargo test" }, 101, 5000)
-      harness.assert_true(ok_start, "command_started should succeed with custom HTP handler")
-      harness.assert_true(custom_handler_called, "custom command handler should still run")
-      harness.assert_equal(
-        recorded.set_pane_foreground_process.process,
+      assert.is_true(ok_start, "command_started should succeed with custom HTP handler")
+      assert.is_true(custom_handler_called, "custom command handler should still run")
+      assert.equals(
         "cargo test",
+        recorded.set_pane_foreground_process.process,
         "command start should preserve foreground process tracking"
       )
-      harness.assert_equal(
-        started_event.command,
+      assert.equals("cargo test", started_event.command, "start event should include command")
+      assert.equals("/tmp/project", started_event.cwd, "start event should include cwd")
+      assert.equals(101, started_event.pane.id, "start event should include pane snapshot")
+      assert.is_true(started_event.pane.busy, "start event pane should be busy")
+      assert.equals(
         "cargo test",
-        "start event should include command"
-      )
-      harness.assert_equal(started_event.cwd, "/tmp/project", "start event should include cwd")
-      harness.assert_equal(started_event.pane.id, 101, "start event should include pane snapshot")
-      harness.assert_true(started_event.pane.busy, "start event pane should be busy")
-      harness.assert_equal(
         started_event.pane.running.command,
-        "cargo test",
         "pane snapshot should expose running command"
       )
 
       recorded.now_ms = 5250
       local running_pane = hollow.term.pane_by_id(101)
-      harness.assert_equal(
-        running_pane.running.ms,
-        250,
-        "running duration should use monotonic time"
-      )
+      assert.equals(250, running_pane.running.ms, "running duration should use monotonic time")
 
       recorded.now_ms = 6500
       local ok_finish = hollow.htp._handle_emit("command_ended", { exit_code = 7 }, 101, 6375)
-      harness.assert_true(ok_finish, "command_ended should be handled without a custom handler")
-      harness.assert_equal(finished_event.command, "cargo test", "finish event should pair command")
-      harness.assert_equal(finished_event.status, 7, "finish event should expose shell exit code")
-      harness.assert_equal(finished_event.took_ms, 1375, "duration should use HTP receipt times")
-      harness.assert_true(not finished_event.pane.busy, "finished pane should no longer be busy")
-      harness.assert_equal(
-        finished_event.pane.running,
-        nil,
-        "finished pane should clear running command"
-      )
-      harness.assert_equal(
-        finished_event.pane.last.command,
+      assert.is_true(ok_finish, "command_ended should be handled without a custom handler")
+      assert.equals("cargo test", finished_event.command, "finish event should pair command")
+      assert.equals(7, finished_event.status, "finish event should expose shell exit code")
+      assert.equals(1375, finished_event.took_ms, "duration should use HTP receipt times")
+      assert.is_true(not finished_event.pane.busy, "finished pane should no longer be busy")
+      assert.equals(nil, finished_event.pane.running, "finished pane should clear running command")
+      assert.equals(
         "cargo test",
+        finished_event.pane.last.command,
         "snapshot should retain last command"
       )
-      harness.assert_equal(finished_event.pane.last.status, 7, "snapshot should retain exit status")
-      harness.assert_equal(
-        finished_event.pane.last.took_ms,
-        1375,
-        "snapshot should retain duration"
-      )
-      harness.assert_equal(
-        recorded.set_pane_foreground_process.process,
+      assert.equals(7, finished_event.pane.last.status, "snapshot should retain exit status")
+      assert.equals(1375, finished_event.pane.last.took_ms, "snapshot should retain duration")
+      assert.equals(
         nil,
+        recorded.set_pane_foreground_process.process,
         "finish should clear foreground process"
       )
     end)
@@ -262,10 +222,10 @@ describe("HTP test suite", function()
   describe("HTP pane tag emits", function()
     it("dispatches add_pane_tag", function()
       local ok_add_pane_tag = hollow.htp._handle_emit("add_pane_tag", { id = 101, tag = "ci" }, 101)
-      harness.assert_true(ok_add_pane_tag, "HTP add_pane_tag should succeed")
-      harness.assert_equal(
-        hollow.term.get_pane_tags(101)[1],
+      assert.is_true(ok_add_pane_tag, "HTP add_pane_tag should succeed")
+      assert.equals(
         "ci",
+        hollow.term.get_pane_tags(101)[1],
         "HTP add_pane_tag should add a pane tag"
       )
     end)
@@ -273,26 +233,27 @@ describe("HTP test suite", function()
     it("dispatches set_pane_tags", function()
       local ok_set_pane_tags =
         hollow.htp._handle_emit("set_pane_tags", { id = 101, tags = { "runner", "slow" } }, 101)
-      harness.assert_true(ok_set_pane_tags, "HTP set_pane_tags should succeed")
-      harness.assert_equal(
-        hollow.term.get_pane_tags(101)[1],
+      assert.is_true(ok_set_pane_tags, "HTP set_pane_tags should succeed")
+      assert.equals(
         "runner",
+        hollow.term.get_pane_tags(101)[1],
         "HTP set_pane_tags should replace pane tags"
       )
-      harness.assert_equal(
-        hollow.term.get_pane_tags(101)[2],
+      assert.equals(
         "slow",
+        hollow.term.get_pane_tags(101)[2],
         "HTP set_pane_tags should keep all tags"
       )
     end)
 
     it("dispatches remove_pane_tag", function()
+      hollow.term.set_pane_tags({ "runner", "slow" }, 101)
       local ok_remove_pane_tag =
         hollow.htp._handle_emit("remove_pane_tag", { id = 101, tag = "runner" }, 101)
-      harness.assert_true(ok_remove_pane_tag, "HTP remove_pane_tag should succeed")
-      harness.assert_equal(
-        hollow.term.get_pane_tags(101)[1],
+      assert.is_true(ok_remove_pane_tag, "HTP remove_pane_tag should succeed")
+      assert.equals(
         "slow",
+        hollow.term.get_pane_tags(101)[1],
         "HTP remove_pane_tag should remove only the requested tag"
       )
     end)
@@ -301,23 +262,23 @@ describe("HTP test suite", function()
   describe("HTP tab emits", function()
     it("dispatches close_tab", function()
       local ok_close_tab = hollow.htp._handle_emit("close_tab", { id = 201 }, 101)
-      harness.assert_true(ok_close_tab, "HTP close_tab should succeed")
-      harness.assert_equal(recorded.close_tab_by_id, 201, "HTP close_tab should target tab ids")
+      assert.is_true(ok_close_tab, "HTP close_tab should succeed")
+      assert.equals(201, recorded.close_tab_by_id, "HTP close_tab should target tab ids")
     end)
 
     it("dispatches focus_tab", function()
       local ok_focus_tab = hollow.htp._handle_emit("focus_tab", { id = 201 }, 101)
-      harness.assert_true(ok_focus_tab, "HTP focus_tab should succeed")
-      harness.assert_equal(recorded.switch_tab_by_id, 201, "HTP focus_tab should target tab ids")
+      assert.is_true(ok_focus_tab, "HTP focus_tab should succeed")
+      assert.equals(201, recorded.switch_tab_by_id, "HTP focus_tab should target tab ids")
     end)
 
     it("dispatches set_tab_title", function()
       local ok_set_tab_title =
         hollow.htp._handle_emit("set_tab_title", { id = 201, title = "editor" }, 101)
-      harness.assert_true(ok_set_tab_title, "HTP set_tab_title should succeed")
-      harness.assert_equal(
-        recorded.set_tab_title_by_id.title,
+      assert.is_true(ok_set_tab_title, "HTP set_tab_title should succeed")
+      assert.equals(
         "editor",
+        recorded.set_tab_title_by_id.title,
         "HTP set_tab_title should forward title"
       )
     end)
@@ -328,14 +289,10 @@ describe("HTP test suite", function()
         { cwd = "/tmp/project", domain = "dev", command = "npm run dev" },
         101
       )
-      harness.assert_true(ok_new_tab, "HTP new_tab should succeed")
-      harness.assert_equal(recorded.new_tab.cwd, "/tmp/project", "HTP new_tab should forward cwd")
-      harness.assert_equal(recorded.new_tab.domain, "dev", "HTP new_tab should forward domain")
-      harness.assert_equal(
-        recorded.new_tab.command,
-        "npm run dev",
-        "HTP new_tab should forward command"
-      )
+      assert.is_true(ok_new_tab, "HTP new_tab should succeed")
+      assert.equals("/tmp/project", recorded.new_tab.cwd, "HTP new_tab should forward cwd")
+      assert.equals("dev", recorded.new_tab.domain, "HTP new_tab should forward domain")
+      assert.equals("npm run dev", recorded.new_tab.command, "HTP new_tab should forward command")
     end)
   end)
 
@@ -343,21 +300,17 @@ describe("HTP test suite", function()
     it("dispatches new_workspace", function()
       local ok_new_workspace =
         hollow.htp._handle_emit("new_workspace", { cwd = "/tmp/project", name = "proj" }, 101)
-      harness.assert_true(ok_new_workspace, "HTP new_workspace should succeed")
-      harness.assert_equal(
-        recorded.new_workspace.name,
-        "proj",
-        "HTP new_workspace should forward payload"
-      )
+      assert.is_true(ok_new_workspace, "HTP new_workspace should succeed")
+      assert.equals("proj", recorded.new_workspace.name, "HTP new_workspace should forward payload")
     end)
 
     it("dispatches set_workspace_name", function()
       local ok_set_workspace_name =
         hollow.htp._handle_emit("set_workspace_name", { id = 41, name = "renamed" }, 101)
-      harness.assert_true(ok_set_workspace_name, "HTP set_workspace_name should succeed")
-      harness.assert_equal(
-        hollow.term.current_workspace().name,
+      assert.is_true(ok_set_workspace_name, "HTP set_workspace_name should succeed")
+      assert.equals(
         "renamed",
+        hollow.term.current_workspace().name,
         "HTP set_workspace_name should update the active workspace"
       )
     end)
@@ -366,29 +319,25 @@ describe("HTP test suite", function()
   describe("HTP config emits", function()
     it("dispatches reload_config", function()
       local ok_reload_config = hollow.htp._handle_emit("reload_config", {}, 101)
-      harness.assert_true(ok_reload_config, "HTP reload_config should succeed")
-      harness.assert_equal(
-        recorded.reload_config,
-        1,
-        "HTP reload_config should call the host bridge"
-      )
+      assert.is_true(ok_reload_config, "HTP reload_config should succeed")
+      assert.equals(1, recorded.reload_config, "HTP reload_config should call the host bridge")
     end)
 
     it("dispatches set_theme", function()
       local ok_set_theme = hollow.htp._handle_emit("set_theme", { name = "tokyonight" }, 101)
-      harness.assert_true(ok_set_theme, "HTP set_theme should succeed")
-      harness.assert_equal(
-        hollow.config.get("theme"),
+      assert.is_true(ok_set_theme, "HTP set_theme should succeed")
+      assert.equals(
         "tokyonight",
+        hollow.config.get("theme"),
         "HTP set_theme should update config state"
       )
     end)
 
     it("dispatches scroll", function()
       local ok_scroll = hollow.htp._handle_emit("scroll", { to = "page-down" }, 101)
-      harness.assert_true(ok_scroll, "HTP scroll should succeed")
-      harness.assert_equal(recorded.scroll.kind, "page", "HTP scroll should map to scroll actions")
-      harness.assert_equal(recorded.scroll.amount, 1, "HTP scroll page-down should scroll one page")
+      assert.is_true(ok_scroll, "HTP scroll should succeed")
+      assert.equals("page", recorded.scroll.kind, "HTP scroll should map to scroll actions")
+      assert.equals(1, recorded.scroll.amount, "HTP scroll page-down should scroll one page")
     end)
   end)
 end)

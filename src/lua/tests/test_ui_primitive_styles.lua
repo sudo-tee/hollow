@@ -3,7 +3,7 @@ local harness = require("tests.harness")
 describe("primitive style compatibility", function()
   local hollow
 
-  setup(function()
+  before_each(function()
     hollow = harness.boot().hollow
   end)
 

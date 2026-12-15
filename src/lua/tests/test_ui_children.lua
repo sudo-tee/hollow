@@ -4,7 +4,7 @@ describe("declarative UI children", function()
   local ui
   local shared
 
-  setup(function()
+  before_each(function()
     ui = harness.boot().hollow.ui
     shared = require("hollow.ui.shared")
   end)

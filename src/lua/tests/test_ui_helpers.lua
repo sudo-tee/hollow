@@ -5,7 +5,7 @@ describe("UI composition helpers", function()
   local ui
   local shared
 
-  setup(function()
+  before_each(function()
     hollow = harness.boot().hollow
     ui = hollow.ui
     shared = require("hollow.ui.shared")

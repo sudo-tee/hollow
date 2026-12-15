@@ -5,7 +5,7 @@ describe("config test suite", function()
   local hollow
   local recorded
 
-  setup(function()
+  before_each(function()
     env = harness.boot()
     hollow = env.hollow
     recorded = env.recorded
@@ -46,48 +46,50 @@ describe("config test suite", function()
 
     it("forwards config to the host", function()
       hollow.config.set({ theme = { ui = { accent = "#abcdef" } } })
-      harness.assert_equal(
-        recorded.config.theme.ui.accent,
+      assert.equals(
         "#abcdef",
+        recorded.config.theme.ui.accent,
         "config.set should forward config to the host"
       )
     end)
 
     it("updates stored state", function()
-      harness.assert_equal(
-        hollow.config.get("theme").ui.accent,
+      hollow.config.set({ theme = { ui = { accent = "#abcdef" } } })
+      assert.equals(
         "#abcdef",
+        hollow.config.get("theme").ui.accent,
         "config.set should update stored state"
       )
     end)
 
     it("reads legacy unfocused cursors through the canonical option", function()
       hollow.config.set({ unfocused_pane = { cursor = false } })
-      harness.assert_equal(hollow.config.get("cursor").unfocused, false)
+      assert.equals(false, hollow.config.get("cursor").unfocused)
       hollow.config.set({
         cursor = { unfocused = "block_hollow" },
         unfocused_pane = { cursor = "bar" },
       })
-      harness.assert_equal(hollow.config.get("cursor").unfocused, "block_hollow")
+      assert.equals("block_hollow", hollow.config.get("cursor").unfocused)
     end)
 
     it("replaces dock header slot lists instead of merging them", function()
       hollow.config.set({ dock_header = { left = { "hide", "undock" }, center = { "title" } } })
       hollow.config.set({ dock_header = { left = { "scope" }, center = {} } })
       local header = hollow.config.get("dock_header")
-      harness.assert_equal(#header.left, 1)
-      harness.assert_equal(header.left[1], "scope")
-      harness.assert_equal(#header.center, 0)
+      assert.equals(1, #header.left)
+      assert.equals("scope", header.left[1])
+      assert.equals(0, #header.center)
     end)
   end)
 
   describe("config.snapshot", function()
     it("clones values", function()
+      hollow.config.set({ theme = { ui = { accent = "#abcdef" } } })
       local snapshot = hollow.config.snapshot()
       snapshot.theme.ui.accent = "#000000"
-      harness.assert_equal(
-        hollow.config.get("theme").ui.accent,
+      assert.equals(
         "#abcdef",
+        hollow.config.get("theme").ui.accent,
         "config.snapshot should clone values"
       )
     end)
@@ -95,18 +97,18 @@ describe("config test suite", function()
 
   describe("package.path wiring", function()
     it("adds the config directory to package.path", function()
-      harness.assert_equal(
-        require("user_module").source,
+      assert.equals(
         "config",
+        require("user_module").source,
         "config directory should be added to package.path"
       )
     end)
 
     it("adds lib_dir to package.path", function()
       hollow.config.set({ lib_dir = "src/lua/tests/fixtures/lib" })
-      harness.assert_equal(
-        require("custom.module").source,
+      assert.equals(
         "lib",
+        require("custom.module").source,
         "lib_dir should be added to package.path"
       )
     end)

@@ -4,59 +4,66 @@ describe("plugins test suite", function()
   local env
   local hollow
   local recorded
+  local saved_path
 
-  setup(function()
+  before_each(function()
+    saved_path = package.path
     env = harness.boot()
     hollow = env.hollow
     recorded = env.recorded
   end)
 
+  after_each(function()
+    package.path = saved_path
+    _G.__plugin_autoloaded = nil
+    _G.__plugin_setup_opts = nil
+  end)
+
   describe("plugin setup", function()
-    it("loads local plugins", function()
-      local repo_root = assert(os.getenv("PWD"), "PWD should be set for runtime tests")
-      local plugin_root = repo_root .. "/src/lua/tests/fixtures/plugins/localplugin"
-      recorded.dirs[plugin_root] = true
-      recorded.dirs[plugin_root .. "/lua"] = true
-      recorded.dirs[plugin_root .. "/lua/localplugin"] = true
-      recorded.dirs[plugin_root .. "/hollow_plugin"] = true
-      recorded.files[plugin_root .. "/hollow_plugin/localplugin.lua"] = true
-      _G.__plugin_autoloaded = nil
-      _G.__plugin_setup_opts = nil
-      hollow.plugins.setup({
-        plugins = {
-          { plugin_root, opts = { greeting = "hello" } },
-        },
-      })
-      assert.same({
-        { id = "localplugin", source = "local", enabled = true, status = "loaded" },
-      }, hollow.plugins.list())
-    end)
+    describe("local plugin", function()
+      local plugin_root
 
-    it("sources autoload files", function()
-      harness.assert_true(_G.__plugin_autoloaded == true, "plugin autoload files should be sourced")
-    end)
+      before_each(function()
+        local repo_root = assert(os.getenv("PWD"), "PWD should be set for runtime tests")
+        plugin_root = repo_root .. "/src/lua/tests/fixtures/plugins/localplugin"
+        recorded.dirs[plugin_root] = true
+        recorded.dirs[plugin_root .. "/lua"] = true
+        recorded.dirs[plugin_root .. "/lua/localplugin"] = true
+        recorded.dirs[plugin_root .. "/hollow_plugin"] = true
+        recorded.files[plugin_root .. "/hollow_plugin/localplugin.lua"] = true
+        hollow.plugins.setup({
+          plugins = {
+            { plugin_root, opts = { greeting = "hello" } },
+          },
+        })
+      end)
 
-    it("passes opts to plugin setup", function()
-      harness.assert_equal(
-        _G.__plugin_setup_opts.greeting,
-        "hello",
-        "plugin setup should receive opts"
-      )
-    end)
+      it("loads local plugins", function()
+        assert.same({
+          { id = "localplugin", source = "local", enabled = true, status = "loaded" },
+        }, hollow.plugins.list())
+      end)
 
-    it("normalizes local plugin specs", function()
-      local repo_root = assert(os.getenv("PWD"), "PWD should be set for runtime tests")
-      local plugin_root = repo_root .. "/src/lua/tests/fixtures/plugins/localplugin"
-      harness.assert_equal(
-        hollow.plugins._specs[1].source,
-        "local",
-        "plugin setup should normalize local plugin specs"
-      )
-      harness.assert_equal(
-        hollow.plugins._specs[1].path,
-        plugin_root,
-        "plugin setup should keep absolute local plugin paths"
-      )
+      it("sources autoload files", function()
+        assert.is_true(_G.__plugin_autoloaded == true, "plugin autoload files should be sourced")
+      end)
+
+      it("passes opts to plugin setup", function()
+        assert.equals("hello", _G.__plugin_setup_opts.greeting, "plugin setup should receive opts")
+      end)
+
+      it("normalizes local plugin specs", function()
+        assert.equals(
+          "local",
+          hollow.plugins._specs[1].source,
+          "plugin setup should normalize local plugin specs"
+        )
+        assert.equals(
+          plugin_root,
+          hollow.plugins._specs[1].path,
+          "plugin setup should keep absolute local plugin paths"
+        )
+      end)
     end)
 
     it("lists missing and failed external plugins", function()
@@ -78,16 +85,8 @@ describe("plugins test suite", function()
 
   describe("bundled plugins", function()
     local prefix = "hollow.bundled.plugin_test."
-    local saved_path
-
-    before_each(function()
-      saved_path = package.path
-      env = harness.boot()
-      hollow = env.hollow
-    end)
 
     after_each(function()
-      package.path = saved_path
       for _, name in ipairs({ "disabled", "broken", "configured", "defaults", "autoload" }) do
         package.preload[prefix .. name] = nil
         package.loaded[prefix .. name] = nil

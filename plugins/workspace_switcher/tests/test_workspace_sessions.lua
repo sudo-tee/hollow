@@ -106,9 +106,9 @@ describe("workspace switcher sessions", function()
 
   it("lists local hosts on open and shows detached sessions", function()
     open_switcher()
-    harness.assert_equal(#list_calls("main"), 1, "local persist domain should be listed")
-    harness.assert_equal(#list_calls("remote"), 0, "SSH domain must not be listed on open")
-    harness.assert_equal(#list_calls("plain"), 0, "non-persist domain should not be listed")
+    assert.equals(1, #list_calls("main"), "local persist domain should be listed")
+    assert.equals(0, #list_calls("remote"), "SSH domain must not be listed on open")
+    assert.equals(0, #list_calls("plain"), "non-persist domain should not be listed")
 
     complete_list("main", {
       {
@@ -127,16 +127,16 @@ describe("workspace switcher sessions", function()
       },
     })
     local sessions = rows("session")
-    harness.assert_equal(#sessions, 2, "sessions open in this window should be hidden")
-    harness.assert_equal(sessions[1].name, "build", "named session should keep its name")
-    harness.assert_equal(sessions[1].cwd, "/src", "first pane cwd should be shown")
-    harness.assert_equal(sessions[1].session_badge, "1 pane", "pane count badge")
-    harness.assert_equal(sessions[2].name, "session cccccccc", "unnamed session uses its id")
-    harness.assert_equal(sessions[2].session_badge, "2 panes, 1 exited", "exited panes are counted")
+    assert.equals(2, #sessions, "sessions open in this window should be hidden")
+    assert.equals("build", sessions[1].name, "named session should keep its name")
+    assert.equals("/src", sessions[1].cwd, "first pane cwd should be shown")
+    assert.equals("1 pane", sessions[1].session_badge, "pane count badge")
+    assert.equals("session cccccccc", sessions[2].name, "unnamed session uses its id")
+    assert.equals("2 panes, 1 exited", sessions[2].session_badge, "exited panes are counted")
 
     local loads = rows("session_load")
-    harness.assert_equal(#loads, 1, "SSH domain should get a load row")
-    harness.assert_equal(loads[1].domain, "remote", "load row should target the SSH domain")
+    assert.equals(1, #loads, "SSH domain should get a load row")
+    assert.equals("remote", loads[1].domain, "load row should target the SSH domain")
   end)
 
   it("offers rename and close only for rows that support them", function()
@@ -157,30 +157,22 @@ describe("workspace switcher sessions", function()
     open_switcher()
     local load = load_row("remote")
     action("select")(load)
-    harness.assert_equal(calls.closed, 0, "load row should keep the switcher open")
-    harness.assert_equal(#list_calls("remote"), 1, "activating the load row should list the host")
-    harness.assert_equal(load_row("remote").name, "Loading sessions…", "row shows progress")
+    assert.equals(0, calls.closed, "load row should keep the switcher open")
+    assert.equals(1, #list_calls("remote"), "activating the load row should list the host")
+    assert.equals("Loading sessions…", load_row("remote").name, "row shows progress")
 
     list_calls("remote")[1].on_complete({ success = false, error = "unreachable" })
     local failed = load_row("remote")
-    harness.assert_equal(failed.name, "Sessions unavailable", "failure should be shown")
-    harness.assert_equal(failed.cwd, "unreachable", "failure reason should be shown")
+    assert.equals("Sessions unavailable", failed.name, "failure should be shown")
+    assert.equals("unreachable", failed.cwd, "failure reason should be shown")
 
     action("select")(failed)
     complete_list("remote", { { id = "r1", attached = false, open = false, panes = {} } })
-    harness.assert_equal(
-      load_row("remote"),
-      nil,
-      "loaded host with sessions should drop its status row"
-    )
-    harness.assert_equal(rows("session")[1].session_id, "r1", "remote session should be listed")
+    assert.equals(nil, load_row("remote"), "loaded host with sessions should drop its status row")
+    assert.equals("r1", rows("session")[1].session_id, "remote session should be listed")
 
     open_switcher()
-    harness.assert_equal(
-      #list_calls("remote"),
-      2,
-      "opening again must not reconnect a loaded SSH host"
-    )
+    assert.equals(2, #list_calls("remote"), "opening again must not reconnect a loaded SSH host")
   end)
 
   local function remember(entries)
@@ -201,46 +193,42 @@ describe("workspace switcher sessions", function()
   it("shows remembered SSH sessions without contacting the host", function()
     remember({ { domain = "remote", id = "r1", name = "api" }, { domain = "remote", id = "r2" } })
     open_switcher()
-    harness.assert_equal(#list_calls("remote"), 0, "remembered rows must not list the host")
+    assert.equals(0, #list_calls("remote"), "remembered rows must not list the host")
     local remembered = remembered_rows()
-    harness.assert_equal(#remembered, 2, "each remembered session gets a row")
-    harness.assert_equal(remembered[1].name, "api", "remembered name is shown")
-    harness.assert_equal(remembered[1].session_badge, "not connected", "rows say not connected")
-    harness.assert_equal(remembered[2].name, "session r2", "unnamed rows use the id")
+    assert.equals(2, #remembered, "each remembered session gets a row")
+    assert.equals("api", remembered[1].name, "remembered name is shown")
+    assert.equals("not connected", remembered[1].session_badge, "rows say not connected")
+    assert.equals("session r2", remembered[2].name, "unnamed rows use the id")
     local all = rows("session")[1]
-    harness.assert_equal(all.session_restore_all, true, "several rows offer restore all")
-    harness.assert_equal(load_row("remote").name, "Load sessions", "the load row stays")
-    harness.assert_equal(select_opts.group_by(all), "0:RESTORE", "restore all follows OPENED")
-    harness.assert_equal(
-      select_opts.group_by(remembered[1]),
-      "0:RESTORE",
-      "remembered rows follow OPENED"
-    )
-    harness.assert_equal(
-      select_opts.group_by(load_row("remote")),
+    assert.equals(true, all.session_restore_all, "several rows offer restore all")
+    assert.equals("Load sessions", load_row("remote").name, "the load row stays")
+    assert.equals("0:RESTORE", select_opts.group_by(all), "restore all follows OPENED")
+    assert.equals("0:RESTORE", select_opts.group_by(remembered[1]), "remembered rows follow OPENED")
+    assert.equals(
       "1:remote",
+      select_opts.group_by(load_row("remote")),
       "the load row stays under its domain"
     )
-    harness.assert_equal(select_opts.group_label("0:RESTORE"), "RESTORE", "section is labelled")
+    assert.equals("RESTORE", select_opts.group_label("0:RESTORE"), "section is labelled")
 
     local restored
     hollow.term.restore_sessions = function(opts)
       restored = opts.domain
     end
     action("select")(all)
-    harness.assert_equal(restored, "remote", "restore all restores that domain")
+    assert.equals("remote", restored, "restore all restores that domain")
   end)
 
   it("reconnects a remembered session after listing its host", function()
     remember({ { domain = "remote", id = "r1" }, { domain = "remote", id = "r2" } })
     open_switcher()
     action("select")(remembered_rows()[1])
-    harness.assert_equal(#list_calls("remote"), 1, "reconnecting lists the host first")
-    harness.assert_equal(#calls.attach, 0, "attach waits for the list")
-    harness.assert_equal(#remembered_rows(), 0, "rows hide while the host is loading")
+    assert.equals(1, #list_calls("remote"), "reconnecting lists the host first")
+    assert.equals(0, #calls.attach, "attach waits for the list")
+    assert.equals(0, #remembered_rows(), "rows hide while the host is loading")
     complete_list("remote", { { id = "r1", attached = false, open = false, panes = {} } })
-    harness.assert_equal(#calls.attach, 1, "the listed session attaches")
-    harness.assert_equal(calls.attach[1].id, "r1", "the chosen session attaches")
+    assert.equals(1, #calls.attach, "the listed session attaches")
+    assert.equals("r1", calls.attach[1].id, "the chosen session attaches")
   end)
 
   it("asks before taking over a remembered session attached elsewhere", function()
@@ -248,8 +236,8 @@ describe("workspace switcher sessions", function()
     open_switcher()
     action("select")(remembered_rows()[1])
     complete_list("remote", { { id = "r1", attached = true, open = false, panes = {} } })
-    harness.assert_equal(#calls.attach, 0, "take-over must not attach without asking")
-    harness.assert_equal(#calls.confirm, 1, "take-over asks first")
+    assert.equals(0, #calls.attach, "take-over must not attach without asking")
+    assert.equals(1, #calls.confirm, "take-over asks first")
   end)
 
   it("forgets a remembered session the host no longer has", function()
@@ -257,11 +245,11 @@ describe("workspace switcher sessions", function()
     open_switcher()
     action("select")(remembered_rows()[1])
     complete_list("remote", {})
-    harness.assert_equal(#calls.attach, 0, "missing sessions are not attached")
-    harness.assert_equal(#hollow.term.remembered_sessions(), 0, "missing sessions are forgotten")
-    harness.assert_equal(
-      calls.notify[#calls.notify].message,
+    assert.equals(0, #calls.attach, "missing sessions are not attached")
+    assert.equals(0, #hollow.term.remembered_sessions(), "missing sessions are forgotten")
+    assert.equals(
       "Session r1 on remote has ended.",
+      calls.notify[#calls.notify].message,
       "the user is told it ended"
     )
   end)
@@ -271,11 +259,11 @@ describe("workspace switcher sessions", function()
     open_switcher()
     action("select")(remembered_rows()[1])
     list_calls("remote")[1].on_complete({ success = false, error = "unreachable" })
-    harness.assert_equal(#calls.attach, 0, "an unreachable host attaches nothing")
-    harness.assert_equal(#remembered_rows(), 1, "the row comes back for a retry")
-    harness.assert_equal(
-      calls.notify[#calls.notify].message,
+    assert.equals(0, #calls.attach, "an unreachable host attaches nothing")
+    assert.equals(1, #remembered_rows(), "the row comes back for a retry")
+    assert.equals(
       "Could not reach remote: unreachable",
+      calls.notify[#calls.notify].message,
       "the failure is reported"
     )
   end)
@@ -283,12 +271,12 @@ describe("workspace switcher sessions", function()
   it("retains distinct empty and all-open states", function()
     open_switcher()
     complete_list("main", {})
-    harness.assert_equal(load_row("main").name, "No sessions", "empty result remains visible")
+    assert.equals("No sessions", load_row("main").name, "empty result remains visible")
     action("select")(load_row("main"))
     complete_list("main", { { id = "s1", open = true, panes = {} } })
-    harness.assert_equal(
-      load_row("main").name,
+    assert.equals(
       "All sessions already open",
+      load_row("main").name,
       "open sessions are not missing"
     )
   end)
@@ -300,30 +288,26 @@ describe("workspace switcher sessions", function()
     env.recorded.now_ms = env.recorded.now_ms + 16000
     select_opts.items()
     local failed = load_row("remote")
-    harness.assert_equal(failed.cwd, "Connection timed out", "loading must terminate")
+    assert.equals("Connection timed out", failed.cwd, "loading must terminate")
     action("select")(failed)
     first.on_complete({ success = true, sessions = { { id = "stale", panes = {} } } })
-    harness.assert_equal(
-      load_row("remote").load_state,
-      "loading",
-      "old callback cannot overwrite retry"
-    )
+    assert.equals("loading", load_row("remote").load_state, "old callback cannot overwrite retry")
     complete_list("remote", {})
-    harness.assert_equal(load_row("remote").name, "No sessions", "retry completes normally")
+    assert.equals("No sessions", load_row("remote").name, "retry completes normally")
   end)
 
   it("attaches detached sessions and drops the row on success", function()
     open_switcher()
     complete_list("main", { { id = "s1", attached = false, open = false, panes = {} } })
     action("select")(rows("session")[1])
-    harness.assert_equal(calls.closed, 1, "attaching should close the switcher")
-    harness.assert_equal(#calls.confirm, 0, "detached sessions attach without asking")
-    harness.assert_equal(calls.attach[1].id, "s1", "attach should target the session")
-    harness.assert_equal(calls.attach[1].opts.domain, "main", "attach should target its domain")
-    harness.assert_equal(#rows("session"), 0, "pending attach should hide the row")
+    assert.equals(1, calls.closed, "attaching should close the switcher")
+    assert.equals(0, #calls.confirm, "detached sessions attach without asking")
+    assert.equals("s1", calls.attach[1].id, "attach should target the session")
+    assert.equals("main", calls.attach[1].opts.domain, "attach should target its domain")
+    assert.equals(0, #rows("session"), "pending attach should hide the row")
 
     calls.attach[1].opts.on_complete({ success = true })
-    harness.assert_equal(#rows("session"), 0, "attached session should stay hidden")
+    assert.equals(0, #rows("session"), "attached session should stay hidden")
   end)
 
   it("recovers a selected on-disk session without prompting for takeover", function()
@@ -336,15 +320,15 @@ describe("workspace switcher sessions", function()
     open_switcher()
     complete_list("main", { { id = "s1", state = "recoverable", attached = false } })
     local item = rows("session")[1]
-    harness.assert_equal(item.session_badge, "recoverable")
+    assert.equals("recoverable", item.session_badge)
     action("select")(item)
-    harness.assert_equal(#calls.confirm, 0)
+    assert.equals(0, #calls.confirm)
     assert.equals(0, #calls.attach)
     query({ success = false, outcome = "uncertain" })
     query({ success = true, candidates = {} })
     assert.equals(1, #calls.attach)
-    harness.assert_equal(calls.attach[1].id, "s1")
-    harness.assert_equal(calls.attach[1].opts.trace_intent, "recover")
+    assert.equals("s1", calls.attach[1].id)
+    assert.equals("recover", calls.attach[1].opts.trace_intent)
     assert.is_nil(calls.attach[1].opts.resume_approvals)
   end)
 
@@ -353,34 +337,34 @@ describe("workspace switcher sessions", function()
     complete_list("main", { { id = "s1", attached = false, open = false, panes = {} } })
     action("select")(rows("session")[1])
     calls.attach[1].opts.on_complete({ success = false, status = "session_open_failed" })
-    harness.assert_equal(#rows("session"), 1, "failed attach should show the row again")
+    assert.equals(1, #rows("session"), "failed attach should show the row again")
   end)
 
   it("asks before taking over a session attached elsewhere", function()
     open_switcher()
     complete_list("main", { { id = "s1", attached = true, open = false, panes = {} } })
     local item = rows("session")[1]
-    harness.assert_equal(item.session_badge, "attached elsewhere", "row should be marked")
+    assert.equals("attached elsewhere", item.session_badge, "row should be marked")
     action("select")(item)
-    harness.assert_equal(#calls.attach, 0, "take-over must wait for confirmation")
-    harness.assert_equal(#calls.confirm, 1, "take-over should ask first")
+    assert.equals(0, #calls.attach, "take-over must wait for confirmation")
+    assert.equals(1, #calls.confirm, "take-over should ask first")
     calls.confirm[1].on_confirm(false)
-    harness.assert_equal(#calls.attach, 0, "declining should not attach")
+    assert.equals(0, #calls.attach, "declining should not attach")
 
     action("select")(item)
     calls.confirm[2].on_confirm(true)
-    harness.assert_equal(calls.attach[1].id, "s1", "confirming should attach")
+    assert.equals("s1", calls.attach[1].id, "confirming should attach")
   end)
 
   it("kills a session after confirmation and drops the row", function()
     open_switcher()
     complete_list("main", { { id = "s1", attached = false, open = false, panes = {} } })
     action("close")(rows("session")[1])
-    harness.assert_equal(#calls.kill, 0, "kill must wait for confirmation")
+    assert.equals(0, #calls.kill, "kill must wait for confirmation")
     calls.confirm[1].on_confirm(true)
-    harness.assert_equal(calls.kill[1].id, "s1", "kill should target the session")
+    assert.equals("s1", calls.kill[1].id, "kill should target the session")
     calls.kill[1].opts.on_complete({ success = true, domain = "main", session = "s1" })
-    harness.assert_equal(#rows("session"), 0, "killed session should be dropped")
+    assert.equals(0, #rows("session"), "killed session should be dropped")
   end)
 
   it("reports a failed kill and re-lists the host", function()
@@ -389,20 +373,20 @@ describe("workspace switcher sessions", function()
     action("close")(rows("session")[1])
     calls.confirm[1].on_confirm(true)
     calls.kill[1].opts.on_complete({ success = false, outcome = "uncertain", error = "timeout" })
-    harness.assert_equal(#calls.notify, 1, "failed kill should notify")
-    harness.assert_true(
+    assert.equals(1, #calls.notify, "failed kill should notify")
+    assert.is_true(
       calls.notify[1].message:find("refresh to check", 1, true) ~= nil,
       "uncertain kill should suggest a refresh"
     )
-    harness.assert_equal(#list_calls("main"), 2, "failed kill should re-list the host")
+    assert.equals(2, #list_calls("main"), "failed kill should re-list the host")
   end)
 
   it("refreshes hosts and creates sessions in the row's domain", function()
     open_switcher()
     complete_list("main", { { id = "s1", attached = false, open = false, panes = {} } })
     action("refresh")()
-    harness.assert_equal(#list_calls("main"), 2, "refresh should re-list local hosts")
-    harness.assert_equal(#list_calls("remote"), 0, "refresh must not list unloaded SSH hosts")
+    assert.equals(2, #list_calls("main"), "refresh should re-list local hosts")
+    assert.equals(0, #list_calls("remote"), "refresh must not list unloaded SSH hosts")
 
     complete_list("main", { { id = "s1", attached = false, open = false, panes = {} } })
     local input
@@ -411,8 +395,8 @@ describe("workspace switcher sessions", function()
     end
     action("new")(rows("session")[1])
     input.on_confirm("fresh")
-    harness.assert_equal(calls.new[1].name, "fresh", "new session should use the typed name")
-    harness.assert_equal(calls.new[1].domain, "main", "new session should use the row's domain")
+    assert.equals("fresh", calls.new[1].name, "new session should use the typed name")
+    assert.equals("main", calls.new[1].domain, "new session should use the row's domain")
   end)
 
   it("adds no rows without persist domains", function()
@@ -423,10 +407,10 @@ describe("workspace switcher sessions", function()
       },
     })
     open_switcher()
-    harness.assert_equal(#calls.list, 0, "nothing should be listed")
-    harness.assert_equal(#rows("session") + #rows("session_load"), 0, "no session rows")
+    assert.equals(0, #calls.list, "nothing should be listed")
+    assert.equals(0, #rows("session") + #rows("session_load"), "no session rows")
     for _, entry in ipairs(select_opts.actions) do
-      harness.assert_true(entry.name ~= "refresh", "refresh hint should be hidden")
+      assert.is_true(entry.name ~= "refresh", "refresh hint should be hidden")
     end
   end)
 
@@ -439,10 +423,10 @@ describe("workspace switcher sessions", function()
     local header = select_opts.group_item("1:remote")
     action("new")(header)
     input.on_confirm("from-keyboard")
-    harness.assert_equal(calls.new[1].domain, "remote", "header action captures domain")
+    assert.equals("remote", calls.new[1].domain, "header action captures domain")
     select_opts.group_create("1:remote")
     input.on_confirm("from-plus")
-    harness.assert_equal(calls.new[2].domain, "remote", "plus captures domain")
-    harness.assert_equal(#list_calls("remote"), 0, "creation does not preemptively list SSH")
+    assert.equals("remote", calls.new[2].domain, "plus captures domain")
+    assert.equals(0, #list_calls("remote"), "creation does not preemptively list SSH")
   end)
 end)

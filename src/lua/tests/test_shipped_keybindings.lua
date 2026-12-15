@@ -7,7 +7,7 @@ describe("shipped keybindings", function()
     local keymap = env.hollow.keymap
     keymap.apply_defaults()
 
-    harness.assert_equal(keymap.get("<C-S-x>"), "copy_mode", "Ctrl+Shift+X must never close a tab")
-    harness.assert_equal(keymap.get("<leader>x"), "close_tab", "leader x should close the tab")
+    assert.equals("copy_mode", keymap.get("<C-S-x>"), "Ctrl+Shift+X must never close a tab")
+    assert.equals("close_tab", keymap.get("<leader>x"), "leader x should close the tab")
   end)
 end)

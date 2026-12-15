@@ -4,7 +4,7 @@ describe("fonts test suite", function()
   local env
   local hollow
 
-  setup(function()
+  before_each(function()
     env = harness.boot()
     hollow = env.hollow
   end)
@@ -12,26 +12,22 @@ describe("fonts test suite", function()
   describe("fonts.list", function()
     it("returns host-provided families", function()
       local font_list = hollow.fonts.list()
-      harness.assert_equal(
-        font_list[1].family,
+      assert.equals(
         "Consolas",
+        font_list[1].family,
         "fonts.list should return host-provided families"
       )
     end)
 
     it("preserves style arrays", function()
       local font_list = hollow.fonts.list()
-      harness.assert_equal(
-        font_list[2].styles[2],
-        "Italic",
-        "fonts.list should preserve style arrays"
-      )
+      assert.equals("Italic", font_list[2].styles[2], "fonts.list should preserve style arrays")
     end)
   end)
 
   describe("fonts.find", function()
     it("matches normalized family names", function()
-      harness.assert_true(
+      assert.is_true(
         #hollow.fonts.find("mono") >= 1,
         "fonts.find should match normalized family names"
       )
@@ -40,21 +36,21 @@ describe("fonts test suite", function()
 
   describe("fonts.has", function()
     it("detects installed families", function()
-      harness.assert_true(
+      assert.is_true(
         hollow.fonts.has("Cascadia Mono"),
         "fonts.has should detect installed families"
       )
     end)
 
     it("detects installed styles", function()
-      harness.assert_true(
+      assert.is_true(
         hollow.fonts.has("Cascadia Mono", "Italic"),
         "fonts.has should detect installed styles"
       )
     end)
 
     it("rejects missing styles", function()
-      harness.assert_true(
+      assert.is_true(
         not hollow.fonts.has("Cascadia Mono", "Black"),
         "fonts.has should reject missing styles"
       )
@@ -63,17 +59,17 @@ describe("fonts test suite", function()
 
   describe("fonts.pick", function()
     it("returns the first available family", function()
-      harness.assert_equal(
-        hollow.fonts.pick({ "Missing Font", "Cascadia Mono", "Consolas" }),
+      assert.equals(
         "Cascadia Mono",
+        hollow.fonts.pick({ "Missing Font", "Cascadia Mono", "Consolas" }),
         "fonts.pick should return the first available family"
       )
     end)
 
     it("returns nil when no candidate exists", function()
-      harness.assert_equal(
-        hollow.fonts.pick({ "Missing Font" }),
+      assert.equals(
         nil,
+        hollow.fonts.pick({ "Missing Font" }),
         "fonts.pick should return nil when no candidate exists"
       )
     end)

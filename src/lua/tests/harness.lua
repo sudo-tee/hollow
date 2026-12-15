@@ -1,14 +1,6 @@
 local harness = {}
 local luassert = require("luassert")
 
-function harness.assert_true(value, message)
-  luassert.is_true(value, message)
-end
-
-function harness.assert_equal(actual, expected, message)
-  luassert.are.equal(expected, actual, message)
-end
-
 local function reset_modules()
   for name in pairs(package.loaded) do
     if name == "core" or name == "hollow" or name:match("^hollow%.") then

@@ -8,32 +8,36 @@ describe("keymap test suite", function()
   local on_key
   local mode_hits = {}
 
-  setup(function()
+  before_each(function()
     env = harness.boot()
     hollow = env.hollow
     recorded = env.recorded
     state = env.state
     on_key = env.get_key_handler()
+    mode_hits = {}
   end)
 
+  local function bind_modes()
+    hollow.keymap.set("x", function()
+      mode_hits[#mode_hits + 1] = "normal"
+    end)
+    hollow.keymap.set("x", function()
+      mode_hits[#mode_hits + 1] = "copy_mode"
+    end, { mode = "copy_mode" })
+  end
+
   describe("key bindings", function()
-    it("consumes mapped keys", function()
+    it("leaves keyless text (compose tools) to the focused terminal", function()
+      assert.is_true(not on_key("unidentified", 0, "é"), "terminals should receive injected text")
+    end)
+
+    it("consumes mapped keys and invokes their host actions", function()
       hollow.keymap.set("<C-S-t>", "new_tab")
       local key, mods = hollow.keymap.parse_chord("<C-S-t>")
-      harness.assert_true(on_key(key, mods), "registered key bindings should consume mapped keys")
-    end)
-
-    it("leaves keyless text (compose tools) to the focused terminal", function()
-      harness.assert_true(
-        not on_key("unidentified", 0, "é"),
-        "terminals should receive injected text"
-      )
-    end)
-
-    it("invokes host actions for registered bindings", function()
-      harness.assert_equal(
-        recorded.new_tab_calls,
+      assert.is_true(on_key(key, mods), "registered key bindings should consume mapped keys")
+      assert.equals(
         1,
+        recorded.new_tab_calls,
         "registered action bindings should invoke host actions"
       )
     end)
@@ -47,42 +51,35 @@ describe("keymap test suite", function()
       hollow.keymap.apply_defaults()
 
       local key, mods = hollow.keymap.parse_chord("<C-A-Up>")
-      harness.assert_true(on_key(key, mods), "explicit binding should consume the key")
-      harness.assert_equal(hits, 1, "defaults should not replace explicit bindings")
+      assert.is_true(on_key(key, mods), "explicit binding should consume the key")
+      assert.equals(1, hits, "defaults should not replace explicit bindings")
     end)
   end)
 
   describe("mode-aware bindings", function()
-    it("registers mode-specific bindings", function()
-      hollow.keymap.set("x", function()
-        mode_hits[#mode_hits + 1] = "normal"
-      end)
-      hollow.keymap.set("x", function()
-        mode_hits[#mode_hits + 1] = "copy_mode"
-      end, { mode = "copy_mode" })
-    end)
+    before_each(bind_modes)
 
     it("dispatches normal bindings through the shared keymap", function()
-      harness.assert_true(
+      assert.is_true(
         on_key("x", 0),
         "normal mode bindings should dispatch through the shared keymap"
       )
-      harness.assert_equal(
-        mode_hits[#mode_hits],
+      assert.equals(
         "normal",
+        mode_hits[#mode_hits],
         "normal mode should prefer the normal binding bucket"
       )
     end)
 
     it("reads bindings by default mode", function()
-      harness.assert_true(
+      assert.is_true(
         hollow.keymap.get("x") ~= nil,
         "keymap.get should read normal bindings by default"
       )
     end)
 
     it("reads mode-specific bindings", function()
-      harness.assert_true(
+      assert.is_true(
         hollow.keymap.get("x", { mode = "copy_mode" }) ~= nil,
         "keymap.get should read mode-specific bindings"
       )
@@ -92,43 +89,36 @@ describe("keymap test suite", function()
   describe("copy mode", function()
     it("enters copy mode via the copy_mode action", function()
       hollow.action.copy_mode()
-      harness.assert_equal(
-        recorded.copy_mode.kind,
-        "enter",
-        "copy_mode action should enter copy mode"
-      )
+      assert.equals("enter", recorded.copy_mode.kind, "copy_mode action should enter copy mode")
     end)
 
     it("becomes active after enter", function()
-      harness.assert_true(
-        state.get().copy_mode.active,
-        "copy_mode should become active after enter"
-      )
-      harness.assert_equal(
-        state.get().copy_mode.match_count,
-        0,
-        "copy mode should initialize match count"
-      )
+      hollow.action.copy_mode()
+      assert.is_true(state.get().copy_mode.active, "copy_mode should become active after enter")
+      assert.equals(0, state.get().copy_mode.match_count, "copy mode should initialize match count")
     end)
 
     it("dispatches mode-specific bindings in copy mode", function()
-      harness.assert_true(
+      bind_modes()
+      hollow.action.copy_mode()
+      assert.is_true(
         on_key("x", 0),
         "copy mode should dispatch mode-specific bindings through the shared keymap"
       )
-      harness.assert_equal(
-        mode_hits[#mode_hits],
+      assert.equals(
         "copy_mode",
+        mode_hits[#mode_hits],
         "copy mode should prefer the copy_mode binding bucket"
       )
     end)
 
     it("deletes mode-specific bindings", function()
-      harness.assert_true(
+      bind_modes()
+      assert.is_true(
         hollow.keymap.del("x", { mode = "copy_mode" }),
         "keymap.del should remove mode-specific bindings"
       )
-      harness.assert_true(
+      assert.is_true(
         hollow.keymap.get("x", { mode = "copy_mode" }) == nil,
         "deleted mode-specific bindings should not resolve"
       )

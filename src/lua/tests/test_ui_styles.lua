@@ -6,7 +6,7 @@ describe("UI styles", function()
   local hollow
   local shared
 
-  setup(function()
+  before_each(function()
     env = harness.boot()
     hollow = env.hollow
     shared = require("hollow.ui.shared")

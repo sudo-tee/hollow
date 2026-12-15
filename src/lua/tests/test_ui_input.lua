@@ -6,7 +6,7 @@ describe("UI input test suite", function()
   local hollow
   local on_key
 
-  setup(function()
+  before_each(function()
     env = harness.boot()
     hollow = env.hollow
     on_key = env.get_key_handler()
@@ -19,22 +19,19 @@ describe("UI input test suite", function()
         default = "main",
         backdrop = true,
       })
-      harness.assert_true(
+      assert.is_true(
         on_key("arrow_left", 0),
         "input overlay with backdrop should consume arrow keys"
       )
-      harness.assert_true(on_key("x", 0), "input overlay should insert text at the moved cursor")
+      assert.is_true(on_key("x", 0), "input overlay should insert text at the moved cursor")
       local input_overlay = hollow.ui._overlay_state()
-      harness.assert_true(input_overlay ~= nil, "input overlay should stay open while editing")
+      assert.is_true(input_overlay ~= nil, "input overlay should stay open while editing")
       local input_overlay_text = clay.text(hollow.ui)
-      harness.assert_true(
+      assert.is_true(
         input_overlay_text:find("maixn", 1, true) ~= nil,
         "input overlay should insert at the caret after moving left"
       )
-      harness.assert_true(
-        on_key("f1", 0),
-        "input overlay with backdrop should consume unmatched keys"
-      )
+      assert.is_true(on_key("f1", 0), "input overlay with backdrop should consume unmatched keys")
       hollow.ui.overlay.clear()
     end)
   end)
@@ -50,9 +47,9 @@ describe("UI input test suite", function()
           confirm_value = value
         end,
       })
-      harness.assert_true(on_key("enter", 0), "input overlay should consume enter")
-      harness.assert_equal(confirm_value, "world", "on_confirm should receive the input value")
-      harness.assert_equal(hollow.ui.overlay.depth(), 0, "overlay should close after enter")
+      assert.is_true(on_key("enter", 0), "input overlay should consume enter")
+      assert.equals("world", confirm_value, "on_confirm should receive the input value")
+      assert.equals(0, hollow.ui.overlay.depth(), "overlay should close after enter")
       hollow.ui.overlay.clear()
     end)
   end)
@@ -72,14 +69,14 @@ describe("UI input test suite", function()
           confirm_value = value
         end,
       })
-      harness.assert_true(on_key("arrow_left", 0), "input overlay should consume arrow keys")
-      harness.assert_true(on_key("v", 2), "input overlay should consume ctrl+v")
-      harness.assert_true(on_key("v", 3), "input overlay should consume ctrl+shift+v")
-      harness.assert_true(on_key("enter", 0), "input overlay should consume enter")
+      assert.is_true(on_key("arrow_left", 0), "input overlay should consume arrow keys")
+      assert.is_true(on_key("v", 2), "input overlay should consume ctrl+v")
+      assert.is_true(on_key("v", 3), "input overlay should consume ctrl+shift+v")
+      assert.is_true(on_key("enter", 0), "input overlay should consume enter")
       host.clipboard_read = original
-      harness.assert_equal(
-        confirm_value,
+      assert.equals(
         "[one two threeone two three]",
+        confirm_value,
         "paste should insert sanitized clipboard text at the caret"
       )
       hollow.ui.overlay.clear()

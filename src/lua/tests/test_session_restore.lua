@@ -67,8 +67,8 @@ describe("session restore", function()
     new_workspace("off", "c")
     new_workspace("main", nil)
     new_workspace("main", "a", "host-1")
-    harness.assert_equal(ids(), "main:a", "only one restorable entry should be kept")
-    harness.assert_equal(hollow.term.remembered_sessions()[1].host, "host-1", "host should be kept")
+    assert.equals("main:a", ids(), "only one restorable entry should be kept")
+    assert.equals("host-1", hollow.term.remembered_sessions()[1].host, "host should be kept")
   end)
 
   it("forgets ended sessions but keeps detached ones", function()
@@ -76,7 +76,7 @@ describe("session restore", function()
     new_workspace("main", "b")
     hollow._emit_builtin_event("workspace:closed", { session_id = "a", session_ended = false })
     hollow._emit_builtin_event("workspace:closed", { session_id = "b", session_ended = true })
-    harness.assert_equal(ids(), "main:a", "only the ended session should be forgotten")
+    assert.equals("main:a", ids(), "only the ended session should be forgotten")
   end)
 
   it("bounds the remembered list and drops the oldest", function()
@@ -84,15 +84,15 @@ describe("session restore", function()
       new_workspace("main", "s" .. index)
     end
     local entries = hollow.term.remembered_sessions()
-    harness.assert_equal(#entries, restore.max_entries, "list should be bounded")
-    harness.assert_equal(entries[1].id, "s4", "oldest entries should be dropped")
+    assert.equals(restore.max_entries, #entries, "list should be bounded")
+    assert.equals("s4", entries[1].id, "oldest entries should be dropped")
   end)
 
   it("ignores a corrupt state file", function()
     env.recorded.files[FILE] = "{not json"
-    harness.assert_equal(#hollow.term.remembered_sessions(), 0, "corrupt file should read as empty")
+    assert.equals(0, #hollow.term.remembered_sessions(), "corrupt file should read as empty")
     new_workspace("main", "a")
-    harness.assert_equal(ids(), "main:a", "a corrupt file should be replaced")
+    assert.equals("main:a", ids(), "a corrupt file should be replaced")
   end)
 
   it("forgets a session after a successful kill", function()
@@ -109,8 +109,8 @@ describe("session restore", function()
       end,
     })
     kill_callback({ success = true, payload = { domain = "main" } })
-    harness.assert_equal(seen, true, "the caller callback should still run")
-    harness.assert_equal(ids(), "", "killed session should be forgotten")
+    assert.equals(true, seen, "the caller callback should still run")
+    assert.equals("", ids(), "killed session should be forgotten")
   end)
 
   it("reattaches local sessions at startup and forgets missing ones", function()
@@ -120,13 +120,9 @@ describe("session restore", function()
       { domain = "main", id = "moved", host = "old" },
       { domain = "main", id = "busy", host = "h" },
     })
-    harness.assert_equal(
-      hollow._session_startup("main"),
-      true,
-      "Lua should own the default session"
-    )
-    harness.assert_equal(#calls.list, 1, "one list per domain")
-    harness.assert_equal(calls.list[1].domain, "main", "list should target the domain")
+    assert.equals(true, hollow._session_startup("main"), "Lua should own the default session")
+    assert.equals(1, #calls.list, "one list per domain")
+    assert.equals("main", calls.list[1].domain, "list should target the domain")
     calls.list[1].on_complete({
       success = true,
       host = "h",
@@ -136,24 +132,20 @@ describe("session restore", function()
         { id = "busy", attached = true },
       },
     })
-    harness.assert_equal(#calls.attach, 1, "only the unattached session should attach")
-    harness.assert_equal(calls.attach[1].id, "live", "live session should attach")
-    harness.assert_equal(calls.attach[1].opts.domain, "main", "attach should name the domain")
-    harness.assert_equal(
-      ids(),
-      "main:live,main:moved,main:busy",
-      "missing session should be forgotten"
-    )
-    harness.assert_equal(#calls.confirm, 1, "attached session should prompt")
+    assert.equals(1, #calls.attach, "only the unattached session should attach")
+    assert.equals("live", calls.attach[1].id, "live session should attach")
+    assert.equals("main", calls.attach[1].opts.domain, "attach should name the domain")
+    assert.equals("main:live,main:moved,main:busy", ids(), "missing session should be forgotten")
+    assert.equals(1, #calls.confirm, "attached session should prompt")
 
     calls.attach[1].opts.on_complete({ success = true, workspace_index = 1 })
     calls.confirm[1].on_confirm(true)
-    harness.assert_equal(#calls.attach, 2, "confirmation should take over")
-    harness.assert_equal(calls.attach[2].id, "busy", "attached session should be taken over")
-    harness.assert_equal(calls.attach[1].opts.trace_intent, "restore")
-    harness.assert_equal(calls.attach[2].opts.trace_intent, "restore")
+    assert.equals(2, #calls.attach, "confirmation should take over")
+    assert.equals("busy", calls.attach[2].id, "attached session should be taken over")
+    assert.equals("restore", calls.attach[1].opts.trace_intent)
+    assert.equals("restore", calls.attach[2].opts.trace_intent)
     calls.attach[2].opts.on_complete({ success = true })
-    harness.assert_equal(#calls.new, 0, "restored sessions must not create a fresh one")
+    assert.equals(0, #calls.new, "restored sessions must not create a fresh one")
   end)
 
   it("queries and approves trusted programs before recovering a remembered session", function()
@@ -186,14 +178,14 @@ describe("session restore", function()
       },
     })
     assert.equals(1, #calls.attach)
-    harness.assert_equal(calls.attach[1].id, "interrupted")
-    harness.assert_equal(calls.attach[1].opts.trace_intent, "recover")
+    assert.equals("interrupted", calls.attach[1].id)
+    assert.equals("recover", calls.attach[1].opts.trace_intent)
     assert.same({
       { pane = 1, record = "one", argv = { "opencode", "--session", "ses_123" } },
     }, calls.attach[1].opts.resume_approvals)
     calls.attach[1].opts.on_complete({ success = true })
-    harness.assert_equal(#calls.new, 0)
-    harness.assert_equal(ids(), "main:interrupted")
+    assert.equals(0, #calls.new)
+    assert.equals("main:interrupted", (ids()))
   end)
 
   it(
@@ -222,7 +214,7 @@ describe("session restore", function()
           { id = "second", open = true },
         },
       })
-      harness.assert_equal(#calls.new, 0, "later open session must prevent a fallback workspace")
+      assert.equals(0, #calls.new, "later open session must prevent a fallback workspace")
     end
   )
 
@@ -245,34 +237,30 @@ describe("session restore", function()
     end
     calls.attach[1].opts.on_complete({ success = true })
     hollow._emit_builtin_event("workspace:changed", { workspace_index = 1 })
-    harness.assert_equal(#switched, 0, "focus waits for every attach")
+    assert.equals(0, #switched, "focus waits for every attach")
     calls.attach[2].opts.on_complete({ success = true })
-    harness.assert_equal(switched[1], 1, "the last active session should be refocused")
+    assert.equals(1, switched[1], "the last active session should be refocused")
   end)
 
   it("creates one fresh session once nothing survives", function()
     remembered({ { domain = "main", id = "gone" }, { domain = "main", id = "stale" } })
-    harness.assert_equal(
-      hollow._session_startup("main"),
-      true,
-      "Lua should own the default session"
-    )
+    assert.equals(true, hollow._session_startup("main"), "Lua should own the default session")
     calls.list[1].on_complete({ success = true, sessions = { { id = "stale" } } })
     calls.attach[1].opts.on_complete({ success = false, status = "session_not_found" })
-    harness.assert_equal(#calls.new, 1, "one fresh session should be created")
-    harness.assert_equal(calls.new[1].domain, "main", "fresh session should use the default domain")
-    harness.assert_equal(ids(), "", "missing sessions should be forgotten")
+    assert.equals(1, #calls.new, "one fresh session should be created")
+    assert.equals("main", calls.new[1].domain, "fresh session should use the default domain")
+    assert.equals("", ids(), "missing sessions should be forgotten")
   end)
 
   it("creates a fresh session when the user declines a take-over", function()
     remembered({ { domain = "main", id = "busy" } })
     hollow._session_startup("main")
     calls.list[1].on_complete({ success = true, sessions = { { id = "busy", attached = true } } })
-    harness.assert_equal(#calls.new, 0, "no session should be created while prompting")
+    assert.equals(0, #calls.new, "no session should be created while prompting")
     calls.confirm[1].on_confirm(false)
-    harness.assert_equal(#calls.attach, 0, "declining should not attach")
-    harness.assert_equal(#calls.new, 1, "declining should fall back to a fresh session")
-    harness.assert_equal(ids(), "main:busy", "declined sessions stay remembered")
+    assert.equals(0, #calls.attach, "declining should not attach")
+    assert.equals(1, #calls.new, "declining should fall back to a fresh session")
+    assert.equals("main:busy", ids(), "declined sessions stay remembered")
   end)
 
   it("never creates after an uncertain attach or a failed list", function()
@@ -284,7 +272,7 @@ describe("session restore", function()
       status = "session_open_failed",
       outcome = "uncertain",
     })
-    harness.assert_equal(#calls.new, 0, "uncertain attach must not create")
+    assert.equals(0, #calls.new, "uncertain attach must not create")
 
     env = harness.boot()
     hollow = env.hollow
@@ -303,16 +291,16 @@ describe("session restore", function()
     remembered({ { domain = "main", id = "a" } })
     hollow._session_startup("main")
     lists[1].on_complete({ success = false, status = "session_query_failed" })
-    harness.assert_equal(created, 0, "failed list must not create")
-    harness.assert_equal(notices, 1, "failed list should warn")
-    harness.assert_equal(ids(), "main:a", "unreachable sessions stay remembered")
+    assert.equals(0, created, "failed list must not create")
+    assert.equals(1, notices, "failed list should warn")
+    assert.equals("main:a", ids(), "unreachable sessions stay remembered")
   end)
 
   it("leaves the default session to the app without remembered entries", function()
     remembered({ { domain = "other", id = "x" } })
-    harness.assert_equal(hollow._session_startup("main"), false, "app should create the default")
+    assert.equals(false, hollow._session_startup("main"), "app should create the default")
     calls.list[1].on_complete({ success = true, sessions = {} })
-    harness.assert_equal(#calls.new, 0, "extra domains never create")
+    assert.equals(0, #calls.new, "extra domains never create")
   end)
 
   it("offers remote sessions without contacting them at startup", function()
@@ -320,24 +308,24 @@ describe("session restore", function()
       { { domain = "remote", id = "r1" }, { domain = "remote", id = "r2" } },
       { domain = "remote", id = "r2" }
     )
-    harness.assert_equal(hollow._session_startup("main"), false, "remote entries never own startup")
-    harness.assert_equal(#calls.list, 0, "remote hosts must not be contacted at startup")
+    assert.equals(false, hollow._session_startup("main"), "remote entries never own startup")
+    assert.equals(0, #calls.list, "remote hosts must not be contacted at startup")
     env.flush_deferred()
-    harness.assert_equal(#calls.notify, 1, "a restore notice should be shown")
+    assert.equals(1, #calls.notify, "a restore notice should be shown")
     local notice = calls.notify[1]
-    harness.assert_equal(notice.opts.ttl, 0, "the notice should stay until acted on")
-    harness.assert_equal(
-      notice.message,
+    assert.equals(0, notice.opts.ttl, "the notice should stay until acted on")
+    assert.equals(
       "2 sessions on remote from last time are not connected.",
+      notice.message,
       "notice should name the domain"
     )
-    harness.assert_equal(notice.opts.action.label, "Reconnect", "the notice offers reconnecting")
+    assert.equals("Reconnect", notice.opts.action.label, "the notice offers reconnecting")
     notice.opts.action.fn()
-    harness.assert_equal(#calls.confirm, 0, "reconnecting needs no second prompt")
-    harness.assert_equal(#calls.list, 1, "reconnect should list the remote domain")
+    assert.equals(0, #calls.confirm, "reconnecting needs no second prompt")
+    assert.equals(1, #calls.list, "reconnect should list the remote domain")
     calls.list[1].on_complete({ success = true, sessions = { { id = "r1" }, { id = "r2" } } })
-    harness.assert_equal(#calls.attach, 2, "remote sessions should attach on demand")
-    harness.assert_equal(#calls.new, 0, "explicit restore never creates")
+    assert.equals(2, #calls.attach, "remote sessions should attach on demand")
+    assert.equals(0, #calls.new, "explicit restore never creates")
   end)
 
   it("exposes persistence operations and host kind through workspace core", function()
@@ -345,13 +333,13 @@ describe("session restore", function()
       { domain = "remote", id = "r1" },
       { domain = "main", id = "m1" },
     })
-    harness.assert_equal(hollow.workspace.session_kind("remote"), "ssh")
-    harness.assert_equal(hollow.workspace.session_kind("main"), "local")
+    assert.equals("ssh", (hollow.workspace.session_kind("remote")))
+    assert.equals("local", (hollow.workspace.session_kind("main")))
     local remote = hollow.workspace.sessions.remote_entries("remote")
-    harness.assert_equal(#remote, 1)
-    harness.assert_equal(remote[1].id, "r1")
+    assert.equals(1, #remote)
+    assert.equals("r1", remote[1].id)
     hollow.workspace.sessions.forget("remote", "r1")
-    harness.assert_equal(ids(), "main:m1")
+    assert.equals("main:m1", (ids()))
     hollow.workspace.sessions.clear_notice()
   end)
 
@@ -363,11 +351,11 @@ describe("session restore", function()
     hollow._session_startup("main")
     env.flush_deferred()
     for _, notice in ipairs(calls.notify) do
-      harness.assert_equal(notice.opts.id ~= restore.notice_id, true, "no remote notice")
+      assert.equals(true, notice.opts.id ~= restore.notice_id, "no remote notice")
     end
-    harness.assert_equal(
-      #calls.list,
+    assert.equals(
       1,
+      #calls.list,
       "only the local domain is listed; the remote one is not contacted"
     )
   end)
@@ -379,12 +367,12 @@ describe("session restore", function()
       return { current }
     end
     hollow._emit_builtin_event("workspace:changed", { workspace_index = 0 })
-    harness.assert_equal(hollow.term.remembered_sessions()[1].name, "old", "focus records the name")
+    assert.equals("old", hollow.term.remembered_sessions()[1].name, "focus records the name")
     hollow.term.current_workspace = function()
       return current
     end
     hollow.term.set_workspace_name("api")
-    harness.assert_equal(hollow.term.remembered_sessions()[1].name, "api", "rename updates it")
+    assert.equals("api", hollow.term.remembered_sessions()[1].name, "rename updates it")
   end)
 
   it("renames an inactive session without making it the focused session", function()
@@ -410,14 +398,14 @@ describe("session restore", function()
 
     hollow.term.set_workspace_name("api", inactive.id)
     local entries, focused = restore.entries()
-    harness.assert_equal(entries[1].name, "api", "the selected session name is updated")
-    harness.assert_equal(focused.id, "r2", "renaming does not change the remembered focus")
+    assert.equals("api", entries[1].name, "the selected session name is updated")
+    assert.equals("r2", focused.id, "renaming does not change the remembered focus")
 
     inactive.name = "api"
     hollow._emit_builtin_event("workspace:changed", { workspace_index = 1 })
     entries, focused = restore.entries()
-    harness.assert_equal(entries[1].name, "api", "the rename event keeps the new name")
-    harness.assert_equal(focused.id, "r2", "an inactive change does not activate the session")
+    assert.equals("api", entries[1].name, "the rename event keeps the new name")
+    assert.equals("r2", focused.id, "an inactive change does not activate the session")
   end)
 
   it("remembers workspace names", function()
@@ -425,6 +413,6 @@ describe("session restore", function()
       return { { domain = "remote", session_id = "r1", name = "api" } }
     end
     hollow._emit_builtin_event("workspace:new", { workspace_index = 0 })
-    harness.assert_equal(hollow.term.remembered_sessions()[1].name, "api", "name should be kept")
+    assert.equals("api", hollow.term.remembered_sessions()[1].name, "name should be kept")
   end)
 end)
