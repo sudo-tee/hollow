@@ -389,7 +389,7 @@ Catch new slop automatically in local and CI harness runs without slowing down n
 - [x] Phase 4: Deduplicate Lua helpers, confirmation modals, and rename `ui/inline.lua`
 - [x] Phase 5: Split oversized Lua `M.setup` closures and `harness.lua`
 - [x] Phase 6A: Split `src/lua_bridge.zig`
-- [ ] Phase 6B: Split `src/render/sokol_runtime.zig`
+- [x] Phase 6B: Split `src/render/sokol_runtime.zig`
 - [ ] Phase 6C: Trim `src/app.zig`
 - [ ] Phase 7: Organize `scripts/` and prune completed plan docs
 - [ ] Phase 8: Add `scripts/tests/test_repo_hygiene.py` guardrails
@@ -456,3 +456,10 @@ Catch new slop automatically in local and CI harness runs without slowing down n
   Replaced the 680-line `exposeHollowTable` chain with grouped binding tables in `src/lua_bridge/expose.zig`.
 - Root Zig test counts: 681 pass / 14 skip (695 total) before → 682 pass / 14 skip (696 total, +1 `test` wrapper block importing `lua_bridge/tests.zig`) after, confirming all 58 moved tests run.
 - `zig build test-all`, standalone `test-cli`, and `./launch.sh --build-only` passed.
+
+### Phase 6B
+
+- Split `src/render/sokol_runtime.zig` (10,619L) into a 1,925L facade plus `src/render/sokol/{frame,pointer,ui_surfaces,win32_window,tests}.zig`.
+  Decomposed the 1,615-line `frameCb` into `tickAndReapFrame`, `renderOffscreenPanes`, `renderSwapchainPass`, and `recordFrameTimings` sharing a `FrameContext`.
+- Root Zig test counts: 682 pass / 14 skip (696 total) before → 683 pass / 14 skip (697 total, +1 `test` wrapper block importing `sokol/tests.zig`) after, confirming all 33 moved tests run.
+- `zig build test-all`, standalone `test-cli`, and `./launch.sh --build-only` (exercising Windows-only `win32_window.zig`) passed.
