@@ -388,7 +388,7 @@ Catch new slop automatically in local and CI harness runs without slowing down n
 - [x] Phase 3D: Extract snapshot helper and shrink oversized JSON snapshot fixtures
 - [x] Phase 4: Deduplicate Lua helpers, confirmation modals, and rename `ui/inline.lua`
 - [x] Phase 5: Split oversized Lua `M.setup` closures and `harness.lua`
-- [ ] Phase 6A: Split `src/lua_bridge.zig`
+- [x] Phase 6A: Split `src/lua_bridge.zig`
 - [ ] Phase 6B: Split `src/render/sokol_runtime.zig`
 - [ ] Phase 6C: Trim `src/app.zig`
 - [ ] Phase 7: Organize `scripts/` and prune completed plan docs
@@ -449,3 +449,10 @@ Catch new slop automatically in local and CI harness runs without slowing down n
 - Split `activity_center/widget.lua` into `format.lua`, `render.lua`, and `keymap.lua` using only `hollow.bundled.activity_center.*` and public `hollow.ui.kit` seams.
 - Split `src/lua/tests/harness.lua` into `harness/{host_runtime,host_term,host_ui}.lua` and replaced hardcoded bundled-plugin module lists with directory discovery.
 - `zig build test-lua` (1,160 passed), `zig build test-luajit`, `zig build test-harness`, `zig build test`, and `stylua --check` on all touched files passed.
+
+### Phase 6A
+
+- Split `src/lua_bridge.zig` (10,930L) into a 2,515L facade plus `src/lua_bridge/{config,expose,payload,process,session,term,ui,tests}.zig`.
+  Replaced the 680-line `exposeHollowTable` chain with grouped binding tables in `src/lua_bridge/expose.zig`.
+- Root Zig test counts: 681 pass / 14 skip (695 total) before → 682 pass / 14 skip (696 total, +1 `test` wrapper block importing `lua_bridge/tests.zig`) after, confirming all 58 moved tests run.
+- `zig build test-all`, standalone `test-cli`, and `./launch.sh --build-only` passed.
