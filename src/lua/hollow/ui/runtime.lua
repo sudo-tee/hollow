@@ -3,7 +3,7 @@
 
 require("hollow.ui.shared")
 require("hollow.ui.kit")
-require("hollow.ui.inline")
+require("hollow.ui.nodes")
 require("hollow.ui.layout")
 require("hollow.ui.components")
 require("hollow.ui.widgets.core")

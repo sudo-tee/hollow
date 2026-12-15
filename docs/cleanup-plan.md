@@ -386,7 +386,7 @@ Catch new slop automatically in local and CI harness runs without slowing down n
 - [x] Phase 3B: Standardize on Busted `assert.*` and `before_each`
 - [x] Phase 3C: Prune trivial Lua tests and merge 1-test micro-files
 - [x] Phase 3D: Extract snapshot helper and shrink oversized JSON snapshot fixtures
-- [ ] Phase 4: Deduplicate Lua helpers, confirmation modals, and rename `ui/inline.lua`
+- [x] Phase 4: Deduplicate Lua helpers, confirmation modals, and rename `ui/inline.lua`
 - [ ] Phase 5: Split oversized Lua `M.setup` closures and `harness.lua`
 - [ ] Phase 6A: Split `src/lua_bridge.zig`
 - [ ] Phase 6B: Split `src/render/sokol_runtime.zig`
@@ -429,3 +429,13 @@ Catch new slop automatically in local and CI harness runs without slowing down n
 - Replaced 7,037 lines of scroll fixtures with focused layout assertions.
 - Both Lua test entry points passed.
   The full StyLua check reports 23 previously unformatted files.
+
+### Phase 4
+
+- The three live widgets keep their exact refresh event sets.
+- Clipboard reads and paste prompts share one dialog implementation.
+  Request authorization, throttling, and coalescing stay with each caller.
+- Node helpers load from `hollow.ui.nodes`.
+  The old import still works with only the embedded module searcher.
+- Lua, bundled LuaJIT, harness tests, and the Windows build passed.
+  The full StyLua check reports the same 23 previously unformatted files.
