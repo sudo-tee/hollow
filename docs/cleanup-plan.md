@@ -382,10 +382,10 @@ Catch new slop automatically in local and CI harness runs without slowing down n
 - [x] Phase 2B: Extract `src/agent/util.zig` and Windows arg quoting helper
 - [x] Phase 2C: Deduplicate `src/term/pane_runtime.zig` sanitizer
 - [x] Phase 2D: Local Zig deduplications (`main.zig`, `terminal_render.zig`, `shaping.zig`/`synth_glyphs.zig`, `session/`, `native_cli.zig`)
-- [ ] Phase 3A: Remove redundant `package.path` lines in Lua tests
-- [ ] Phase 3B: Standardize on Busted `assert.*` and `before_each`
-- [ ] Phase 3C: Prune trivial Lua tests and merge 1-test micro-files
-- [ ] Phase 3D: Extract snapshot helper and shrink oversized JSON snapshot fixtures
+- [x] Phase 3A: Remove redundant `package.path` lines in Lua tests
+- [x] Phase 3B: Standardize on Busted `assert.*` and `before_each`
+- [x] Phase 3C: Prune trivial Lua tests and merge 1-test micro-files
+- [x] Phase 3D: Extract snapshot helper and shrink oversized JSON snapshot fixtures
 - [ ] Phase 4: Deduplicate Lua helpers, confirmation modals, and rename `ui/inline.lua`
 - [ ] Phase 5: Split oversized Lua `M.setup` closures and `harness.lua`
 - [ ] Phase 6A: Split `src/lua_bridge.zig`
@@ -415,6 +415,17 @@ Catch new slop automatically in local and CI harness runs without slowing down n
   Unfiltered output can still return the original input buffer.
 - Session open and query leave frames after the matching reply queued.
 - Native tests, `test-all`, standalone CLI tests, and the Windows build passed.
+- Agent loop, PTY, and session transport tests also passed.
 - The first renderer comparison used different font fallbacks and was invalid.
   With identical fonts, all render counters matched.
   Paired ReleaseFast medians were 1.4–4.2% lower across three scenarios.
+
+### Phase 3
+
+- Busted supplies module paths for both core and bundled-plugin tests.
+  Plugin tests still restore the path after exercising runtime path changes.
+- Suites now seed their own mutable state, including in shuffled execution.
+- Kept the core-only and disabled-plugin boot checks.
+- Replaced 7,037 lines of scroll fixtures with focused layout assertions.
+- Both Lua test entry points passed.
+  The full StyLua check reports 23 previously unformatted files.

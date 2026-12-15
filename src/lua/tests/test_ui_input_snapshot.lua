@@ -1,5 +1,4 @@
 local harness = require("tests.harness")
-local json = require("dkjson")
 
 describe("input overlay snapshots", function()
   it("preserves titled and untitled input overlays", function()
@@ -7,17 +6,10 @@ describe("input overlay snapshots", function()
     local stack = require("hollow.state").get().ui.overlay_stack
     local function snapshot()
       local surface = stack[#stack]._layout_surface
-      local nodes = json.decode(
-        json.encode(surface:snapshot({ width = 800, height = 600, cell_w = 10, cell_h = 20 }))
+      return harness.snapshot_surface(
+        surface,
+        { width = 800, height = 600, cell_w = 10, cell_h = 20 }
       )
-      for _, node in ipairs(nodes) do
-        for _, field in ipairs({ "id", "reveal", "scrollbar_id" }) do
-          if node[field] then
-            node[field] = node[field]:gsub("^layout:%d+:", "test:")
-          end
-        end
-      end
-      return nodes
     end
     ui.input.open({ prompt = "Rename", default = "workspace" })
     local snapshots = { snapshot() }

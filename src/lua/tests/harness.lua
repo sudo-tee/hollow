@@ -1,4 +1,5 @@
 local harness = {}
+local json = require("dkjson")
 local luassert = require("luassert")
 
 local function reset_modules()
@@ -41,13 +42,13 @@ local function encode_fixture(value, indent, out)
     end)
     out[#out + 1] = "{\n"
     for index, key in ipairs(keys) do
-      out[#out + 1] = inner .. require("dkjson").quotestring(tostring(key)) .. ": "
+      out[#out + 1] = inner .. json.quotestring(tostring(key)) .. ": "
       encode_fixture(value[key], inner, out)
       out[#out + 1] = index < count and ",\n" or "\n"
     end
     out[#out + 1] = indent .. "}"
   elseif kind == "string" then
-    out[#out + 1] = require("dkjson").quotestring(value)
+    out[#out + 1] = json.quotestring(value)
   elseif kind == "number" then
     out[#out + 1] = value == math.floor(value) and string.format("%d", value)
       or string.format("%.17g", value)
@@ -56,9 +57,26 @@ local function encode_fixture(value, indent, out)
   end
 end
 
+-- Surfaces cache their snapshots. Normalize a detached copy so IDs and cached
+-- nodes remain usable for subsequent renders and event dispatch.
+function harness.normalize_snapshot(nodes)
+  local snapshot = json.decode(json.encode(nodes))
+  for _, node in ipairs(snapshot) do
+    for _, field in ipairs({ "id", "reveal", "scrollbar_id" }) do
+      if type(node[field]) == "string" then
+        node[field] = node[field]:gsub("^layout:%d+:", "test:")
+      end
+    end
+  end
+  return snapshot
+end
+
+function harness.snapshot_surface(surface, ctx)
+  return harness.normalize_snapshot(surface:snapshot(ctx))
+end
+
 -- Compares `value` with a JSON fixture; `UPDATE_FIXTURES=1` rewrites it instead.
 function harness.fixture(path, value)
-  local json = require("dkjson")
   local normalized = json.decode(json.encode(value))
   if os.getenv("UPDATE_FIXTURES") == "1" then
     local out = {}

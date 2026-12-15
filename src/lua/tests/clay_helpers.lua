@@ -1,5 +1,15 @@
 local M = {}
 
+function M.by_id(nodes)
+  local indexed = {}
+  for _, node in ipairs(nodes) do
+    if node.id then
+      indexed[node.id] = node
+    end
+  end
+  return indexed
+end
+
 function M.nodes(ui)
   ui._overlay_state()
   ui._layout_prepare(1200, 900, 8, 19)

@@ -14,7 +14,7 @@ describe("theme test suite", function()
   describe("theme.create", function()
     local derived_theme
 
-    it("derives a theme from terminal colors", function()
+    before_each(function()
       derived_theme = theme_api.create({
         terminal = {
           foreground = "#eeeeee",
