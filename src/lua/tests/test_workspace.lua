@@ -17,6 +17,46 @@ describe("workspace test suite", function()
     get_gui_ready_handler = env.get_gui_ready_handler
   end)
 
+  it("toggles the last workspace by ID, ignoring renames and skipping closed workspaces", function()
+    local ids, active, switches = { 41, 52, 63 }, 0, 0
+    host_api.get_workspace_count = function()
+      return #ids
+    end
+    host_api.get_workspace_id = function(index)
+      return ids[index + 1]
+    end
+    host_api.get_active_workspace_index = function()
+      return active
+    end
+    local function focus(index)
+      active = index
+      hollow._emit_builtin_event("workspace:changed", { workspace_index = index })
+    end
+    host_api.switch_workspace = function(index)
+      switches = switches + 1
+      focus(index)
+    end
+
+    hollow._emit_builtin_event("gui:ready", {})
+    hollow.action.last_workspace()
+    assert.equals(0, switches)
+    focus(2)
+    hollow._emit_builtin_event("workspace:changed", { workspace_index = 1 })
+    hollow.action.last_workspace()
+    assert.equals(0, active)
+    hollow.action.last_workspace()
+    assert.equals(2, active)
+
+    focus(1)
+    ids, active = { 52, 41 }, 0
+    hollow.action.last_workspace()
+    assert.equals(1, active)
+    assert.equals(41, ids[active + 1])
+    ids, active = { 41 }, 0
+    hollow.action.last_workspace()
+    assert.equals(3, switches)
+  end)
+
   describe("workspace bootstrap", function()
     before_each(function()
       hollow.workspace.bootstrap({

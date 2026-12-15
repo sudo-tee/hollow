@@ -1,6 +1,16 @@
 local harness = require("tests.harness")
 
-describe("default shortcut conflicts", function()
+describe("default keybindings", function()
+  it("keeps copy mode and close tab on distinct keys", function()
+    local env = harness.boot()
+    dofile("conf/init.lua")
+    local keymap = env.hollow.keymap
+    keymap.apply_defaults()
+
+    assert.equals("copy_mode", keymap.get("<C-S-x>"))
+    assert.equals("close_tab", keymap.get("<leader>x"))
+  end)
+
   it("reports aliases without changing priority or warning on user overrides", function()
     local hollow = harness.boot().hollow
     local keymap, messages = hollow.keymap, {}

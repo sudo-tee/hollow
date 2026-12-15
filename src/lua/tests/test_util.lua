@@ -1,4 +1,21 @@
+local harness = require("tests.harness")
 local util = require("hollow.util")
+
+describe("utility helpers", function()
+  it("exposes the host clock through the public time namespace", function()
+    local env = harness.boot()
+    assert.equals(env.recorded.now_ms, env.hollow.time.now_ms())
+  end)
+
+  it("prefers the host clock", function()
+    local env = harness.boot()
+    assert.equals(env.recorded.now_ms, util.host_now_ms(env.host_api))
+  end)
+
+  it("normalizes path segments", function()
+    assert.equals("alpha/beta", util.join_path("alpha/", "beta/"))
+  end)
+end)
 
 describe("UTF-8 utility truncation", function()
   local fixtures = {

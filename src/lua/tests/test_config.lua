@@ -95,6 +95,33 @@ describe("config test suite", function()
     end)
   end)
 
+  describe("shader validation", function()
+    it("forwards the path and returns the native diagnostic", function()
+      local result = {
+        valid = false,
+        code = "shader_invalid",
+        message = "Missing entry point: mainImage",
+        target = "hlsl",
+      }
+      local selected_path
+      env.host_api.shader_validate = function(path)
+        selected_path = path
+        return result
+      end
+      assert.equals(result, hollow.shader.validate("shader.glsl"))
+      assert.equals("shader.glsl", selected_path)
+    end)
+
+    it("validates a candidate without changing the active shader", function()
+      hollow.config.set({ custom_shader = "active.glsl" })
+      env.host_api.shader_validate = function()
+        return { valid = true, code = "ok", message = "", target = "glsl" }
+      end
+      assert.is_true(hollow.shader.validate("candidate.glsl").valid)
+      assert.equals("active.glsl", hollow.config.get("custom_shader"))
+    end)
+  end)
+
   describe("package.path wiring", function()
     it("adds the config directory to package.path", function()
       assert.equals(
