@@ -378,10 +378,10 @@ Catch new slop automatically in local and CI harness runs without slowing down n
 ## Progress checklist
 
 - [x] Phase 1: Remove orphan Zig files
-- [ ] Phase 2A: Extract `src/json_util.zig`
-- [ ] Phase 2B: Extract `src/agent/util.zig` and Windows arg quoting helper
-- [ ] Phase 2C: Deduplicate `src/term/pane_runtime.zig` sanitizer
-- [ ] Phase 2D: Local Zig deduplications (`main.zig`, `terminal_render.zig`, `shaping.zig`/`synth_glyphs.zig`, `session/`, `native_cli.zig`)
+- [x] Phase 2A: Extract `src/json_util.zig`
+- [x] Phase 2B: Extract `src/agent/util.zig` and Windows arg quoting helper
+- [x] Phase 2C: Deduplicate `src/term/pane_runtime.zig` sanitizer
+- [x] Phase 2D: Local Zig deduplications (`main.zig`, `terminal_render.zig`, `shaping.zig`/`synth_glyphs.zig`, `session/`, `native_cli.zig`)
 - [ ] Phase 3A: Remove redundant `package.path` lines in Lua tests
 - [ ] Phase 3B: Standardize on Busted `assert.*` and `before_each`
 - [ ] Phase 3C: Prune trivial Lua tests and merge 1-test micro-files
@@ -405,3 +405,16 @@ Catch new slop automatically in local and CI harness runs without slowing down n
 - Kept `src/host_windows_test.zig` and its Windows CI invocation.
 - `zig build test`, `test-all`, and the standalone `test-cli` step passed.
 - Markdown lint reports existing issues outside the Phase 1 edits.
+
+### Phase 2
+
+- JSON cloning keeps the command layer's allocation-failure cleanup.
+- Windows owner arguments stay fully quoted.
+  The WSL keeper still leaves simple `--exec` arguments bare.
+- PTY reads share one filter loop and still bulk-copy ordinary text spans.
+  Unfiltered output can still return the original input buffer.
+- Session open and query leave frames after the matching reply queued.
+- Native tests, `test-all`, standalone CLI tests, and the Windows build passed.
+- The first renderer comparison used different font fallbacks and was invalid.
+  With identical fonts, all render counters matched.
+  Paired ReleaseFast medians were 1.4–4.2% lower across three scenarios.

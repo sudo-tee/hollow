@@ -374,10 +374,7 @@ pub fn getOrRasterize(self: *FtRenderer, glyph_id: u32, raster_face_index: u8, r
             } else {
                 // Gray/UI: coverage in all channels (sgl multiply + shader tex.r).
                 const cov = self.boostCoverage(src_ptr[col]);
-                page.data[dst + 0] = cov;
-                page.data[dst + 1] = cov;
-                page.data[dst + 2] = cov;
-                page.data[dst + 3] = cov;
+                page.writeCoverage(dst, cov);
             }
         }
     }
