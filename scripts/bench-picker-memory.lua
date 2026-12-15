@@ -1,61 +1,24 @@
 -- Run from repository root: luajit scripts/bench-picker-memory.lua [even steps per batch]
 -- Lua heap only; see docs/renderer-bench.md for measurement boundaries.
-package.path = "src/lua/?.lua;src/lua/?/init.lua;" .. package.path
+package.path = "scripts/?.lua;src/lua/?.lua;src/lua/?/init.lua;" .. package.path
+local bench = require("picker_bench")
 local harness = require("tests.harness")
-local iterations = tonumber(arg[1] or "10")
-assert(
-  iterations and iterations >= 2 and iterations % 2 == 0,
-  "iterations must be a positive even number"
-)
 
-local entries, workspaces = {}, {}
-for i = 1, 100 do
-  entries[i] = { name = "command_" .. i, desc = "Command " .. i, category = "general", chords = {} }
-  workspaces[i] =
-    { name = "workspace " .. i, cwd = "/srv/project/" .. i, domain = "remote", workspace_id = i }
-end
+local iterations = bench.parse_iterations(arg[1])
+local fixtures = bench.make_fixtures(100)
 
 local function heap()
   collectgarbage("collect")
   return collectgarbage("count")
 end
 
-local function median(values)
-  table.sort(values)
-  return values[4]
-end
-
 print(string.format("Lua heap KiB; 100 entries, %d steps/cycles per batch, 7 batches", iterations))
-for _, picker in ipairs({ "palette", "workspace" }) do
-  local ui = harness.boot().hollow.ui
-  if picker == "workspace" then
-    require("hollow.ui.workspace.source").items = function()
-      return workspaces
-    end
-  end
-  local function open()
-    if picker == "palette" then
-      ui.command_palette.open({ entries = entries })
-    else
-      ui.workspace.open_switcher()
-    end
-  end
-  local function frame(width)
-    local overlay = ui._overlay_state()
-    assert(overlay[1] and overlay[1].clay == true)
-    ui._layout_prepare(width, 900, 8, 19)
-  end
-  open()
-  frame(1200)
-  for _, scenario in ipairs({ "idle", "selection", "filter", "resize" }) do
-    local function step(i)
-      if scenario == "selection" then
-        ui.dispatch_overlay_key(i % 2 == 1 and "page_down" or "page_up", 0)
-      elseif scenario == "filter" then
-        ui.dispatch_overlay_key(i % 2 == 1 and "1" or "backspace", 0)
-      end
-      frame(scenario == "resize" and (i % 2 == 1 and 1000 or 1200) or 1200)
-    end
+for _, picker in ipairs(bench.PICKERS) do
+  local session = bench.open_session(harness, picker, fixtures)
+  session.open()
+  session.frame(1200)
+  for _, scenario in ipairs(bench.SCENARIOS) do
+    local step = session.make_step(scenario)
     for i = 1, 20 do
       step(i)
     end
@@ -78,17 +41,17 @@ for _, picker in ipairs({ "palette", "workspace" }) do
         "%-9s %-9s retained=%9.1f KiB  uncollected/step=%9.1f KiB  batch-delta=%+8.1f KiB",
         picker,
         scenario,
-        median(retained),
-        median(uncollected),
-        median(deltas)
+        bench.median(retained),
+        bench.median(uncollected),
+        bench.median(deltas)
       )
     )
   end
-  ui.overlay.clear()
+  session.ui.overlay.clear()
   local function cycle()
-    open()
-    frame(1200)
-    ui.overlay.clear()
+    session.open()
+    session.frame(1200)
+    session.ui.overlay.clear()
   end
   for _ = 1, 20 do
     cycle()
@@ -110,7 +73,7 @@ for _, picker in ipairs({ "palette", "workspace" }) do
       "%-9s lifecycle batch-deltas KiB: %s (median %+.1f)",
       picker,
       table.concat(parts, ", "),
-      median(deltas)
+      bench.median(deltas)
     )
   )
 end

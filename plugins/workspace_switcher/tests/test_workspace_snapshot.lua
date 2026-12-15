@@ -1,24 +1,16 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;" .. package.path
 local harness = require("tests.harness")
-local json = require("dkjson")
 
 describe("workspace switcher snapshot", function()
   it("preserves workspace rows and accessibility labels", function()
     local ui = harness.boot_workspace_switcher().hollow.ui
     ui.workspace.open_switcher()
     local surface = harness.workspace_overlay_surface()
-    local nodes = json.decode(
-      json.encode(surface:snapshot({ width = 800, height = 600, cell_w = 10, cell_h = 20 }))
-    )
+    local nodes =
+      harness.snapshot_surface(surface, { width = 800, height = 600, cell_w = 10, cell_h = 20 })
     local found
     for _, node in ipairs(nodes) do
       if node.list_item then
         found = true
-      end
-      for _, field in ipairs({ "id", "reveal", "scrollbar_id" }) do
-        if node[field] then
-          node[field] = node[field]:gsub("^layout:%d+:", "test:")
-        end
       end
     end
     assert.is_true(found)

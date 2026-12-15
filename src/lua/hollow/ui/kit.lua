@@ -12,6 +12,38 @@ local topbar_styles = require("hollow.ui.recipes.topbar")
 local ui = _G.hollow.ui
 local kit = {}
 
+local mux_events = {
+  "term:program_status_changed",
+  "term:bell",
+  "term:pane_focused",
+  "term:pane_created",
+  "term:pane_exited",
+  "term:pane_respawned",
+  "term:pane_closed",
+  "term:pane_layout_changed",
+  "term:title_changed",
+  "term:cwd_changed",
+  "term:foreground_process_changed",
+  "term:tab_activated",
+  "term:tab_closed",
+  "workspace:new",
+  "workspace:changed",
+  "workspace:closed",
+  "config:reloaded",
+  "config:changed",
+  "theme:changed",
+  "term:command_started",
+  "term:command_finished",
+}
+
+function kit.mux_layout_events(...)
+  local events = { unpack(mux_events) }
+  for i = 1, select("#", ...) do
+    events[#events + 1] = select(i, ...)
+  end
+  return events
+end
+
 kit.theme = shared.widget_theme
 kit.overlay_chrome = shared.theme_overlay_chrome
 kit.bar_palette = shared.bar_palette
@@ -62,6 +94,13 @@ end
 
 function kit.workspace_menu(event, switch)
   return require("hollow.ui.widgets.bars.topbar").open_workspace_menu(event, switch)
+end
+
+function kit.notify_warn(message, ttl_ms)
+  local warn = ui.notify and ui.notify.warn
+  if type(warn) == "function" then
+    warn(message, { ttl = ttl_ms })
+  end
 end
 
 ui.workspace_color = require("hollow.ui.workspace_color").get

@@ -1,12 +1,21 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;" .. package.path
 local harness = require("tests.harness")
 
 describe("hierarchical Clay layout", function()
-  local ui, layout, c
+  local env, ui, layout, c
   before_each(function()
-    ui = harness.boot().hollow.ui
+    env = harness.boot()
+    ui = env.hollow.ui
     layout = ui.layout
     c = ui.components
+  end)
+
+  it("requests a frame through the host", function()
+    local calls = 0
+    env.host_api.request_redraw = function()
+      calls = calls + 1
+    end
+    ui.request_redraw()
+    assert.equals(1, calls)
   end)
 
   it("splits props and preserves sparse fragments and legacy options", function()

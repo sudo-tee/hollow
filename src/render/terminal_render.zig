@@ -443,27 +443,7 @@ pub fn queueBackgroundAndRasterRow(
                     flushQueuedRun(self, .raster, run_buf, &run, row.py);
                     continue;
                 }
-                const cursor_fg = if (has_block_cursor and !queue.cursor_fg_explicit)
-                    runtime.cellBackground(queue.row_cells.*) orelse queue.colors.cursor_fg
-                else
-                    queue.colors.cursor_fg;
-                const text_style = if (style_id == 0)
-                    CellTextStyle{
-                        .face_idx = 0,
-                        .fg = if (is_selected)
-                            queue.colors.selection_fg
-                        else if (has_block_cursor)
-                            cursor_fg
-                        else
-                            queue.colors.default_fg,
-                    }
-                else if (cached_style) |info|
-                    CellTextStyle{
-                        .face_idx = info.face_idx,
-                        .fg = if (has_block_cursor) cursor_fg else info.fg,
-                        .needs_decorations = info.needs_decorations,
-                    }
-                else {
+                const text_style = resolveCellTextStyle(runtime, queue, style_id, cached_style, is_selected, has_block_cursor) orelse {
                     flushQueuedRun(self, .raster, run_buf, &run, row.py);
                     continue;
                 };
@@ -493,27 +473,7 @@ pub fn queueBackgroundAndRasterRow(
                     flushQueuedRun(self, .raster, run_buf, &run, row.py);
                     continue;
                 };
-                const cursor_fg = if (has_block_cursor and !queue.cursor_fg_explicit)
-                    runtime.cellBackground(queue.row_cells.*) orelse queue.colors.cursor_fg
-                else
-                    queue.colors.cursor_fg;
-                const text_style = if (style_id == 0)
-                    CellTextStyle{
-                        .face_idx = 0,
-                        .fg = if (is_selected)
-                            queue.colors.selection_fg
-                        else if (has_block_cursor)
-                            cursor_fg
-                        else
-                            queue.colors.default_fg,
-                    }
-                else if (cached_style) |info|
-                    CellTextStyle{
-                        .face_idx = info.face_idx,
-                        .fg = if (has_block_cursor) cursor_fg else info.fg,
-                        .needs_decorations = info.needs_decorations,
-                    }
-                else {
+                const text_style = resolveCellTextStyle(runtime, queue, style_id, cached_style, is_selected, has_block_cursor) orelse {
                     flushQueuedRun(self, .raster, run_buf, &run, row.py);
                     continue;
                 };
@@ -656,27 +616,7 @@ pub fn queueGlyphRow(
                     flushQueuedRun(self, .draw, run_buf, &run, row.py);
                     continue;
                 }
-                const cursor_fg = if (has_block_cursor and !queue.cursor_fg_explicit)
-                    runtime.cellBackground(queue.row_cells.*) orelse queue.colors.cursor_fg
-                else
-                    queue.colors.cursor_fg;
-                const text_style = if (style_id == 0)
-                    CellTextStyle{
-                        .face_idx = 0,
-                        .fg = if (is_selected)
-                            queue.colors.selection_fg
-                        else if (has_block_cursor)
-                            cursor_fg
-                        else
-                            queue.colors.default_fg,
-                    }
-                else if (cached_style) |info|
-                    CellTextStyle{
-                        .face_idx = info.face_idx,
-                        .fg = if (has_block_cursor) cursor_fg else info.fg,
-                        .needs_decorations = info.needs_decorations,
-                    }
-                else {
+                const text_style = resolveCellTextStyle(runtime, queue, style_id, cached_style, is_selected, has_block_cursor) orelse {
                     flushQueuedRun(self, .draw, run_buf, &run, row.py);
                     continue;
                 };
@@ -710,27 +650,7 @@ pub fn queueGlyphRow(
                     flushQueuedRun(self, .draw, run_buf, &run, row.py);
                     continue;
                 };
-                const cursor_fg = if (has_block_cursor and !queue.cursor_fg_explicit)
-                    runtime.cellBackground(queue.row_cells.*) orelse queue.colors.cursor_fg
-                else
-                    queue.colors.cursor_fg;
-                const text_style = if (style_id == 0)
-                    CellTextStyle{
-                        .face_idx = 0,
-                        .fg = if (is_selected)
-                            queue.colors.selection_fg
-                        else if (has_block_cursor)
-                            cursor_fg
-                        else
-                            queue.colors.default_fg,
-                    }
-                else if (cached_style) |info|
-                    CellTextStyle{
-                        .face_idx = info.face_idx,
-                        .fg = if (has_block_cursor) cursor_fg else info.fg,
-                        .needs_decorations = info.needs_decorations,
-                    }
-                else {
+                const text_style = resolveCellTextStyle(runtime, queue, style_id, cached_style, is_selected, has_block_cursor) orelse {
                     flushQueuedRun(self, .draw, run_buf, &run, row.py);
                     continue;
                 };
@@ -1026,29 +946,30 @@ pub fn flushBackgroundRun(
     color.* = null;
 }
 
-pub inline fn resolveCellTextStyle(
-    self: *FtRenderer,
+inline fn resolveCellTextStyle(
     runtime: *ghostty.Runtime,
     queue: *const QueueContext,
-    row: usize,
     style_id: u16,
+    cached_style: ?*const CachedStyleInfo,
     is_selected: bool,
+    has_block_cursor: bool,
 ) ?CellTextStyle {
-    if (style_id == 0) {
-        return .{
-            .face_idx = 0,
-            .fg = if (is_selected) queue.colors.selection_fg else queue.colors.default_fg,
-        };
-    }
+    const cursor_fg = if (has_block_cursor and !queue.cursor_fg_explicit)
+        runtime.cellBackground(queue.row_cells.*) orelse queue.colors.cursor_fg
+    else
+        queue.colors.cursor_fg;
 
-    var resolved = CellTextStyle{ .face_idx = 0, .fg = queue.colors.default_fg };
-    {
-        const info = self.resolveCachedStyle(runtime, queue.row_cells.*, row, style_id, is_selected, queue.colors.default_fg, queue.colors.default_bg, queue.colors.selection_fg, queue.colors.palette) orelse return null;
-        resolved.face_idx = info.face_idx;
-        resolved.fg = info.fg;
-        resolved.needs_decorations = info.needs_decorations;
-    }
-    return resolved;
+    if (style_id == 0) return .{
+        .face_idx = 0,
+        .fg = if (is_selected) queue.colors.selection_fg else if (has_block_cursor) cursor_fg else queue.colors.default_fg,
+    };
+
+    const info = cached_style orelse return null;
+    return .{
+        .face_idx = info.face_idx,
+        .fg = if (has_block_cursor) cursor_fg else info.fg,
+        .needs_decorations = info.needs_decorations,
+    };
 }
 
 pub fn makeRowRenderInfo(self: *FtRenderer, queue: *const QueueContext, row_y: usize) RowRenderInfo {

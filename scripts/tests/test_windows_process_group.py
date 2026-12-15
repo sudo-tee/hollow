@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """Synthetic saved-counter checks; no Windows or active GUI required."""
 import copy
+import pathlib
+import sys
 import unittest
+
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parents[1]
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
 
 from summarize_windows_process_group import summarize
 

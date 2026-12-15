@@ -28,6 +28,36 @@ const HTP_OSC_PREFIX = "\x1b]1337;Hollow;";
 const OSC1337_SEQUENCE_MAX = 8 * 1024 * 1024;
 const HTP_OSC_LOG_MAX = 8192;
 
+const SliceInput = struct {
+    bytes: []const u8,
+
+    inline fn len(self: SliceInput) usize {
+        return self.bytes.len;
+    }
+
+    inline fn byteAt(self: SliceInput, idx: usize) u8 {
+        return self.bytes[idx];
+    }
+
+    inline fn byteAtOrNull(self: SliceInput, idx: usize) ?u8 {
+        return if (idx < self.bytes.len) self.bytes[idx] else null;
+    }
+
+    inline fn startsWith(self: SliceInput, idx: usize, needle: []const u8) bool {
+        return std.mem.startsWith(u8, self.bytes[idx..], needle);
+    }
+
+    inline fn indexOfScalarPos(self: SliceInput, start: usize, value: u8) ?usize {
+        return std.mem.indexOfScalarPos(u8, self.bytes, start, value);
+    }
+
+    inline fn copyRange(self: SliceInput, start: usize, end: usize, out: []u8, write_idx: *usize) void {
+        const span = self.bytes[start..end];
+        fastmem.copy(u8, out[write_idx.* .. write_idx.* + span.len], span);
+        write_idx.* += span.len;
+    }
+};
+
 const CombinedInput = struct {
     first: []const u8,
     second: []const u8,
@@ -817,20 +847,29 @@ pub const RuntimeContext = struct {
     }
 
     fn sanitizePtyOutputForPlatform(self: *RuntimeContext, bytes: []u8, windows_mode: bool) []const u8 {
-        const has_pending = windows_mode and self.term.pty_pending_len > 0;
-
-        if (!has_pending) {
-            return self.sanitizePtyOutputBytesForPlatform(bytes, windows_mode);
+        if (windows_mode and self.term.pty_pending_len > 0) {
+            const pending = self.term.pty_pending_seq[0..self.term.pty_pending_len];
+            self.term.pty_pending_len = 0;
+            return self.sanitizePtyInput(CombinedInput{ .first = pending, .second = bytes }, 0, true);
         }
 
-        const pending = if (windows_mode) self.term.pty_pending_seq[0..self.term.pty_pending_len] else "";
-        const input = CombinedInput{ .first = pending, .second = bytes };
+        self.term.pty_pending_len = 0;
+        const has_active_filter = self.term.osc99_active or self.term.osc1337_active or self.term.htp_osc_active or self.term.osc_prefix_len > 0;
+
+        // Most Windows output only contains ordinary SGR/CSI sequences. Keep
+        // it in place instead of copying every byte through the sanitizer.
+        if (windows_mode and !has_active_filter and !containsWindowsFilteredSequence(bytes) and trailingAnsiPrefixLen(bytes) == 0) return bytes;
+
+        const first_esc = if (has_active_filter) 0 else std.mem.indexOfScalar(u8, bytes, 0x1b) orelse return bytes;
+        return self.sanitizePtyInput(SliceInput{ .bytes = bytes }, first_esc, windows_mode);
+    }
+
+    fn sanitizePtyInput(self: *RuntimeContext, input: anytype, start: usize, windows_mode: bool) []const u8 {
         const enable = "\x1b[?9001h";
         const disable = "\x1b[?9001l";
-        var read_idx: usize = 0;
+        var read_idx = start;
         var write_idx: usize = 0;
-
-        self.term.pty_pending_len = 0;
+        if (start > 0) input.copyRange(0, start, self.term.pty_sanitize_buf[0..], &write_idx);
 
         while (read_idx < input.len()) {
             const byte = input.byteAt(read_idx);
@@ -1021,242 +1060,6 @@ pub const RuntimeContext = struct {
             }
 
             self.term.pty_sanitize_buf[write_idx] = 0x1b;
-            write_idx += 1;
-            read_idx += 1;
-        }
-
-        if (windows_mode) {
-            const tail_len = trailingAnsiPrefixLen(self.term.pty_sanitize_buf[0..write_idx]);
-            self.term.pty_pending_len = tail_len;
-            if (tail_len > 0) {
-                fastmem.copy(u8, self.term.pty_pending_seq[0..tail_len], self.term.pty_sanitize_buf[write_idx - tail_len .. write_idx]);
-                write_idx -= tail_len;
-            }
-        }
-
-        return self.term.pty_sanitize_buf[0..write_idx];
-    }
-
-    fn sanitizePtyOutputBytesForPlatform(self: *RuntimeContext, bytes: []u8, windows_mode: bool) []const u8 {
-        const enable = "\x1b[?9001h";
-        const disable = "\x1b[?9001l";
-        var read_idx: usize = 0;
-        var write_idx: usize = 0;
-        const has_active_filter = self.term.osc99_active or self.term.osc1337_active or self.term.htp_osc_active or self.term.osc_prefix_len > 0;
-
-        self.term.pty_pending_len = 0;
-
-        // Most Windows output only contains ordinary SGR/CSI sequences. Keep
-        // it in place instead of copying every byte through the sanitizer.
-        if (windows_mode and !has_active_filter and !containsWindowsFilteredSequence(bytes) and trailingAnsiPrefixLen(bytes) == 0) return bytes;
-
-        if (!has_active_filter) {
-            const first_esc = std.mem.indexOfScalar(u8, bytes, 0x1b) orelse return bytes;
-            read_idx = first_esc;
-            if (first_esc > 0) {
-                const prefix = bytes[0..first_esc];
-                fastmem.copy(u8, self.term.pty_sanitize_buf[0..prefix.len], prefix);
-                write_idx = prefix.len;
-            }
-        }
-
-        while (read_idx < bytes.len) {
-            if (!self.term.osc99_active and !self.term.osc1337_active and !self.term.htp_osc_active and self.term.osc_prefix_len == 0) {
-                const esc_idx = std.mem.indexOfScalarPos(u8, bytes, read_idx, 0x1b) orelse {
-                    const span = bytes[read_idx..];
-                    fastmem.copy(u8, self.term.pty_sanitize_buf[write_idx .. write_idx + span.len], span);
-                    write_idx += span.len;
-                    break;
-                };
-                if (esc_idx > read_idx) {
-                    const span = bytes[read_idx..esc_idx];
-                    fastmem.copy(u8, self.term.pty_sanitize_buf[write_idx .. write_idx + span.len], span);
-                    write_idx += span.len;
-                    read_idx = esc_idx;
-                }
-            }
-
-            const byte = bytes[read_idx];
-
-            if (self.term.osc99_active) {
-                if (self.term.osc99_st_pending) {
-                    if (byte == '\\') {
-                        self.finishNotificationOscSequence();
-                    } else {
-                        self.appendOsc99Byte(0x1b);
-                        self.appendOsc99Byte(byte);
-                    }
-                    self.term.osc99_st_pending = false;
-                    read_idx += 1;
-                    continue;
-                }
-
-                if (byte == 0x07) {
-                    self.finishNotificationOscSequence();
-                    read_idx += 1;
-                    continue;
-                }
-                if (byte == 0x1b) {
-                    self.term.osc99_st_pending = true;
-                    read_idx += 1;
-                    continue;
-                }
-
-                self.appendOsc99Byte(byte);
-                read_idx += 1;
-                continue;
-            }
-
-            if (self.term.htp_osc_active) {
-                if (self.term.htp_osc_st_pending) {
-                    if (byte == '\\') {
-                        self.finishHtpOscSequence();
-                    } else {
-                        self.appendHtpOscByte(0x1b);
-                        self.appendHtpOscByte(byte);
-                    }
-                    self.term.htp_osc_st_pending = false;
-                    read_idx += 1;
-                    continue;
-                }
-
-                if (byte == 0x07) {
-                    self.finishHtpOscSequence();
-                    read_idx += 1;
-                    continue;
-                }
-                if (byte == 0x1b) {
-                    self.term.htp_osc_st_pending = true;
-                    read_idx += 1;
-                    continue;
-                }
-
-                self.appendHtpOscByte(byte);
-                read_idx += 1;
-                continue;
-            }
-
-            if (self.term.osc1337_active) {
-                if (self.term.osc1337_st_pending) {
-                    if (byte == '\\') {
-                        self.finishOsc1337Sequence();
-                    } else {
-                        self.appendOsc1337Byte(0x1b);
-                        self.appendOsc1337Byte(byte);
-                    }
-                    self.term.osc1337_st_pending = false;
-                    read_idx += 1;
-                    continue;
-                }
-
-                if (byte == 0x07) {
-                    self.finishOsc1337Sequence();
-                    read_idx += 1;
-                    continue;
-                }
-                if (byte == 0x1b) {
-                    self.term.osc1337_st_pending = true;
-                    read_idx += 1;
-                    continue;
-                }
-
-                self.appendOsc1337Byte(byte);
-                read_idx += 1;
-                continue;
-            }
-
-            if (self.term.osc_prefix_len > 0) {
-                if (self.term.osc_prefix_len < self.term.osc_prefix_buf.len) {
-                    self.term.osc_prefix_buf[self.term.osc_prefix_len] = byte;
-                    self.term.osc_prefix_len += 1;
-                    read_idx += 1;
-                } else {
-                    fastmem.copy(u8, self.term.pty_sanitize_buf[write_idx .. write_idx + self.term.osc_prefix_len], self.term.osc_prefix_buf[0..self.term.osc_prefix_len]);
-                    write_idx += self.term.osc_prefix_len;
-                    self.term.osc_prefix_len = 0;
-                    continue;
-                }
-
-                const prefix = self.term.osc_prefix_buf[0..self.term.osc_prefix_len];
-                switch (classifyOscPrefix(prefix)) {
-                    .osc99 => {
-                        self.beginNotificationOscSequence();
-                        self.term.osc_prefix_len = 0;
-                        continue;
-                    },
-                    .htp => {
-                        self.term.htp_osc_active = true;
-                        self.term.htp_osc_st_pending = false;
-                        self.term.htp_osc_overflow = false;
-                        self.term.htp_osc_len = 0;
-                        self.term.osc_prefix_len = 0;
-                        continue;
-                    },
-                    .osc1337 => {
-                        self.term.osc1337_active = true;
-                        self.term.osc1337_st_pending = false;
-                        self.term.osc1337_overflow = false;
-                        self.term.osc1337_buf.clearRetainingCapacity();
-                        if (prefix.len > OSC1337_PREFIX.len) {
-                            self.term.osc1337_buf.appendSlice(self.allocator, prefix[OSC1337_PREFIX.len..]) catch {
-                                self.term.osc1337_overflow = true;
-                            };
-                        }
-                        self.term.osc_prefix_len = 0;
-                        continue;
-                    },
-                    .partial => continue,
-                    .none => {
-                        fastmem.copy(u8, self.term.pty_sanitize_buf[write_idx .. write_idx + prefix.len], prefix);
-                        write_idx += prefix.len;
-                        self.term.osc_prefix_len = 0;
-                        continue;
-                    },
-                }
-            }
-
-            if (byte == 0x1b) {
-                const next = if (read_idx + 1 < bytes.len) bytes[read_idx + 1] else null;
-                if (next == null or next.? == ']') {
-                    self.term.osc_prefix_buf[0] = 0x1b;
-                    self.term.osc_prefix_len = 1;
-                    read_idx += 1;
-                    continue;
-                }
-
-                if (windows_mode) {
-                    if (std.mem.startsWith(u8, bytes[read_idx..], enable)) {
-                        read_idx += enable.len;
-                        continue;
-                    }
-                    if (std.mem.startsWith(u8, bytes[read_idx..], disable)) {
-                        read_idx += disable.len;
-                        continue;
-                    }
-                    if (next.? == '[') {
-                        var j = read_idx + 2;
-                        var is_csi_t = false;
-                        while (j < bytes.len) : (j += 1) {
-                            const b = bytes[j];
-                            if (b >= 0x30 and b <= 0x3f) {
-                                // parameter byte, keep scanning
-                            } else if (b == 't') {
-                                is_csi_t = true;
-                                j += 1;
-                                break;
-                            } else {
-                                break;
-                            }
-                        }
-                        if (is_csi_t) {
-                            read_idx = j;
-                            continue;
-                        }
-                    }
-                }
-            }
-
-            self.term.pty_sanitize_buf[write_idx] = byte;
             write_idx += 1;
             read_idx += 1;
         }

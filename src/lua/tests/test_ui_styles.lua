@@ -1,4 +1,3 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;src/lua/?.lua;" .. package.path
 local clay = require("tests.clay_helpers")
 local harness = require("tests.harness")
 
@@ -7,7 +6,7 @@ describe("UI styles", function()
   local hollow
   local shared
 
-  setup(function()
+  before_each(function()
     env = harness.boot()
     hollow = env.hollow
     shared = require("hollow.ui.shared")

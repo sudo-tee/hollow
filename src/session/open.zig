@@ -95,39 +95,32 @@ pub const Open = struct {
             self.request_id = try connection.request(request);
             self.create_id_sent = request.create_id != null;
         }
-        // One welcome plus one reply maximum. Never cross the reply barrier.
-        for (0..2) |_| {
-            const message = connection.poll() orelse return .pending;
-            var transferred = false;
-            defer if (!transferred) message.deinit();
-            if (message.kind == .welcome) continue;
-            // poll releases the request slot. Malformed replies remain uncertain.
-            if (message.kind != .reply or message.request_id != self.request_id) return error.InvalidReply;
-            const parsed = try p.parse(p.Reply, self.allocator, message.payload);
-            errdefer parsed.deinit();
-            if (parsed.value.id != self.request_id.?) return error.InvalidReply;
-            if (!parsed.value.ok) {
-                defer parsed.deinit();
-                const remote = if (parsed.value.@"error") |text| self.arena.allocator().dupe(u8, text) catch {
-                    return .{ .failed = self.fail(error.OutOfMemory, .rejected, null) };
-                } else null;
-                return .{ .failed = self.fail(error.Rejected, .rejected, remote) };
-            }
-            const session = parsed.value.session orelse return error.InvalidReply;
-            if (session.id.len == 0 or !session.attached or session.panes.len == 0 or
-                session.panes.len > @import("client.zig").max_panes or
-                message.generation == 0 or message.generation != connection.attachmentGeneration()) return error.InvalidReply;
-            if ((self.request.op == .attach or self.request.op == .recover) and !std.mem.eql(u8, self.request.session.?, session.id)) return error.InvalidReply;
-            if (self.create_id_sent and !std.mem.eql(u8, self.request.create_id.?, session.id)) return error.InvalidReply;
-            for (session.panes, 0..) |pane, i| {
-                if (pane.id == 0 or pane.cols == 0 or pane.rows == 0) return error.InvalidReply;
-                for (session.panes[0..i]) |previous| if (previous.id == pane.id) return error.InvalidReply;
-            }
-            self.finished = true;
-            transferred = true;
-            return .{ .attached = .{ .message = message, .reply = parsed } };
+        // pollReply releases the request slot. Malformed replies remain uncertain.
+        const message = try connection.pollReply(self.request_id.?) orelse return .pending;
+        var transferred = false;
+        defer if (!transferred) message.deinit();
+        const parsed = try p.parse(p.Reply, self.allocator, message.payload);
+        defer if (!transferred) parsed.deinit();
+        if (parsed.value.id != self.request_id.?) return error.InvalidReply;
+        if (!parsed.value.ok) {
+            const remote = if (parsed.value.@"error") |text| self.arena.allocator().dupe(u8, text) catch {
+                return .{ .failed = self.fail(error.OutOfMemory, .rejected, null) };
+            } else null;
+            return .{ .failed = self.fail(error.Rejected, .rejected, remote) };
         }
-        return .pending;
+        const session = parsed.value.session orelse return error.InvalidReply;
+        if (session.id.len == 0 or !session.attached or session.panes.len == 0 or
+            session.panes.len > @import("client.zig").max_panes or
+            message.generation == 0 or message.generation != connection.attachmentGeneration()) return error.InvalidReply;
+        if ((self.request.op == .attach or self.request.op == .recover) and !std.mem.eql(u8, self.request.session.?, session.id)) return error.InvalidReply;
+        if (self.create_id_sent and !std.mem.eql(u8, self.request.create_id.?, session.id)) return error.InvalidReply;
+        for (session.panes, 0..) |pane, i| {
+            if (pane.id == 0 or pane.cols == 0 or pane.rows == 0) return error.InvalidReply;
+            for (session.panes[0..i]) |previous| if (previous.id == pane.id) return error.InvalidReply;
+        }
+        self.finished = true;
+        transferred = true;
+        return .{ .attached = .{ .message = message, .reply = parsed } };
     }
 
     fn outcome(self: *Open) Outcome {

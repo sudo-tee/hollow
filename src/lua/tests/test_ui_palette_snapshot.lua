@@ -1,6 +1,4 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;" .. package.path
 local harness = require("tests.harness")
-local json = require("dkjson")
 
 describe("command palette snapshot", function()
   it("preserves palette and hint nodes", function()
@@ -26,15 +24,8 @@ describe("command palette snapshot", function()
       },
     })
     local surface = require("hollow.state").get().ui.overlay_stack[1]._layout_surface
-    local nodes = surface:snapshot({ width = 800, height = 600, cell_w = 8, cell_h = 19 })
-    local normalized = json.decode(json.encode(nodes))
-    for _, node in ipairs(normalized) do
-      for _, field in ipairs({ "id", "reveal", "scrollbar_id" }) do
-        if node[field] then
-          node[field] = node[field]:gsub("^layout:%d+:", "test:")
-        end
-      end
-    end
-    harness.fixture("src/lua/tests/fixtures/palette_snapshot.json", normalized)
+    local nodes =
+      harness.snapshot_surface(surface, { width = 800, height = 600, cell_w = 8, cell_h = 19 })
+    harness.fixture("src/lua/tests/fixtures/palette_snapshot.json", nodes)
   end)
 end)

@@ -56,6 +56,10 @@ pub const AtlasPage = struct {
         return self.w * self.bpp;
     }
 
+    pub inline fn writeCoverage(self: *AtlasPage, offset: usize, coverage: u8) void {
+        self.data[offset..][0..4].* = @splat(coverage);
+    }
+
     pub fn pixelFormat(self: *const AtlasPage) c.sg_pixel_format {
         _ = self;
         return c.SG_PIXELFORMAT_RGBA8;

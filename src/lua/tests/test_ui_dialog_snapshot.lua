@@ -1,4 +1,3 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;" .. package.path
 local harness = require("tests.harness")
 
 describe("dialog component snapshot", function()
@@ -95,12 +94,7 @@ describe("dialog component snapshot", function()
         return ui.components.dialog(opts)
       end,
     })
-    local nodes = surface:snapshot({ cell_w = 10, cell_h = 20 })
-    for _, node in ipairs(nodes) do
-      if node.id then
-        node.id = node.id:gsub("^layout:%d+:", "test:")
-      end
-    end
+    local nodes = harness.snapshot_surface(surface, { cell_w = 10, cell_h = 20 })
     local padding = { top = 0, right = 10, bottom = 0, left = 10 }
     assert.same({
       {

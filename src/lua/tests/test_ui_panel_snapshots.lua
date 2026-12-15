@@ -1,4 +1,3 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;" .. package.path
 local harness = require("tests.harness")
 local json = require("dkjson")
 
@@ -9,14 +8,7 @@ describe("overlay panel snapshots", function()
     local ctx = { width = 800, height = 600, cell_w = 10, cell_h = 20 }
     local function snapshot()
       local surface = stack[#stack]._layout_surface
-      local nodes = json.decode(json.encode(surface:snapshot(ctx)))
-      for _, node in ipairs(nodes) do
-        for _, field in ipairs({ "id", "reveal", "scrollbar_id" }) do
-          if node[field] then
-            node[field] = node[field]:gsub("^layout:%d+:", "test:")
-          end
-        end
-      end
+      local nodes = harness.snapshot_surface(surface, ctx)
       return { nodes = nodes, frame = json.decode(json.encode(surface.frame)) }
     end
     local chrome = {

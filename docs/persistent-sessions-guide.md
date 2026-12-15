@@ -19,7 +19,7 @@ The triggering window shows a "Session handoff" toast with the old and new build
 Handle the [`session:handoff`](reference/lua/events.md) event to react to it in your config.
 Each handoff also writes one line to `/tmp/hollow-session-$UID/owner.log`:
 `session handoff from build <id> complete: adopted N sessions, M panes` on success, or `session handoff to build <id> failed; resumed …` after a fallback.
-See the [upgrade plan](persistent-sessions-upgrade-plan.md) for details.
+See the [upgrade plan](archive/persistent-sessions-upgrade-plan.md) for details.
 
 Set `upgrade` on a domain to choose the policy:
 

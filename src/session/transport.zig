@@ -194,6 +194,18 @@ pub const Connection = struct {
         return message;
     }
 
+    /// Consume at most a welcome and the matching reply, leaving later frames
+    /// queued. As with poll, the caller owns the returned reply.
+    pub fn pollReply(self: *Connection, request_id: u64) error{InvalidReply}!?Message {
+        for (0..2) |_| {
+            const message = self.poll() orelse return null;
+            if (message.kind == .reply and message.request_id == request_id) return message;
+            defer message.deinit();
+            if (message.kind != .welcome) return error.InvalidReply;
+        }
+        return null;
+    }
+
     /// Teardown only: like `poll`, but waits until `deadline_ns` (awake clock)
     /// for a frame. Null at the deadline, at end of stream, or when no
     /// transport task exists that could deliver one.

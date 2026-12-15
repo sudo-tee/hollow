@@ -464,13 +464,8 @@ fn nonblocking(fd: c_int) !void {
     if (flags < 0 or c.fcntl(fd, c.F_SETFL, flags | c.O_NONBLOCK) < 0) return error.IoError;
 }
 
-fn ignoreSignal(_: c_int) callconv(.c) void {}
-
-fn nowMs() u64 {
-    var time: std.os.linux.timespec = undefined;
-    _ = std.os.linux.clock_gettime(.MONOTONIC, &time);
-    return @as(u64, @intCast(time.sec)) * 1000 + @as(u64, @intCast(time.nsec)) / 1000000;
-}
+const ignoreSignal = @import("util.zig").ignoreSignal;
+const nowMs = @import("util.zig").monotonicMsUnsigned;
 
 fn string(value: std.json.Value, key: []const u8) ![]const u8 {
     if (value != .object) return error.InvalidArgument;

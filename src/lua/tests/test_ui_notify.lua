@@ -1,4 +1,3 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;src/lua/?.lua;" .. package.path
 local clay = require("tests.clay_helpers")
 local harness = require("tests.harness")
 
@@ -6,7 +5,7 @@ describe("UI notify test suite", function()
   local env
   local hollow
 
-  setup(function()
+  before_each(function()
     env = harness.boot()
     hollow = env.hollow
   end)
@@ -14,9 +13,9 @@ describe("UI notify test suite", function()
   describe("notify", function()
     it("creates an overlay widget", function()
       local widget = hollow.ui.notify.info("hello", { ttl = 100 })
-      harness.assert_true(widget ~= nil, "notify should create an overlay widget")
-      harness.assert_equal(hollow.ui.overlay.depth(), 1, "notify should push an overlay widget")
-      harness.assert_true(
+      assert.is_true(widget ~= nil, "notify should create an overlay widget")
+      assert.equals(1, hollow.ui.overlay.depth(), "notify should push an overlay widget")
+      assert.is_true(
         hollow.ui._overlay_state() ~= nil,
         "overlay state should serialize active widgets"
       )
@@ -24,28 +23,20 @@ describe("UI notify test suite", function()
 
     it("clears notify widgets", function()
       hollow.ui.notify.clear()
-      harness.assert_equal(
-        hollow.ui.overlay.depth(),
-        0,
-        "notify.clear should remove notify widgets"
-      )
+      assert.equals(0, hollow.ui.overlay.depth(), "notify.clear should remove notify widgets")
     end)
 
     it("replaces and clears notifications by ID", function()
       hollow.ui.notify.show("other", { id = "osc99:other" })
       hollow.ui.notify.show("old", { id = "osc99:1" })
       hollow.ui.notify.show("new", { id = "osc99:1" })
-      harness.assert_equal(
-        hollow.ui.overlay.depth(),
+      assert.equals(
         2,
+        hollow.ui.overlay.depth(),
         "same notification ID should replace existing toast"
       )
       hollow.ui.notify.clear("osc99:1")
-      harness.assert_equal(
-        hollow.ui.overlay.depth(),
-        1,
-        "clear(id) should dismiss only matching toast"
-      )
+      assert.equals(1, hollow.ui.overlay.depth(), "clear(id) should dismiss only matching toast")
       hollow.ui.notify.clear()
     end)
 
@@ -80,7 +71,7 @@ describe("UI notify test suite", function()
         title = "Remote sessions",
         action = action,
       })
-      harness.assert_true(clay.text_node(hollow.ui, "Remote sessions") ~= nil, "title renders")
+      assert.is_true(clay.text_node(hollow.ui, "Remote sessions") ~= nil, "title renders")
       hollow._emit_builtin_event("overlay:click", { id = clay.find(hollow.ui, ":action:1").id })
       assert.equals(1, ran)
       assert.equals(0, hollow.ui.overlay.depth())
@@ -151,11 +142,8 @@ describe("UI notify test suite", function()
         "overlay:click",
         { id = clay.find(hollow.ui, ":direct-overlay-button").id }
       )
-      harness.assert_true(
-        direct_button_clicked,
-        "ui.button callbacks should work in direct overlays"
-      )
-      harness.assert_true(
+      assert.is_true(direct_button_clicked, "ui.button callbacks should work in direct overlays")
+      assert.is_true(
         direct_overlay_event,
         "ui.button dispatch should preserve custom overlay event handlers"
       )

@@ -349,7 +349,7 @@ reported separately, never added to Windows CPU as if scopes were disjoint.
 Reproduce the saved-data audit (does not launch a GUI):
 
 ```sh
-python3 scripts/test_windows_process_group.py -v
+python3 scripts/tests/test_windows_process_group.py -v
 python3 scripts/summarize_windows_process_group.py \
   /tmp/opencode/hollow-win-watch-cpu-recheck-20261020
 ```

@@ -1,4 +1,3 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;src/lua/?.lua;" .. package.path
 local harness = require("tests.harness")
 
 describe("workspace test suite", function()
@@ -9,7 +8,7 @@ describe("workspace test suite", function()
   local flush_deferred
   local get_gui_ready_handler
 
-  setup(function()
+  before_each(function()
     env = harness.boot()
     hollow = env.hollow
     recorded = env.recorded
@@ -18,8 +17,48 @@ describe("workspace test suite", function()
     get_gui_ready_handler = env.get_gui_ready_handler
   end)
 
+  it("toggles the last workspace by ID, ignoring renames and skipping closed workspaces", function()
+    local ids, active, switches = { 41, 52, 63 }, 0, 0
+    host_api.get_workspace_count = function()
+      return #ids
+    end
+    host_api.get_workspace_id = function(index)
+      return ids[index + 1]
+    end
+    host_api.get_active_workspace_index = function()
+      return active
+    end
+    local function focus(index)
+      active = index
+      hollow._emit_builtin_event("workspace:changed", { workspace_index = index })
+    end
+    host_api.switch_workspace = function(index)
+      switches = switches + 1
+      focus(index)
+    end
+
+    hollow._emit_builtin_event("gui:ready", {})
+    hollow.action.last_workspace()
+    assert.equals(0, switches)
+    focus(2)
+    hollow._emit_builtin_event("workspace:changed", { workspace_index = 1 })
+    hollow.action.last_workspace()
+    assert.equals(0, active)
+    hollow.action.last_workspace()
+    assert.equals(2, active)
+
+    focus(1)
+    ids, active = { 52, 41 }, 0
+    hollow.action.last_workspace()
+    assert.equals(1, active)
+    assert.equals(41, ids[active + 1])
+    ids, active = { 41 }, 0
+    hollow.action.last_workspace()
+    assert.equals(3, switches)
+  end)
+
   describe("workspace bootstrap", function()
-    it("sets workspace default cwd", function()
+    before_each(function()
       hollow.workspace.bootstrap({
         name = "proj",
         tabs = {
@@ -33,40 +72,42 @@ describe("workspace test suite", function()
         },
       }, { base_dir = "/tmp/project" })
       flush_deferred()
-      harness.assert_equal(
-        recorded.workspace_default_cwd,
+    end)
+    it("sets workspace default cwd", function()
+      assert.equals(
         "/tmp/project",
+        recorded.workspace_default_cwd,
         "workspace bootstrap should set workspace default cwd"
       )
     end)
 
     it("creates split panes with commands", function()
-      harness.assert_equal(
-        recorded.split_pane.command,
+      assert.equals(
         "npm run dev",
+        recorded.split_pane.command,
         "workspace bootstrap should create split panes"
       )
     end)
 
     it("maps pane size to split ratio", function()
-      harness.assert_equal(
-        recorded.split_pane.ratio,
+      assert.equals(
         0.25,
+        recorded.split_pane.ratio,
         "workspace bootstrap should map pane size to split ratio"
       )
     end)
 
     it("creates one split for a two-pane tab", function()
-      harness.assert_equal(
-        #recorded.split_pane_calls,
+      assert.equals(
         1,
+        #recorded.split_pane_calls,
         "workspace bootstrap should create one split for a two-pane tab"
       )
     end)
   end)
 
   describe("main pane focus", function()
-    it("focuses the pane marked main", function()
+    before_each(function()
       hollow.workspace.bootstrap({
         tabs = {
           {
@@ -78,18 +119,20 @@ describe("workspace test suite", function()
         },
       })
       flush_deferred()
-      harness.assert_equal(
+    end)
+    it("focuses the pane marked main", function()
+      assert.equals(
+        102,
         recorded.focus_pane_by_id,
-        103,
         "workspace bootstrap should focus the pane marked main"
       )
     end)
 
     it("marks the focused pane as main on export", function()
       local exported_main = hollow.workspace.export_current()
-      harness.assert_equal(
-        exported_main.tabs[1].panes[3].main,
+      assert.equals(
         true,
+        exported_main.tabs[1].panes[2].main,
         "workspace export should mark the focused pane as main"
       )
     end)
@@ -97,32 +140,36 @@ describe("workspace test suite", function()
 
   describe("linear splits", function()
     it("creates each linear split in sequence", function()
-      local split_count_before_linear = #recorded.split_pane_calls
       hollow.workspace.bootstrap({
         tabs = {
           {
             panes = {
               { command = "nvim", domain = "wsl" },
-              { command = "horizontal-pane", direction = "horizontal", size = 0.25, domain = "wsl" },
+              {
+                command = "horizontal-pane",
+                direction = "horizontal",
+                size = 0.25,
+                domain = "wsl",
+              },
               { command = "vertical-pane", direction = "vertical", size = 0.6, domain = "wsl" },
             },
           },
         },
       })
       flush_deferred()
-      harness.assert_equal(
-        #recorded.split_pane_calls - split_count_before_linear,
+      assert.equals(
         2,
+        #recorded.split_pane_calls,
         "workspace bootstrap should create each linear split in sequence"
       )
-      harness.assert_equal(
-        recorded.split_pane_calls[split_count_before_linear + 1].direction,
+      assert.equals(
         "horizontal",
+        recorded.split_pane_calls[1].direction,
         "workspace bootstrap should preserve the second pane split direction"
       )
-      harness.assert_equal(
-        recorded.split_pane_calls[split_count_before_linear + 2].direction,
+      assert.equals(
         "vertical",
+        recorded.split_pane_calls[2].direction,
         "workspace bootstrap should preserve the third pane split direction"
       )
 
@@ -133,14 +180,14 @@ describe("workspace test suite", function()
           directions[pane.command] = pane.direction
         end
       end
-      harness.assert_equal(
-        directions["horizontal-pane"],
+      assert.equals(
         "horizontal",
+        directions["horizontal-pane"],
         "workspace export should preserve horizontal split direction"
       )
-      harness.assert_equal(
-        directions["vertical-pane"],
+      assert.equals(
         "vertical",
+        directions["vertical-pane"],
         "workspace export should preserve vertical split direction"
       )
       local sizes = {}
@@ -149,14 +196,14 @@ describe("workspace test suite", function()
           sizes[pane.command] = pane.size
         end
       end
-      harness.assert_equal(
-        sizes["horizontal-pane"],
+      assert.equals(
         0.25,
+        sizes["horizontal-pane"],
         "workspace export should preserve horizontal split size"
       )
-      harness.assert_equal(
-        sizes["vertical-pane"],
+      assert.equals(
         0.6,
+        sizes["vertical-pane"],
         "workspace export should preserve vertical split size"
       )
     end)
@@ -175,9 +222,9 @@ describe("workspace test suite", function()
       })
       flush_deferred()
 
-      harness.assert_equal(
-        recorded.split_pane.command,
+      assert.equals(
         nil,
+        recorded.split_pane.command,
         "workspace bootstrap should treat an empty split command as absent"
       )
     end)
@@ -185,29 +232,30 @@ describe("workspace test suite", function()
 
   describe("project-local paths", function()
     it("resolves the project-local path", function()
-      hollow.term.set_pane_tags({ "test-runner", "primary" }, 101)
       hollow.term.focus_pane_by_id(101)
-      harness.assert_equal(
-        hollow.workspace.project_local_path("/tmp/project"),
+      assert.equals(
         "\\\\wsl.localhost\\main\\tmp\\project\\.hollow\\workspace.json",
+        hollow.workspace.project_local_path("/tmp/project"),
         "workspace helper should resolve project-local path"
       )
     end)
   end)
 
   describe("auto bootstrap", function()
-    it("requires explicit always mode", function()
+    before_each(function()
       recorded.files["\\\\wsl.localhost\\main\\tmp\\project\\.hollow\\workspace.json"] =
         "__workspace_spec__"
-      harness.assert_equal(
-        hollow.workspace.resolve_auto_bootstrap_path(),
+    end)
+    it("requires explicit always mode", function()
+      assert.equals(
         nil,
+        hollow.workspace.resolve_auto_bootstrap_path(),
         "workspace auto bootstrap should require explicit always mode"
       )
     end)
 
     it("ignores startup auto-bootstrap mode for explicit project bootstrap", function()
-      harness.assert_true(
+      assert.is_true(
         hollow.workspace.bootstrap_project("/tmp/project"),
         "explicit project bootstrap should ignore startup auto-bootstrap mode"
       )
@@ -215,22 +263,21 @@ describe("workspace test suite", function()
 
     it("prefers project-local workspace files in always mode", function()
       hollow.config.set({ workspace = { auto_bootstrap = "always", default_layout = "default" } })
-      harness.assert_equal(
-        hollow.workspace.resolve_auto_bootstrap_path(),
+      assert.equals(
         "\\\\wsl.localhost\\main\\tmp\\project\\.hollow\\workspace.json",
+        hollow.workspace.resolve_auto_bootstrap_path(),
         "auto bootstrap should prefer project-local workspace files"
       )
     end)
 
     it("runs on gui ready using the active pane cwd", function()
+      hollow.config.set({ workspace = { auto_bootstrap = "always", default_layout = "default" } })
       local gui_ready = get_gui_ready_handler()
-      harness.assert_true(type(gui_ready) == "function", "core should register a gui ready handler")
-      recorded.files["\\\\wsl.localhost\\main\\tmp\\project\\.hollow\\workspace.json"] =
-        "__workspace_spec__"
+      assert.is_true(type(gui_ready) == "function", "core should register a gui ready handler")
       gui_ready()
-      harness.assert_equal(
-        recorded.new_workspace.cwd,
+      assert.equals(
         "/tmp/project",
+        recorded.new_workspace.cwd,
         "auto bootstrap should run on gui ready using the active pane cwd"
       )
     end)
@@ -251,14 +298,14 @@ describe("workspace test suite", function()
       })
       flush_deferred()
 
-      harness.assert_equal(
-        recorded.send_text[send_count + 1],
+      assert.equals(
         "nvim\r",
+        recorded.send_text[send_count + 1],
         "workspace bootstrap should send only restored command when cwd already matches"
       )
-      harness.assert_equal(
-        #recorded.send_text,
+      assert.equals(
         send_count + 1,
+        #recorded.send_text,
         "workspace bootstrap should not send a cwd-changing shell command"
       )
     end)
@@ -277,19 +324,19 @@ describe("workspace test suite", function()
       })
       flush_deferred()
 
-      harness.assert_equal(
-        recorded.new_workspace.cwd,
+      assert.equals(
         "/tmp/other",
+        recorded.new_workspace.cwd,
         "workspace bootstrap should pass mismatched cwd to workspace creation"
       )
-      harness.assert_equal(
-        recorded.new_workspace.command,
+      assert.equals(
         "nvim",
+        recorded.new_workspace.command,
         "workspace bootstrap should pass restored command to workspace creation"
       )
-      harness.assert_equal(
-        #recorded.send_text,
+      assert.equals(
         send_count,
+        #recorded.send_text,
         "workspace bootstrap should not send a cwd-changing shell command"
       )
     end)
@@ -314,24 +361,24 @@ describe("workspace test suite", function()
       })
       flush_deferred()
 
-      harness.assert_equal(
-        recorded.new_tab.cwd,
+      assert.equals(
         "/tmp/other",
+        recorded.new_tab.cwd,
         "workspace bootstrap should pass tab cwd to tab creation"
       )
-      harness.assert_equal(
-        recorded.new_tab.command,
+      assert.equals(
         "npm run dev",
+        recorded.new_tab.command,
         "workspace bootstrap should pass tab command to tab creation"
       )
-      harness.assert_equal(
-        recorded.send_text[send_count + 1],
+      assert.equals(
         "nvim\r",
+        recorded.send_text[send_count + 1],
         "workspace bootstrap should send startup command only to reused pane"
       )
-      harness.assert_equal(
-        #recorded.send_text,
+      assert.equals(
         send_count + 1,
+        #recorded.send_text,
         "workspace bootstrap should not replay newly created tab command"
       )
     end)
@@ -343,55 +390,52 @@ describe("workspace test suite", function()
       )
 
       local exported = hollow.workspace.export_current()
-      harness.assert_equal(
-        exported.tabs[1].panes[1].command,
+      assert.equals(
         "nvim",
+        exported.tabs[1].panes[1].command,
         "workspace export should persist command without generated cwd prefixes"
       )
     end)
 
     it("includes the active workspace name", function()
       local exported = hollow.workspace.export_current()
-      harness.assert_equal(
-        exported.name,
-        "main",
-        "workspace export should include active workspace name"
-      )
+      assert.equals("main", exported.name, "workspace export should include active workspace name")
     end)
 
     it("includes pane cwd", function()
       local exported = hollow.workspace.export_current()
-      harness.assert_equal(
-        exported.tabs[1].panes[1].cwd,
+      assert.equals(
         "/tmp/project",
+        exported.tabs[1].panes[1].cwd,
         "workspace export should include pane cwd"
       )
     end)
 
     it("omits split metadata for root pane", function()
       local exported = hollow.workspace.export_current()
-      harness.assert_equal(
-        exported.tabs[1].panes[1].direction,
+      assert.equals(
         nil,
+        exported.tabs[1].panes[1].direction,
         "workspace export should omit root pane direction"
       )
-      harness.assert_equal(
-        exported.tabs[1].panes[1].size,
+      assert.equals(
         nil,
+        exported.tabs[1].panes[1].size,
         "workspace export should omit root pane size"
       )
     end)
 
     it("includes pane tags", function()
+      hollow.term.set_pane_tags({ "test-runner", "primary" }, 101)
       local exported = hollow.workspace.export_current()
-      harness.assert_equal(
-        exported.tabs[1].panes[1].tags[1],
+      assert.equals(
         "primary",
+        exported.tabs[1].panes[1].tags[1],
         "workspace export should include pane tags"
       )
-      harness.assert_equal(
-        exported.tabs[1].panes[1].tags[2],
+      assert.equals(
         "test-runner",
+        exported.tabs[1].panes[1].tags[2],
         "workspace export should preserve pane tags"
       )
     end)
@@ -400,9 +444,9 @@ describe("workspace test suite", function()
       host_api.set_pane_foreground_process(101, "")
 
       local exported = hollow.workspace.export_current()
-      harness.assert_equal(
-        exported.tabs[1].panes[1].command,
+      assert.equals(
         nil,
+        exported.tabs[1].panes[1].command,
         "workspace export should omit command when pane has no foreground process"
       )
     end)
@@ -410,33 +454,31 @@ describe("workspace test suite", function()
 
   describe("docks", function()
     it("restores workspace and global docks and skips occupied slots", function()
-      local before = #recorded.split_pane_calls
       hollow.workspace.bootstrap({
         tabs = { { panes = { { command = "nvim" } } } },
         docks = { { edge = "bottom", command = "htop", size = 0.25 } },
         global_docks = { { edge = "right", command = "lazygit", size = 0.3, hidden = true } },
       })
       flush_deferred()
-      local calls = { table.unpack(recorded.split_pane_calls, before + 1) }
       local docked = {}
-      for _, call in ipairs(calls) do
+      for _, call in ipairs(recorded.split_pane_calls) do
         if call.dock ~= nil then
           docked[#docked + 1] = call
         end
       end
-      harness.assert_equal(#docked, 2, "both docks are created")
-      harness.assert_equal(docked[1].dock, "workspace", "workspace dock scope")
-      harness.assert_equal(docked[1].edge, "bottom", "workspace dock edge")
-      harness.assert_equal(docked[1].ratio, 0.25, "dock size maps to ratio")
-      harness.assert_equal(docked[2].dock, "global", "global dock scope")
-      harness.assert_equal(recorded.set_pane_visible.visible, false, "hidden docks stay hidden")
+      assert.equals(2, #docked, "both docks are created")
+      assert.equals("workspace", docked[1].dock, "workspace dock scope")
+      assert.equals("bottom", docked[1].edge, "workspace dock edge")
+      assert.equals(0.25, docked[1].ratio, "dock size maps to ratio")
+      assert.equals("global", docked[2].dock, "global dock scope")
+      assert.equals(false, recorded.set_pane_visible.visible, "hidden docks stay hidden")
 
       local exported = hollow.workspace.export_current()
-      harness.assert_equal(exported.docks[1].edge, "bottom", "workspace docks export")
-      harness.assert_equal(exported.docks[1].size, 0.25, "dock ratio exports as size")
-      harness.assert_equal(exported.docks[1].command, "htop", "dock command exports")
-      harness.assert_equal(exported.global_docks[1].edge, "right", "global docks export")
-      harness.assert_equal(exported.global_docks[1].hidden, true, "hidden dock exports")
+      assert.equals("bottom", exported.docks[1].edge, "workspace docks export")
+      assert.equals(0.25, exported.docks[1].size, "dock ratio exports as size")
+      assert.equals("htop", exported.docks[1].command, "dock command exports")
+      assert.equals("right", exported.global_docks[1].edge, "global docks export")
+      assert.equals(true, exported.global_docks[1].hidden, "hidden dock exports")
 
       local again = #recorded.split_pane_calls
       hollow.workspace.bootstrap({
@@ -445,12 +487,12 @@ describe("workspace test suite", function()
       })
       flush_deferred()
       for index = again + 1, #recorded.split_pane_calls do
-        harness.assert_equal(recorded.split_pane_calls[index].dock, nil, "occupied dock skipped")
+        assert.equals(nil, recorded.split_pane_calls[index].dock, "occupied dock skipped")
       end
     end)
 
     it("rejects dock entries without a valid edge", function()
-      harness.assert_true(not pcall(hollow.workspace.bootstrap, {
+      assert.is_true(not pcall(hollow.workspace.bootstrap, {
         tabs = { { panes = { {} } } },
         docks = { { command = "htop" } },
       }))
@@ -528,8 +570,14 @@ describe("workspace test suite", function()
       assert.is_true(panes[root_index].minimized)
       assert.equals(0.5, panes[root_index].width)
       local outer, inner = panes[root_index + 1], panes[root_index + 2]
-      assert.same({ root_index, "vertical", 0.35 }, { outer.split_from, outer.direction, outer.size })
-      assert.same({ root_index, "horizontal", 0.6 }, { inner.split_from, inner.direction, inner.size })
+      assert.same(
+        { root_index, "vertical", 0.35 },
+        { outer.split_from, outer.direction, outer.size }
+      )
+      assert.same(
+        { root_index, "horizontal", 0.6 },
+        { inner.split_from, inner.direction, inner.size }
+      )
 
       local restored = harness.boot()
       local host = restored.host_api

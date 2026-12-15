@@ -214,10 +214,7 @@ pub fn ensureSynthesizedBoxGlyph(self: *FtRenderer, cp: u32) ?Glyph {
         while (col < bw) : (col += 1) {
             const cov = self.boostCoverage(buf[row * bw + col]);
             const dst = dst_base + col * bpp;
-            page.data[dst + 0] = cov;
-            page.data[dst + 1] = cov;
-            page.data[dst + 2] = cov;
-            page.data[dst + 3] = cov;
+            page.writeCoverage(dst, cov);
         }
     }
     self.markPageDirty(page_id, pack_x, pack_y, bw, bh);
@@ -397,10 +394,7 @@ pub fn ensureSynthesizedRoundedArcGlyph(self: *FtRenderer, cp: u32) ?Glyph {
         while (col < bw) : (col += 1) {
             const cov = self.boostCoverage(buf[row * bw + col]);
             const dst = dst_base + col * bpp;
-            page.data[dst + 0] = cov;
-            page.data[dst + 1] = cov;
-            page.data[dst + 2] = cov;
-            page.data[dst + 3] = cov;
+            page.writeCoverage(dst, cov);
         }
     }
     self.markPageDirty(page_id, pack_x, pack_y, bw, bh);

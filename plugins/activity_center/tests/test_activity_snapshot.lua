@@ -1,6 +1,5 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;" .. package.path
+local clay = require("tests.clay_helpers")
 local harness = require("tests.harness")
-local json = require("dkjson")
 
 describe("activity snapshots", function()
   it("preserves list and detail hint nodes", function()
@@ -29,16 +28,10 @@ describe("activity snapshots", function()
     ui.activity.open()
     local surface = env.state.get().ui.overlay_stack[1]._layout_surface
     local function snapshot()
-      local nodes = surface:snapshot({ width = 800, height = 600, cell_w = 8, cell_h = 19 })
-      local normalized = json.decode(json.encode(nodes))
-      for _, node in ipairs(normalized) do
-        for _, field in ipairs({ "id", "reveal", "scrollbar_id" }) do
-          if node[field] then
-            node[field] = node[field]:gsub("^layout:%d+:", "test:")
-          end
-        end
-      end
-      return normalized
+      return harness.snapshot_surface(
+        surface,
+        { width = 800, height = 600, cell_w = 8, cell_h = 19 }
+      )
     end
     local snapshots = { snapshot() }
     ui.dispatch_overlay_key("v", 0)
@@ -73,31 +66,31 @@ describe("activity snapshots", function()
     ui.activity.open({ height = 1000 })
     local surface = env.state.get().ui.overlay_stack[1]._layout_surface
     local ctx = { width = 800, height = 600, cell_w = 10, cell_h = 20 }
-    local function snapshot()
-      local nodes = json.decode(json.encode(surface:snapshot(ctx)))
-      local found
-      for _, node in ipairs(nodes) do
-        if node.scrollbar_id then
-          found = true
-        end
-        for _, field in ipairs({ "id", "reveal", "scrollbar_id" }) do
-          if node[field] then
-            node[field] = node[field]:gsub("^layout:%d+:", "test:")
-          end
-        end
-      end
-      assert.is_true(found)
-      return nodes
+    local function assert_scrollbar(view)
+      assert.is_true(view.scroll)
+      assert.is_string(view.scrollbar_id)
+      assert.is_true(view.scrollbar_thumb_size > 0 and view.scrollbar_thumb_size < 1)
+      assert.is_string(view.scrollbar_thumb_color)
+      assert.is_string(view.scrollbar_track_color)
+      assert.not_equals(view.scrollbar_track_color, view.scrollbar_thumb_color)
     end
     surface:snapshot(ctx)
     surface.metrics["activity:viewport"] = { width = 400, height = 48 }
     surface:invalidate()
-    local snapshots = { snapshot() }
+    local list = clay.by_id(harness.snapshot_surface(surface, ctx))
+    local viewport = list["test:activity:viewport"]
+    assert_scrollbar(viewport)
+    assert.equals("test:activity:item:1", viewport.reveal)
+    assert.is_nil(viewport.scrollbar_thumb_ratio)
+    assert.matches("^Item 1 · word", list[viewport.reveal].label)
+    assert.equals(ui.resolve_theme("select").selection_bg, list[viewport.reveal].bg)
+    assert.equals("Item 2 · Details", list["test:activity:item:2"].label)
+    assert.is_nil(list["test:activity:item:30"])
+
     ui.dispatch_overlay_key("v", 0)
-    snapshots[2] = snapshot()
-    harness.fixture(
-      "plugins/activity_center/tests/fixtures/activity_scroll_snapshots.json",
-      snapshots
-    )
+    local details = clay.by_id(harness.snapshot_surface(surface, ctx))
+    assert_scrollbar(details["test:activity:details"])
+    assert.equals(20, details["test:activity:details"].children)
+    assert.is_nil(details["test:activity:viewport"])
   end)
 end)

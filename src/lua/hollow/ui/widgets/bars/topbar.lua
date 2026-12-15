@@ -64,17 +64,11 @@ local function optional_table(value)
   return type(value) == "table" and value or nil
 end
 
----@param value any
----@return table
-local function clone_table(value)
-  return util.clone_value(type(value) == "table" and value or {})
-end
-
 ---@param base table|nil
 ---@param overlay table|nil
 ---@return table
 function M.merge_tables(base, overlay)
-  local result = clone_table(base)
+  local result = util.clone_value(optional_table(base) or {})
   if type(overlay) == "table" then
     util.merge_tables(result, overlay)
   end
@@ -602,7 +596,7 @@ end
 function M.configure(opts)
   dismiss_tooltip()
   opts = opts or {}
-  local configured = clone_table(state.ui.configured_topbar)
+  local configured = util.clone_value(optional_table(state.ui.configured_topbar) or {})
   util.merge_tables(configured, opts)
   state.ui.configured_topbar = configured
   sync_topbar_config(configured)

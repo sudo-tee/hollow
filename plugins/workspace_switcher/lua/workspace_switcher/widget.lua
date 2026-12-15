@@ -71,13 +71,13 @@ local function derived_palette()
 end
 
 local function session_badge(workspace)
-  local badge = source.trim_string(workspace.session_badge)
+  local badge = util.trim(workspace.session_badge)
   return badge ~= "" and (badge .. " ") or ""
 end
 
 -- Display only: launch and search keep the real path.
 local function display_cwd(cwd)
-  local path = source.trim_string(cwd):gsub("(.)[/\\]+$", "%1")
+  local path = util.trim(cwd):gsub("(.)[/\\]+$", "%1")
   for _, pattern in ipairs({ "^/home/[^/]+", "^/Users/[^/]+", "^/root", "^%a:\\Users\\[^\\]+" }) do
     local home = path:match(pattern)
     if home then
@@ -88,7 +88,7 @@ local function display_cwd(cwd)
 end
 
 local function branch_label(workspace)
-  local branch = source.trim_string(workspace.branch)
+  local branch = util.trim(workspace.branch)
   if branch == "" or switcher_state().git_branch ~= true then
     return ""
   end
@@ -103,7 +103,7 @@ local function workspace_marker(workspace)
 end
 
 local function leading_status(workspace)
-  return workspace_marker(workspace) .. source.trim_string(workspace.program_status_badge)
+  return workspace_marker(workspace) .. util.trim(workspace.program_status_badge)
 end
 
 local function status_column_width(items)
@@ -269,7 +269,7 @@ local function layout_format_item(workspace, domain_width, leading_width, cwd_co
       ),
       c.when(workspace.program_status_badge, function()
         local text = util.truncate_end(
-          source.trim_string(workspace.program_status_badge),
+          util.trim(workspace.program_status_badge),
           math.max(0, status_width - 1)
         )
         return c.text(
@@ -404,8 +404,8 @@ end
 ---@param workspace HollowUiWorkspaceItem
 ---@return string
 local function search_text_for_item(workspace)
-  local cwd = source.trim_string(workspace.cwd)
-  local basename = source.trim_string(cwd ~= "" and util.basename(cwd) or nil)
+  local cwd = util.trim(workspace.cwd)
+  local basename = util.trim(cwd ~= "" and util.basename(cwd) or nil)
   local domain = source.normalize_domain(workspace.domain)
   return hollow
     .tbl({ workspace.name })
@@ -602,31 +602,7 @@ function M.open_switcher(opts)
   local host_revision = switcher.host_scan_revision or 0
   local dirty = false
   local deadline
-  local events = {
-    "term:program_status_changed",
-    "term:bell",
-    "term:pane_focused",
-    "term:pane_created",
-    "term:pane_exited",
-    "term:pane_respawned",
-    "term:pane_closed",
-    "term:pane_layout_changed",
-    "term:title_changed",
-    "term:cwd_changed",
-    "term:foreground_process_changed",
-    "term:tab_activated",
-    "term:tab_reordered",
-    "term:tab_closed",
-    "workspace:new",
-    "workspace:changed",
-    "workspace:closed",
-    "workspace:items_changed",
-    "config:reloaded",
-    "config:changed",
-    "theme:changed",
-    "term:command_started",
-    "term:command_finished",
-  }
+  local events = kit.mux_layout_events("term:tab_reordered", "workspace:items_changed")
   local listeners = {}
   ui.select.open({
     layout_live = type(switcher.format_item) == "function",

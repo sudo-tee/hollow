@@ -10,10 +10,6 @@ local hollow = require("hollow")
 local domains = {}
 local revision = 0
 
-local function now()
-  return hollow.time.now_ms()
-end
-
 local function timeout()
   return math.max(
     1000,
@@ -50,7 +46,7 @@ function M.refresh(name)
   end
   entry.status = "loading"
   entry.error = nil
-  entry.started = now()
+  entry.started = hollow.time.now_ms()
   entry.deadline = entry.started + timeout()
   entry.request = (entry.request or 0) + 1
   local request = entry.request
@@ -115,7 +111,7 @@ end
 
 function M.tick()
   for name, entry in pairs(domains) do
-    if entry.status == "loading" and now() >= entry.deadline then
+    if entry.status == "loading" and hollow.time.now_ms() >= entry.deadline then
       entry.status, entry.error = "failed", "Connection timed out"
       changed()
       resolve_wanted(name, entry)
@@ -203,7 +199,7 @@ local function status_item(domain, entry)
     name = name,
     cwd = entry.status == "failed" and entry.error
       or (entry.status == "loading" and ("Connecting… " .. math.floor(
-        (now() - entry.started) / 1000
+        (hollow.time.now_ms() - entry.started) / 1000
       ) .. "s"))
       or ("Persistent sessions on " .. domain),
     domain = domain,

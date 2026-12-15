@@ -1,4 +1,3 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;src/lua/?.lua;" .. package.path
 local harness = require("tests.harness")
 
 describe("term test suite", function()
@@ -6,7 +5,7 @@ describe("term test suite", function()
   local hollow
   local recorded
 
-  setup(function()
+  before_each(function()
     env = harness.boot()
     hollow = env.hollow
     recorded = env.recorded
@@ -15,14 +14,14 @@ describe("term test suite", function()
   describe("pane snapshots", function()
     it("returns the focused pane", function()
       local current_pane = hollow.term.current_pane()
-      harness.assert_equal(current_pane.id, 101, "current_pane should return the focused pane")
-      harness.assert_equal(#current_pane.tags, 0, "current_pane should expose pane tags")
+      assert.equals(101, current_pane.id, "current_pane should return the focused pane")
+      assert.equals(0, #current_pane.tags, "current_pane should expose pane tags")
     end)
 
     it("returns pane text", function()
-      harness.assert_equal(
-        hollow.term.get_pane_text(101),
+      assert.equals(
         "line one\nline two",
+        hollow.term.get_pane_text(101),
         "get_pane_text should return pane text"
       )
     end)
@@ -42,33 +41,34 @@ describe("term test suite", function()
 
   describe("pane tags", function()
     it("defaults to an empty list", function()
-      harness.assert_equal(
-        #hollow.term.get_pane_tags(101),
+      assert.equals(
         0,
+        #hollow.term.get_pane_tags(101),
         "get_pane_tags should default to an empty list"
       )
     end)
 
     it("attaches tags to panes", function()
       hollow.term.add_pane_tag("test-runner", 101)
-      harness.assert_equal(
-        hollow.term.get_pane_tags(101)[1],
+      assert.equals(
         "test-runner",
+        hollow.term.get_pane_tags(101)[1],
         "add_pane_tag should attach tags to panes"
       )
     end)
 
     it("deletes a single tag", function()
+      hollow.term.add_pane_tag("test-runner", 101)
       hollow.term.add_pane_tag("build", 101)
       hollow.term.remove_pane_tag("build", 101)
-      harness.assert_equal(
-        #hollow.term.get_pane_tags(101),
+      assert.equals(
         1,
+        #hollow.term.get_pane_tags(101),
         "remove_pane_tag should delete a single tag"
       )
-      harness.assert_equal(
-        hollow.term.pane_by_id(101).tags[1],
+      assert.equals(
         "test-runner",
+        hollow.term.pane_by_id(101).tags[1],
         "pane snapshots should include tags"
       )
     end)
@@ -86,7 +86,7 @@ describe("term test suite", function()
       hollow.term.remove_pane_tag("from-cli", 101)
       assert.same({ "beta" }, recorded.host_tags[101])
       hollow.term.set_pane_tags(nil, 101)
-      harness.assert_equal(recorded.host_tags[101], nil, "clearing removes the host entry")
+      assert.equals(nil, recorded.host_tags[101], "clearing removes the host entry")
       hollow.term.add_pane_tag("test-runner", 101)
     end)
   end)
@@ -94,16 +94,12 @@ describe("term test suite", function()
   describe("domain snapshots", function()
     it("snapshots the focused pane domain", function()
       local current_domain = hollow.term.current_domain()
-      harness.assert_equal(
-        current_domain.name,
+      assert.equals(
         "main",
+        current_domain.name,
         "current_domain should snapshot the focused pane domain"
       )
-      harness.assert_equal(
-        current_domain.is_active,
-        true,
-        "current_domain should mark the active domain"
-      )
+      assert.equals(true, current_domain.is_active, "current_domain should mark the active domain")
     end)
   end)
 
@@ -112,94 +108,90 @@ describe("term test suite", function()
       local old = env.host_api.get_workspace_session_state
       for _, state in ipairs({ "attached", "taken", "disconnected" }) do
         env.host_api.get_workspace_session_state = function(index)
-          harness.assert_equal(index, 0)
+          assert.equals(0, index)
           return state
         end
-        harness.assert_equal(hollow.term.current_workspace().session_state, state)
+        assert.equals(state, hollow.term.current_workspace().session_state)
       end
       env.host_api.get_workspace_session_state = nil
-      harness.assert_equal(hollow.term.current_workspace().session_state, nil)
+      assert.equals(nil, hollow.term.current_workspace().session_state)
       env.host_api.get_workspace_session_state = old
     end)
     it("exposes persistent session ids without changing ordinary snapshots", function()
       local old = env.host_api.get_workspace_session_id
       env.host_api.get_workspace_session_id = function(index)
-        harness.assert_equal(index, 0, "session lookup uses native workspace index")
+        assert.equals(0, index, "session lookup uses native workspace index")
         return "session-123"
       end
-      harness.assert_equal(hollow.term.current_workspace().session_id, "session-123")
+      assert.equals("session-123", hollow.term.current_workspace().session_id)
       env.host_api.get_workspace_session_id = nil
-      harness.assert_equal(hollow.term.current_workspace().session_id, nil)
+      assert.equals(nil, hollow.term.current_workspace().session_id)
       env.host_api.get_workspace_session_id = function()
         return nil
       end
-      harness.assert_equal(hollow.term.current_workspace().session_id, nil)
+      assert.equals(nil, hollow.term.current_workspace().session_id)
       env.host_api.get_workspace_session_id = old
     end)
 
     it("respawns a pane through the host and reports refusals", function()
-      harness.assert_true(hollow.term.respawn_pane(), "active pane respawn is queued")
-      harness.assert_equal(recorded.respawn_pane, "active")
+      assert.is_true(hollow.term.respawn_pane(), "active pane respawn is queued")
+      assert.equals("active", recorded.respawn_pane)
       hollow.action.respawn_pane()
-      harness.assert_equal(recorded.respawn_pane, "active", "action targets the active pane")
-      harness.assert_true(hollow.term.respawn_pane(101))
-      harness.assert_equal(recorded.respawn_pane, 101)
+      assert.equals("active", recorded.respawn_pane, "action targets the active pane")
+      assert.is_true(hollow.term.respawn_pane(101))
+      assert.equals(101, recorded.respawn_pane)
       local old = env.host_api.respawn_pane
       env.host_api.respawn_pane = function()
         return false, "PaneAlive"
       end
       local ok, reason = hollow.term.respawn_pane(101)
-      harness.assert_true(not ok)
-      harness.assert_equal(reason, "PaneAlive")
+      assert.is_true(not ok)
+      assert.equals("PaneAlive", reason)
       env.host_api.respawn_pane = old
-      harness.assert_true(not pcall(hollow.term.respawn_pane, "101"))
+      assert.is_true(not pcall(hollow.term.respawn_pane, "101"))
     end)
 
     it("exposes the owner host id of persistent workspaces", function()
       local old = env.host_api.get_workspace_session_host
       env.host_api.get_workspace_session_host = function(index)
-        harness.assert_equal(index, 0, "host lookup uses native workspace index")
+        assert.equals(0, index, "host lookup uses native workspace index")
         return "host-abc"
       end
-      harness.assert_equal(hollow.term.current_workspace().session_host, "host-abc")
+      assert.equals("host-abc", hollow.term.current_workspace().session_host)
       env.host_api.get_workspace_session_host = nil
-      harness.assert_equal(hollow.term.current_workspace().session_host, nil)
+      assert.equals(nil, hollow.term.current_workspace().session_host)
       env.host_api.get_workspace_session_host = old
     end)
 
     it("snapshots workspace state", function()
-      harness.assert_equal(
-        hollow.term.current_workspace().name,
+      assert.equals(
         "main",
+        hollow.term.current_workspace().name,
         "current_workspace should snapshot workspace state"
       )
-      harness.assert_equal(
-        hollow.term.current_workspace().domain,
+      assert.equals(
         "main",
+        hollow.term.current_workspace().domain,
         "current_workspace should expose its active domain"
       )
     end)
 
     it("forwards an optional workspace ID when setting its name", function()
       hollow.term.set_workspace_name("renamed", 41)
-      harness.assert_equal(recorded.set_workspace_name.name, "renamed")
-      harness.assert_equal(recorded.set_workspace_name.workspace_id, 41)
+      assert.equals("renamed", recorded.set_workspace_name.name)
+      assert.equals(41, recorded.set_workspace_name.workspace_id)
     end)
 
     it("forwards workspace ids when closing a workspace", function()
       hollow.term.close_workspace(41)
-      harness.assert_equal(
-        recorded.close_workspace,
-        41,
-        "close_workspace should forward workspace ids"
-      )
+      assert.equals(41, recorded.close_workspace, "close_workspace should forward workspace ids")
     end)
 
     it("allows closing the active workspace", function()
       hollow.term.close_workspace()
-      harness.assert_equal(
-        recorded.close_workspace,
+      assert.equals(
         nil,
+        recorded.close_workspace,
         "close_workspace should allow closing the active workspace"
       )
     end)
@@ -208,32 +200,32 @@ describe("term test suite", function()
   describe("process helpers", function()
     it("infers the current domain for run_domain_process", function()
       local process_result = hollow.term.run_domain_process({ "echo", "ok" })
-      harness.assert_equal(
-        process_result.domain,
+      assert.equals(
         "main",
+        process_result.domain,
         "run_domain_process should infer the current domain"
       )
-      harness.assert_equal(
-        recorded.domain_process.args[1],
+      assert.equals(
         "echo",
+        recorded.domain_process.args[1],
         "run_domain_process should pass through arguments"
       )
     end)
 
     it("forwards opts to run_child_process", function()
       hollow.process.run_child_process({ "echo", "ok" }, { hide_window = true })
-      harness.assert_equal(
-        recorded.child_process.opts.hide_window,
+      assert.equals(
         true,
+        recorded.child_process.opts.hide_window,
         "run_child_process should forward opts"
       )
     end)
 
     it("forwards opts to run_domain_process", function()
       hollow.term.run_domain_process({ "echo", "ok" }, "main", { hide_window = true })
-      harness.assert_equal(
-        recorded.domain_process.opts.hide_window,
+      assert.equals(
         true,
+        recorded.domain_process.opts.hide_window,
         "run_domain_process should forward opts"
       )
     end)
@@ -256,99 +248,91 @@ describe("term test suite", function()
         recorded.visibility = { id = id, visible = visible }
       end
       hollow.term.set_pane_visible(101, false)
-      harness.assert_equal(
-        recorded.visibility.id,
-        101,
-        "visibility should target the existing pane"
-      )
-      harness.assert_equal(recorded.visibility.visible, false, "visibility should be forwarded")
+      assert.equals(101, recorded.visibility.id, "visibility should target the existing pane")
+      assert.equals(false, recorded.visibility.visible, "visibility should be forwarded")
       hollow.term.set_pane_visible(101, true)
-      harness.assert_equal(recorded.visibility.visible, true, "show should be forwarded")
+      assert.equals(true, recorded.visibility.visible, "show should be forwarded")
       env.host_api.set_pane_visible = previous
     end)
 
     it("rejects malformed visibility arguments", function()
-      harness.assert_true(not pcall(hollow.term.set_pane_visible, "101", false))
-      harness.assert_true(not pcall(hollow.term.set_pane_visible, 101, "false"))
-      harness.assert_true(not pcall(hollow.term.set_pane_visible, -1, false))
-      harness.assert_true(not pcall(hollow.term.set_pane_visible, 101.5, false))
-      harness.assert_true(not pcall(hollow.term.set_pane_visible, 0 / 0, false))
-      harness.assert_true(not pcall(hollow.term.set_pane_visible, math.huge, false))
+      assert.is_true(not pcall(hollow.term.set_pane_visible, "101", false))
+      assert.is_true(not pcall(hollow.term.set_pane_visible, 101, "false"))
+      assert.is_true(not pcall(hollow.term.set_pane_visible, -1, false))
+      assert.is_true(not pcall(hollow.term.set_pane_visible, 101.5, false))
+      assert.is_true(not pcall(hollow.term.set_pane_visible, 0 / 0, false))
+      assert.is_true(not pcall(hollow.term.set_pane_visible, math.huge, false))
     end)
   end)
 
   describe("pane tab transfers", function()
     it("queues tab IDs and split options", function()
-      harness.assert_true(hollow.term.move_pane_to_tab(101, 202))
-      harness.assert_equal(recorded.move_pane_to_tab.pane_id, 101)
-      harness.assert_equal(recorded.move_pane_to_tab.tab_id, 202)
-      harness.assert_equal(recorded.move_pane_to_tab.direction, "vertical")
-      harness.assert_equal(recorded.move_pane_to_tab.ratio, 0.5)
+      assert.is_true(hollow.term.move_pane_to_tab(101, 202))
+      assert.equals(101, recorded.move_pane_to_tab.pane_id)
+      assert.equals(202, recorded.move_pane_to_tab.tab_id)
+      assert.equals("vertical", recorded.move_pane_to_tab.direction)
+      assert.equals(0.5, recorded.move_pane_to_tab.ratio)
       hollow.term.move_pane_to_tab(101, 203, { direction = "horizontal", ratio = 0.3 })
-      harness.assert_equal(recorded.move_pane_to_tab.direction, "horizontal")
-      harness.assert_equal(recorded.move_pane_to_tab.ratio, 0.3)
+      assert.equals("horizontal", recorded.move_pane_to_tab.direction)
+      assert.equals(0.3, recorded.move_pane_to_tab.ratio)
     end)
 
     it("rejects invalid IDs and options before queueing", function()
       for _, id in ipairs({ -1, 0, 1.5, math.huge, 0 / 0, "101" }) do
-        harness.assert_true(not pcall(hollow.term.move_pane_to_tab, id, 202))
-        harness.assert_true(not pcall(hollow.term.move_pane_to_tab, 101, id))
+        assert.is_true(not pcall(hollow.term.move_pane_to_tab, id, 202))
+        assert.is_true(not pcall(hollow.term.move_pane_to_tab, 101, id))
       end
       for _, ratio in ipairs({ -1, 0, 1, math.huge, 0 / 0, "0.5", false }) do
-        harness.assert_true(not pcall(hollow.term.move_pane_to_tab, 101, 202, { ratio = ratio }))
+        assert.is_true(not pcall(hollow.term.move_pane_to_tab, 101, 202, { ratio = ratio }))
       end
-      harness.assert_true(not pcall(hollow.term.move_pane_to_tab, 101, 202, false))
-      harness.assert_true(not pcall(hollow.term.move_pane_to_tab, 101, 202, { direction = "left" }))
+      assert.is_true(not pcall(hollow.term.move_pane_to_tab, 101, 202, false))
+      assert.is_true(not pcall(hollow.term.move_pane_to_tab, 101, 202, { direction = "left" }))
     end)
   end)
 
   describe("pane docks", function()
     it("docks, lists, and undocks panes", function()
       hollow.term.dock_pane(101, { edge = "right" })
-      harness.assert_equal(recorded.dock_pane.id, 101, "dock targets the pane")
-      harness.assert_equal(recorded.dock_pane.edge, "right", "dock forwards the edge")
-      harness.assert_equal(recorded.dock_pane.scope, "global", "scope defaults to global")
-      harness.assert_equal(recorded.dock_pane.ratio, 0.3, "ratio defaults to 0.3")
+      assert.equals(101, recorded.dock_pane.id, "dock targets the pane")
+      assert.equals("right", recorded.dock_pane.edge, "dock forwards the edge")
+      assert.equals("global", recorded.dock_pane.scope, "scope defaults to global")
+      assert.equals(0.3, recorded.dock_pane.ratio, "ratio defaults to 0.3")
       local docks = hollow.term.docks()
-      harness.assert_equal(#docks, 1, "docks lists the docked pane")
-      harness.assert_equal(docks[1].id, 101, "docks returns pane snapshots")
-      harness.assert_equal(docks[1].dock.edge, "right", "snapshot reports the dock edge")
-      harness.assert_equal(
-        hollow.term.pane_by_id(101).dock.scope,
-        "global",
-        "get_pane reports dock"
-      )
+      assert.equals(1, #docks, "docks lists the docked pane")
+      assert.equals(101, docks[1].id, "docks returns pane snapshots")
+      assert.equals("right", docks[1].dock.edge, "snapshot reports the dock edge")
+      assert.equals("global", hollow.term.pane_by_id(101).dock.scope, "get_pane reports dock")
       hollow.term.undock_pane(101)
-      harness.assert_equal(recorded.undock_pane, 101, "undock targets the pane")
-      harness.assert_equal(#hollow.term.docks(), 0, "undocked panes leave the dock list")
-      harness.assert_equal(hollow.term.pane_by_id(101).dock, nil, "undocked panes have no dock")
+      assert.equals(101, recorded.undock_pane, "undock targets the pane")
+      assert.equals(0, #hollow.term.docks(), "undocked panes leave the dock list")
+      assert.equals(nil, hollow.term.pane_by_id(101).dock, "undocked panes have no dock")
     end)
 
     it("forwards scope and ratio and rejects bad arguments", function()
       hollow.term.dock_pane(101, { edge = "top", scope = "workspace", ratio = 0.4 })
-      harness.assert_equal(recorded.dock_pane.scope, "workspace", "scope is forwarded")
-      harness.assert_equal(recorded.dock_pane.ratio, 0.4, "ratio is forwarded")
+      assert.equals("workspace", recorded.dock_pane.scope, "scope is forwarded")
+      assert.equals(0.4, recorded.dock_pane.ratio, "ratio is forwarded")
       hollow.term.undock_pane(101)
-      harness.assert_true(not pcall(hollow.term.dock_pane, 101))
-      harness.assert_true(not pcall(hollow.term.dock_pane, 101, { edge = "diagonal" }))
-      harness.assert_true(not pcall(hollow.term.dock_pane, 101, { edge = "left", scope = "tab" }))
-      harness.assert_true(not pcall(hollow.term.dock_pane, 101, { edge = "left", ratio = 1 }))
-      harness.assert_true(not pcall(hollow.term.dock_pane, "101", { edge = "left" }))
-      harness.assert_true(not pcall(hollow.term.undock_pane, -1))
+      assert.is_true(not pcall(hollow.term.dock_pane, 101))
+      assert.is_true(not pcall(hollow.term.dock_pane, 101, { edge = "diagonal" }))
+      assert.is_true(not pcall(hollow.term.dock_pane, 101, { edge = "left", scope = "tab" }))
+      assert.is_true(not pcall(hollow.term.dock_pane, 101, { edge = "left", ratio = 1 }))
+      assert.is_true(not pcall(hollow.term.dock_pane, "101", { edge = "left" }))
+      assert.is_true(not pcall(hollow.term.undock_pane, -1))
     end)
 
     it("split_pane forwards dock with an edge", function()
       hollow.term.split_pane({ edge = "bottom", dock = "workspace", command = "htop" })
-      harness.assert_equal(recorded.split_pane.dock, "workspace", "dock should be forwarded")
-      harness.assert_true(not pcall(hollow.term.split_pane, { dock = "global" }))
-      harness.assert_true(not pcall(hollow.term.split_pane, { edge = "left", dock = "tab" }))
+      assert.equals("workspace", recorded.split_pane.dock, "dock should be forwarded")
+      assert.is_true(not pcall(hollow.term.split_pane, { dock = "global" }))
+      assert.is_true(not pcall(hollow.term.split_pane, { edge = "left", dock = "tab" }))
     end)
 
     it("split_pane forwards a global scratch dock and tags the created pane", function()
       hollow.term.split_pane({ edge = "bottom", dock = "global", ratio = 0.25, tag = "scratch" })
-      harness.assert_equal(recorded.split_pane.edge, "bottom", "edge should be forwarded")
-      harness.assert_equal(recorded.split_pane.dock, "global", "scope should be forwarded")
-      harness.assert_equal(recorded.split_pane.ratio, 0.25, "ratio should be forwarded")
+      assert.equals("bottom", recorded.split_pane.edge, "edge should be forwarded")
+      assert.equals("global", recorded.split_pane.dock, "scope should be forwarded")
+      assert.equals(0.25, recorded.split_pane.ratio, "ratio should be forwarded")
       assert.same({ "scratch" }, hollow.term.get_pane_tags(hollow.term.current_pane().id))
     end)
   end)
@@ -381,41 +365,41 @@ describe("term test suite", function()
         end,
       }
       hollow.term.attach_session("session-123", opts)
-      harness.assert_true(requests[1] ~= opts)
-      harness.assert_equal(opts.session_id, "ignored")
-      harness.assert_equal(requests[1].session_id, "session-123")
-      harness.assert_equal(requests[1].domain, "guest")
-      harness.assert_equal(requests[1].name, "restored")
-      harness.assert_equal(requests[1].trace_intent, "restore")
-      harness.assert_equal(result, nil)
+      assert.is_true(requests[1] ~= opts)
+      assert.equals("ignored", opts.session_id)
+      assert.equals("session-123", requests[1].session_id)
+      assert.equals("guest", requests[1].domain)
+      assert.equals("restored", requests[1].name)
+      assert.equals("restore", requests[1].trace_intent)
+      assert.equals(nil, result)
       local completion = { success = true, workspace_index = 2 }
       requests[1].on_complete(completion)
-      harness.assert_equal(result, completion)
+      assert.equals(completion, result)
       requests[1].on_complete({ success = false })
-      harness.assert_equal(result.success, false)
+      assert.equals(false, result.success)
     end)
 
     it("accepts omitted options and the maximum id length", function()
       hollow.term.attach_session(string.rep("s", 128))
-      harness.assert_equal(requests[1].session_id, string.rep("s", 128))
-      harness.assert_equal(requests[1].domain, nil)
-      harness.assert_equal(requests[1].on_complete, nil)
+      assert.equals(string.rep("s", 128), requests[1].session_id)
+      assert.equals(nil, requests[1].domain)
+      assert.equals(nil, requests[1].on_complete)
     end)
 
     it("rejects invalid diagnostic intent without dispatching", function()
-      harness.assert_equal(
-        pcall(hollow.term.attach_session, "session-123", { trace_intent = "reclaim" }),
-        false
+      assert.equals(
+        false,
+        (pcall(hollow.term.attach_session, "session-123", { trace_intent = "reclaim" }))
       )
-      harness.assert_equal(#requests, 0)
+      assert.equals(0, #requests)
     end)
 
     it("rejects invalid ids before native dispatch", function()
       for _, id in ipairs({ false, 1, {}, "", "bad\0id", string.rep("s", 129) }) do
-        harness.assert_equal(pcall(hollow.term.attach_session, id), false)
+        assert.equals(false, (pcall(hollow.term.attach_session, id)))
       end
-      harness.assert_equal(pcall(hollow.term.attach_session), false)
-      harness.assert_equal(#requests, 0)
+      assert.equals(false, (pcall(hollow.term.attach_session)))
+      assert.equals(0, #requests)
     end)
 
     it("rejects invalid options before native dispatch", function()
@@ -427,9 +411,9 @@ describe("term test suite", function()
         { name = 1 },
         { on_complete = true },
       }) do
-        harness.assert_equal(pcall(hollow.term.attach_session, "session-123", opts), false)
+        assert.equals(false, (pcall(hollow.term.attach_session, "session-123", opts)))
       end
-      harness.assert_equal(#requests, 0)
+      assert.equals(0, #requests)
     end)
   end)
 
@@ -458,18 +442,18 @@ describe("term test suite", function()
           result = value
         end,
       })
-      harness.assert_true(queued)
-      harness.assert_equal(requests[1].fields.kind, "session_list")
-      harness.assert_equal(requests[1].fields.domain, "guest")
+      assert.is_true(queued)
+      assert.equals("session_list", requests[1].fields.kind)
+      assert.equals("guest", requests[1].fields.domain)
       requests[1].callback({
         success = true,
         status = "ok",
         payload = { domain = "guest", sessions = { { id = "s1", open = false } } },
       })
-      harness.assert_true(result.success)
-      harness.assert_equal(result.domain, "guest")
-      harness.assert_equal(result.sessions[1].id, "s1")
-      harness.assert_equal(result.status, nil)
+      assert.is_true(result.success)
+      assert.equals("guest", result.domain)
+      assert.equals("s1", result.sessions[1].id)
+      assert.equals(nil, result.status)
     end)
 
     it("reports failure outcomes and admission errors", function()
@@ -479,41 +463,41 @@ describe("term test suite", function()
           result = value
         end,
       })
-      harness.assert_equal(requests[1].fields.kind, "session_kill")
-      harness.assert_equal(requests[1].fields.session, "s1")
-      harness.assert_equal(requests[1].fields.domain, nil)
+      assert.equals("session_kill", requests[1].fields.kind)
+      assert.equals("s1", requests[1].fields.session)
+      assert.equals(nil, requests[1].fields.domain)
       requests[1].callback({
         success = false,
         status = "session_query_failed",
         error = "Disconnected",
         payload = { outcome = "uncertain", error = "Disconnected", session = "s1" },
       })
-      harness.assert_equal(result.success, false)
-      harness.assert_equal(result.outcome, "uncertain")
-      harness.assert_equal(result.status, "session_query_failed")
+      assert.equals(false, result.success)
+      assert.equals("uncertain", result.outcome)
+      assert.equals("session_query_failed", result.status)
       requests[1].callback({ success = false, status = "invalid_domain", error = "UnknownDomain" })
-      harness.assert_equal(result.error, "UnknownDomain")
-      harness.assert_equal(result.outcome, nil)
+      assert.equals("UnknownDomain", result.error)
+      assert.equals(nil, result.outcome)
       hollow.term.kill_session(string.rep("s", 128))
       requests[2].callback({ success = true, payload = {} })
     end)
 
     it("rejects invalid arguments before native dispatch", function()
-      harness.assert_equal(pcall(hollow.term.list_sessions), false)
+      assert.equals(false, (pcall(hollow.term.list_sessions)))
       for _, opts in ipairs({
         {},
         { on_complete = true },
         { on_complete = function() end, domain = "" },
       }) do
-        harness.assert_equal(pcall(hollow.term.list_sessions, opts), false)
+        assert.equals(false, (pcall(hollow.term.list_sessions, opts)))
       end
       for _, id in ipairs({ false, "", "bad\0id", string.rep("s", 129) }) do
-        harness.assert_equal(pcall(hollow.term.kill_session, id), false)
+        assert.equals(false, (pcall(hollow.term.kill_session, id)))
       end
       for _, opts in ipairs({ 1, { domain = 1 }, { on_complete = 1 } }) do
-        harness.assert_equal(pcall(hollow.term.kill_session, "s1", opts), false)
+        assert.equals(false, (pcall(hollow.term.kill_session, "s1", opts)))
       end
-      harness.assert_equal(#requests, 0)
+      assert.equals(0, #requests)
     end)
   end)
 
@@ -527,7 +511,7 @@ describe("term test suite", function()
           split_result = result
         end,
       })
-      harness.assert_true(
+      assert.is_true(
         split_result ~= nil and split_result.success == true,
         "split_pane on_complete should receive a success result"
       )
@@ -540,13 +524,13 @@ describe("term test suite", function()
         command = "lazygit",
         command_mode = "spawn",
       })
-      harness.assert_equal(recorded.split_pane.edge, "right", "edge should be forwarded")
-      harness.assert_true(not pcall(hollow.term.split_pane, { edge = "right", floating = true }))
-      harness.assert_true(not pcall(hollow.term.split_pane, { edge = "diagonal" }))
+      assert.equals("right", recorded.split_pane.edge, "edge should be forwarded")
+      assert.is_true(not pcall(hollow.term.split_pane, { edge = "right", floating = true }))
+      assert.is_true(not pcall(hollow.term.split_pane, { edge = "diagonal" }))
     end)
 
     it("reports the created pane id", function()
-      harness.assert_true(
+      assert.is_true(
         type(split_result.pane_id) == "number",
         "split_pane on_complete should receive the created pane id"
       )
@@ -560,7 +544,7 @@ describe("term test suite", function()
           seen = hollow.term.get_pane_tags(result.pane_id)
         end,
       })
-      harness.assert_equal(recorded.split_pane.tags, nil, "tags are not forwarded to the host")
+      assert.equals(nil, recorded.split_pane.tags, "tags are not forwarded to the host")
       assert.same({ "build", "logs" }, seen)
 
       local single
@@ -570,10 +554,10 @@ describe("term test suite", function()
     end)
 
     it("rejects invalid tag options", function()
-      harness.assert_true(not pcall(hollow.term.split_pane, { tag = "a", tags = { "b" } }))
-      harness.assert_true(not pcall(hollow.term.split_pane, { tags = "a" }))
-      harness.assert_true(not pcall(hollow.term.split_pane, { tags = { "" } }))
-      harness.assert_true(not pcall(hollow.term.split_pane, { tag = 3 }))
+      assert.is_true(not pcall(hollow.term.split_pane, { tag = "a", tags = { "b" } }))
+      assert.is_true(not pcall(hollow.term.split_pane, { tags = "a" }))
+      assert.is_true(not pcall(hollow.term.split_pane, { tags = { "" } }))
+      assert.is_true(not pcall(hollow.term.split_pane, { tag = 3 }))
     end)
   end)
 end)

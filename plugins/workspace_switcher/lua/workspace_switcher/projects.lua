@@ -30,10 +30,6 @@ local function source()
   return require("hollow.bundled.workspace_switcher.workspace_switcher.source")
 end
 
-local function now()
-  return hollow.time.now_ms()
-end
-
 local function changed()
   hollow.events.emit("workspace:items_changed", {})
 end
@@ -126,7 +122,7 @@ function M.load(name)
   local function current()
     return domains[name] == entry and entry.generation == generation
   end
-  entry.status, entry.error, entry.started = "loading", nil, now()
+  entry.status, entry.error, entry.started = "loading", nil, hollow.time.now_ms()
   local timeout = tonumber(source().switcher_state().load_timeout_ms) or 15000
   entry.deadline = entry.started + math.max(1000, math.min(300000, timeout))
   changed()
@@ -273,7 +269,7 @@ end
 function M.tick()
   reconcile()
   for _, entry in pairs(domains) do
-    if entry.status == "loading" and now() >= entry.deadline then
+    if entry.status == "loading" and hollow.time.now_ms() >= entry.deadline then
       entry.generation = entry.generation + 1
       entry.status, entry.error = "failed", "Project discovery timed out"
       cleanup(entry)
@@ -320,7 +316,10 @@ function M.status_items()
       if entry.status ~= "ready" or #entry.items == 0 then
         local detail = entry.error or "Configured SSH project sources"
         if entry.status == "loading" then
-          detail = string.format("Discovering… %ds", math.floor((now() - entry.started) / 1000))
+          detail = string.format(
+            "Discovering… %ds",
+            math.floor((hollow.time.now_ms() - entry.started) / 1000)
+          )
         end
         items[#items + 1] = {
           id = "project-load:" .. name,

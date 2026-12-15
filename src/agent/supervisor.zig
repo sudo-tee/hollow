@@ -152,11 +152,7 @@ fn signalChildren(fd: c_int, signal: c_int, skip: c.pid_t) void {
     }
 }
 
-fn nowMs() u64 {
-    var time: std.os.linux.timespec = undefined;
-    _ = std.os.linux.clock_gettime(.MONOTONIC, &time);
-    return @as(u64, @intCast(time.sec)) * 1000 + @as(u64, @intCast(time.nsec)) / 1000000;
-}
+const nowMs = @import("util.zig").monotonicMsUnsigned;
 
 fn fail(fd: c_int, errno_value: c_int) noreturn {
     _ = c.write(fd, &errno_value, @sizeOf(c_int));

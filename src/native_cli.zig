@@ -586,7 +586,7 @@ const Runner = struct {
             var domain: ?[]const u8 = null;
             var cmd: ?[]const u8 = null;
             var name: ?[]const u8 = null;
-            try self.parseWorkspaceNewFlags(rest, &cwd, &domain, &cmd, &name);
+            try self.parseNewFlags(rest, &cwd, &domain, &cmd, &name);
             return try self.printEvent(.{ .data = .{ .workspace_new = .{ .cwd = cwd, .domain = domain, .cmd = cmd, .name = name } } });
         }
         if (std.mem.eql(u8, sub, "close")) {
@@ -629,7 +629,7 @@ const Runner = struct {
             var cmd: ?[]const u8 = null;
             var domain: ?[]const u8 = null;
             var cwd: ?[]const u8 = null;
-            try self.parseTabNewFlags(rest, &cmd, &domain, &cwd);
+            try self.parseNewFlags(rest, &cwd, &domain, &cmd, null);
             return try self.printEvent(.{ .data = .{ .tab_new = .{ .cmd = cmd, .domain = domain, .cwd = cwd } } });
         }
         if (std.mem.eql(u8, sub, "close")) {
@@ -1390,58 +1390,31 @@ const Runner = struct {
         }
     }
 
-    fn parseWorkspaceNewFlags(self: *Runner, args: []const []const u8, cwd: *?[]const u8, domain: *?[]const u8, cmd: *?[]const u8, name: *?[]const u8) !void {
-        var i: usize = 0;
-        while (i < args.len) : (i += 1) {
-            const arg = args[i];
-            if (std.mem.eql(u8, arg, "--cwd")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing cwd value", "invalid_args", 2);
-                cwd.* = args[i];
-                continue;
-            }
-            if (std.mem.eql(u8, arg, "--domain")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing domain value", "invalid_args", 2);
-                domain.* = args[i];
-                continue;
-            }
-            if (std.mem.eql(u8, arg, "--cmd")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing cmd value", "invalid_args", 2);
-                cmd.* = args[i];
-                continue;
-            }
-            if (std.mem.eql(u8, arg, "--name")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing name value", "invalid_args", 2);
-                name.* = args[i];
-                continue;
-            }
-            return self.failFmt("unexpected argument: {s}", .{arg}, "invalid_args", 2);
-        }
+    fn takeOptionValue(self: *Runner, args: []const []const u8, i: *usize, missing: []const u8) CliAbort![]const u8 {
+        i.* += 1;
+        if (i.* >= args.len) return self.fail(missing, "invalid_args", 2);
+        return args[i.*];
     }
 
-    fn parseTabNewFlags(self: *Runner, args: []const []const u8, cmd: *?[]const u8, domain: *?[]const u8, cwd: *?[]const u8) !void {
+    fn parseLaunchOption(self: *Runner, args: []const []const u8, i: *usize, cwd: *?[]const u8, domain: *?[]const u8, cmd: ?*?[]const u8) CliAbort!bool {
+        const arg = args[i.*];
+        if (std.mem.eql(u8, arg, "--cwd")) {
+            cwd.* = try self.takeOptionValue(args, i, "missing cwd value");
+        } else if (std.mem.eql(u8, arg, "--domain")) {
+            domain.* = try self.takeOptionValue(args, i, "missing domain value");
+        } else if (cmd != null and std.mem.eql(u8, arg, "--cmd")) {
+            cmd.?.* = try self.takeOptionValue(args, i, "missing cmd value");
+        } else return false;
+        return true;
+    }
+
+    fn parseNewFlags(self: *Runner, args: []const []const u8, cwd: *?[]const u8, domain: *?[]const u8, cmd: *?[]const u8, name: ?*?[]const u8) !void {
         var i: usize = 0;
         while (i < args.len) : (i += 1) {
             const arg = args[i];
-            if (std.mem.eql(u8, arg, "--cmd")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing cmd value", "invalid_args", 2);
-                cmd.* = args[i];
-                continue;
-            }
-            if (std.mem.eql(u8, arg, "--cwd")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing cwd value", "invalid_args", 2);
-                cwd.* = args[i];
-                continue;
-            }
-            if (std.mem.eql(u8, arg, "--domain")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing domain value", "invalid_args", 2);
-                domain.* = args[i];
+            if (try self.parseLaunchOption(args, &i, cwd, domain, cmd)) continue;
+            if (name != null and std.mem.eql(u8, arg, "--name")) {
+                name.?.* = try self.takeOptionValue(args, &i, "missing name value");
                 continue;
             }
             return self.failFmt("unexpected argument: {s}", .{arg}, "invalid_args", 2);
@@ -1452,28 +1425,9 @@ const Runner = struct {
         var i: usize = 0;
         while (i < args.len) : (i += 1) {
             const arg = args[i];
-            if (std.mem.eql(u8, arg, "--cmd")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing cmd value", "invalid_args", 2);
-                cmd.* = args[i];
-                continue;
-            }
-            if (std.mem.eql(u8, arg, "--cwd")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing cwd value", "invalid_args", 2);
-                cwd.* = args[i];
-                continue;
-            }
-            if (std.mem.eql(u8, arg, "--domain")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing domain value", "invalid_args", 2);
-                domain.* = args[i];
-                continue;
-            }
+            if (try self.parseLaunchOption(args, &i, cwd, domain, cmd)) continue;
             if (std.mem.eql(u8, arg, "--ratio")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing ratio value", "invalid_args", 2);
-                ratio.* = try parseFloatArg(args[i], "ratio");
+                ratio.* = try parseFloatArg(try self.takeOptionValue(args, &i, "missing ratio value"), "ratio");
                 continue;
             }
             return self.failFmt("unexpected argument: {s}", .{arg}, "invalid_args", 2);
@@ -1484,40 +1438,21 @@ const Runner = struct {
         var i: usize = 0;
         while (i < args.len) : (i += 1) {
             const arg = args[i];
-            if (std.mem.eql(u8, arg, "--cwd")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing cwd value", "invalid_args", 2);
-                cwd.* = args[i];
-                continue;
-            }
-            if (std.mem.eql(u8, arg, "--domain")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing domain value", "invalid_args", 2);
-                domain.* = args[i];
-                continue;
-            }
+            if (try self.parseLaunchOption(args, &i, cwd, domain, null)) continue;
             if (std.mem.eql(u8, arg, "--x")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing x value", "invalid_args", 2);
-                x.* = try parseFloatArg(args[i], "x");
+                x.* = try parseFloatArg(try self.takeOptionValue(args, &i, "missing x value"), "x");
                 continue;
             }
             if (std.mem.eql(u8, arg, "--y")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing y value", "invalid_args", 2);
-                y.* = try parseFloatArg(args[i], "y");
+                y.* = try parseFloatArg(try self.takeOptionValue(args, &i, "missing y value"), "y");
                 continue;
             }
             if (std.mem.eql(u8, arg, "--width")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing width value", "invalid_args", 2);
-                width.* = try parseFloatArg(args[i], "width");
+                width.* = try parseFloatArg(try self.takeOptionValue(args, &i, "missing width value"), "width");
                 continue;
             }
             if (std.mem.eql(u8, arg, "--height")) {
-                i += 1;
-                if (i >= args.len) return self.fail("missing height value", "invalid_args", 2);
-                height.* = try parseFloatArg(args[i], "height");
+                height.* = try parseFloatArg(try self.takeOptionValue(args, &i, "missing height value"), "height");
                 continue;
             }
             return self.failFmt("unexpected argument: {s}", .{arg}, "invalid_args", 2);
@@ -1920,25 +1855,7 @@ fn jsonObjectString(object: std.json.ObjectMap, key: []const u8) ?[]const u8 {
     };
 }
 
-fn appendJsonString(allocator: std.mem.Allocator, list: *std.ArrayListUnmanaged(u8), value: []const u8) !void {
-    try list.append(allocator, '"');
-    for (value) |ch| {
-        switch (ch) {
-            '\\' => try list.appendSlice(allocator, "\\\\"),
-            '"' => try list.appendSlice(allocator, "\\\""),
-            '\n' => try list.appendSlice(allocator, "\\n"),
-            '\r' => try list.appendSlice(allocator, "\\r"),
-            '\t' => try list.appendSlice(allocator, "\\t"),
-            0...8, 11, 12, 14...31 => {
-                var buf: [6]u8 = undefined;
-                _ = try std.fmt.bufPrint(&buf, "\\u{X:0>4}", .{ch});
-                try list.appendSlice(allocator, &buf);
-            },
-            else => try list.append(allocator, ch),
-        }
-    }
-    try list.append(allocator, '"');
-}
+const appendJsonString = @import("json_util.zig").appendJsonString;
 
 fn writeJsonValue(value: std.json.Value, pretty: bool, stderr: bool) !void {
     var out: std.Io.Writer.Allocating = .init(std.heap.page_allocator);

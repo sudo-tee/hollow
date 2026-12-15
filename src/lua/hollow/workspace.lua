@@ -7,6 +7,7 @@ local host_api = assert(rawget(_G, "host_api"), "global host_api bridge is missi
 local async = require("hollow.async")
 local json = require("hollow.json")
 local util = require("hollow.util")
+local trim_string = util.trim
 
 M.discovery = require("hollow.workspace.discovery")
 M.prompts = require("hollow.ui.workspace.prompts")
@@ -66,13 +67,6 @@ function M.persist_domains()
     return a.name < b.name
   end)
   return out
-end
-
-local function trim_string(value)
-  if type(value) ~= "string" then
-    return ""
-  end
-  return value:match("^%s*(.-)%s*$") or ""
 end
 
 local function normalize_base_dir(base_dir)

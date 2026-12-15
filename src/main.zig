@@ -130,21 +130,29 @@ fn openLogFile() ?std.Io.File {
     return std.Io.Dir.createFileAbsolute(io.get(), log_path, .{ .read = true, .truncate = false }) catch null;
 }
 
+const LogFileGuard = struct {
+    file: std.Io.File,
+    needs_lock: bool,
+    lock: LogLock,
+
+    fn acquire(file: std.Io.File) LogFileGuard {
+        const needs_lock = g_log_recursion_depth == 0;
+        g_log_recursion_depth += 1;
+        if (needs_lock) g_log_mutex.lockUncancelable(io.get());
+        return .{ .file = file, .needs_lock = needs_lock, .lock = if (needs_lock) lockLogFile(file) else .none };
+    }
+
+    fn release(self: LogFileGuard) void {
+        unlockLogFile(self.file, self.lock);
+        g_log_recursion_depth -= 1;
+        if (self.needs_lock) g_log_mutex.unlock(io.get());
+    }
+};
+
 fn writeLogLine(prefix: []const u8, text: []const u8) void {
     if (g_log_file) |f| {
-        const needs_lock = g_log_recursion_depth == 0;
-        if (needs_lock) {
-            g_log_recursion_depth = 1;
-            g_log_mutex.lockUncancelable(io.get());
-        } else {
-            g_log_recursion_depth += 1;
-        }
-        defer {
-            g_log_recursion_depth -= 1;
-            if (needs_lock) g_log_mutex.unlock(io.get());
-        }
-        const log_lock = if (needs_lock) lockLogFile(f) else .none;
-        defer unlockLogFile(f, log_lock);
+        const guard = LogFileGuard.acquire(f);
+        defer guard.release();
         var buf: [1024]u8 = undefined;
         var w = f.writer(io.get(), &buf);
         if (!seekLogWriterToEnd(f, &w)) return;
@@ -157,19 +165,8 @@ fn writeLogLine(prefix: []const u8, text: []const u8) void {
 
 fn writeCurrentStackToLog(start_addr: ?usize) void {
     if (g_log_file) |f| {
-        const needs_lock = g_log_recursion_depth == 0;
-        if (needs_lock) {
-            g_log_recursion_depth = 1;
-            g_log_mutex.lockUncancelable(io.get());
-        } else {
-            g_log_recursion_depth += 1;
-        }
-        defer {
-            g_log_recursion_depth -= 1;
-            if (needs_lock) g_log_mutex.unlock(io.get());
-        }
-        const log_lock = if (needs_lock) lockLogFile(f) else .none;
-        defer unlockLogFile(f, log_lock);
+        const guard = LogFileGuard.acquire(f);
+        defer guard.release();
         var buf: [2048]u8 = undefined;
         var w = f.writer(io.get(), &buf);
         if (!seekLogWriterToEnd(f, &w)) return;
@@ -204,19 +201,8 @@ fn fileLogFn(
 // I/O out of each per-format-string instantiation of fileLogFn.
 noinline fn appendLogBytes(bytes: []const u8) void {
     if (g_log_file) |f| {
-        const needs_lock = g_log_recursion_depth == 0;
-        if (needs_lock) {
-            g_log_recursion_depth = 1;
-            g_log_mutex.lockUncancelable(io.get());
-        } else {
-            g_log_recursion_depth += 1;
-        }
-        defer {
-            g_log_recursion_depth -= 1;
-            if (needs_lock) g_log_mutex.unlock(io.get());
-        }
-        const log_lock = if (needs_lock) lockLogFile(f) else .none;
-        defer unlockLogFile(f, log_lock);
+        const guard = LogFileGuard.acquire(f);
+        defer guard.release();
         var file_buf: [1024]u8 = undefined;
         var file_writer = f.writer(io.get(), &file_buf);
         if (!seekLogWriterToEnd(f, &file_writer)) return;
@@ -230,19 +216,8 @@ pub fn panic(msg: []const u8, trace: ?*std.builtin.StackTrace, ra: ?usize) noret
     writeLogLine("panic", msg);
     if (trace) |t| {
         if (g_log_file) |f| {
-            const needs_lock = g_log_recursion_depth == 0;
-            if (needs_lock) {
-                g_log_recursion_depth = 1;
-                g_log_mutex.lockUncancelable(io.get());
-            } else {
-                g_log_recursion_depth += 1;
-            }
-            defer {
-                g_log_recursion_depth -= 1;
-                if (needs_lock) g_log_mutex.unlock(io.get());
-            }
-            const log_lock = if (needs_lock) lockLogFile(f) else .none;
-            defer unlockLogFile(f, log_lock);
+            const guard = LogFileGuard.acquire(f);
+            defer guard.release();
             var buf: [2048]u8 = undefined;
             var w = f.writer(io.get(), &buf);
             if (!seekLogWriterToEnd(f, &w)) std.process.abort();
@@ -582,25 +557,7 @@ fn printAvailableFontsJson(allocator: std.mem.Allocator, families: []const font_
     try writeConsoleText(list.items);
 }
 
-fn appendJsonString(allocator: std.mem.Allocator, list: *std.ArrayListUnmanaged(u8), value: []const u8) !void {
-    try list.append(allocator, '"');
-    for (value) |ch| {
-        switch (ch) {
-            '\\' => try list.appendSlice(allocator, "\\\\"),
-            '"' => try list.appendSlice(allocator, "\\\""),
-            '\n' => try list.appendSlice(allocator, "\\n"),
-            '\r' => try list.appendSlice(allocator, "\\r"),
-            '\t' => try list.appendSlice(allocator, "\\t"),
-            0...8, 11, 12, 14...31 => {
-                var buf: [6]u8 = undefined;
-                _ = try std.fmt.bufPrint(&buf, "\\u{X:0>4}", .{ch});
-                try list.appendSlice(allocator, &buf);
-            },
-            else => try list.append(allocator, ch),
-        }
-    }
-    try list.append(allocator, '"');
-}
+const appendJsonString = @import("json_util.zig").appendJsonString;
 
 fn fontFamilyMatchesQuery(family: font_config.FontFamilyInfo, query: ?[]const u8) bool {
     const q = query orelse return true;
@@ -663,6 +620,7 @@ fn windowsStdHandle(stream_id: win32.DWORD) ?std.Io.File {
 }
 
 test {
+    _ = @import("json_util.zig");
     _ = @import("app/session_controller.zig");
     _ = @import("app/session_open.zig");
     _ = @import("app/session_query.zig");
@@ -675,6 +633,7 @@ test {
     _ = @import("app/command_dispatcher.zig");
     _ = @import("app/action_queue.zig");
     _ = @import("app/hyperlinks.zig");
+    _ = @import("render/app_profile.zig");
     _ = @import("render/sokol_runtime.zig");
     _ = @import("render/layout_drag.zig");
     _ = @import("mux/pane_drop.zig");

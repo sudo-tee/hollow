@@ -24,7 +24,13 @@ describe("embedded Lua module registry", function()
     preload("core", "src/lua/core.lua")
     local loaders = package.loaders
     package.loaders = { loaders[1] } -- package.preload only, like packaged startup
-    local ok, result = pcall(harness.boot)
+    local ok, result = pcall(function()
+      local env = harness.boot()
+      local span = env.hollow.ui.span
+      assert.is_true(require("hollow.ui.inline"))
+      assert.equals(span, env.hollow.ui.span)
+      return env
+    end)
     package.loaders = loaders
     for name, original in pairs(previous) do
       package.preload[name] = original.value

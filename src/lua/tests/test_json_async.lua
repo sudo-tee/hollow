@@ -1,30 +1,29 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;src/lua/?.lua;" .. package.path
 local harness = require("tests.harness")
 
 describe("json and async test suite", function()
   local env
   local hollow
 
-  setup(function()
+  before_each(function()
     env = harness.boot()
     hollow = env.hollow
   end)
 
   describe("module exposure", function()
     it("exposes json.encode", function()
-      harness.assert_true(type(hollow.json.encode) == "function", "json.encode should be exposed")
+      assert.is_true(type(hollow.json.encode) == "function", "json.encode should be exposed")
     end)
 
     it("exposes json.decode", function()
-      harness.assert_true(type(hollow.json.decode) == "function", "json.decode should be exposed")
+      assert.is_true(type(hollow.json.decode) == "function", "json.decode should be exposed")
     end)
 
     it("exposes async.run", function()
-      harness.assert_true(type(hollow.async.run) == "function", "async.run should be exposed")
+      assert.is_true(type(hollow.async.run) == "function", "async.run should be exposed")
     end)
 
     it("exposes async.await", function()
-      harness.assert_true(type(hollow.async.await) == "function", "async.await should be exposed")
+      assert.is_true(type(hollow.async.await) == "function", "async.await should be exposed")
     end)
   end)
 
@@ -36,11 +35,7 @@ describe("json and async test suite", function()
           resolve("ok")
         end)
       end)
-      harness.assert_equal(
-        async_value,
-        "ok",
-        "async.await should resume coroutines with resolved values"
-      )
+      assert.equals("ok", async_value, "async.await should resume coroutines with resolved values")
     end)
 
     it("invokes chained promise handlers", function()
@@ -52,7 +47,7 @@ describe("json and async test suite", function()
         promise_value = value
         return value
       end)
-      harness.assert_equal(promise_value, 42, "async.promise should invoke chained handlers")
+      assert.equals(42, promise_value, "async.promise should invoke chained handlers")
     end)
   end)
 end)

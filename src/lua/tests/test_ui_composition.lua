@@ -1,11 +1,10 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;src/lua/?.lua;" .. package.path
 local harness = require("tests.harness")
 
 describe("UI composition test suite", function()
   local env
   local hollow
 
-  setup(function()
+  before_each(function()
     env = harness.boot()
     hollow = env.hollow
   end)
@@ -16,31 +15,20 @@ describe("UI composition test suite", function()
         id = "sample-row",
       })
       local sample_column = hollow.ui.column({ sample_row, hollow.ui.divider("#112233") })
-      harness.assert_equal(sample_row._type, "row", "ui.row should create an explicit row node")
-      harness.assert_equal(
-        sample_row.children[1].text,
-        "hello",
-        "ui.row should normalize inline strings"
-      )
-      harness.assert_equal(
-        sample_row.hoverable,
-        true,
-        "rows with ids should be hoverable by default"
-      )
-      harness.assert_equal(
-        sample_column._type,
+      assert.equals("row", sample_row._type, "ui.row should create an explicit row node")
+      assert.equals("hello", sample_row.children[1].text, "ui.row should normalize inline strings")
+      assert.equals(true, sample_row.hoverable, "rows with ids should be hoverable by default")
+      assert.equals(
         "column",
+        sample_column._type,
         "ui.column should create an explicit column node"
       )
-      harness.assert_equal(#sample_column.children, 2, "ui.column should retain its rows")
+      assert.equals(2, #sample_column.children, "ui.column should retain its rows")
     end)
 
     it("does not expose ambiguous tag and rows facades", function()
-      harness.assert_true(hollow.ui.tags == nil, "the ambiguous tag facade should not be exposed")
-      harness.assert_true(
-        hollow.ui.rows == nil,
-        "anonymous row-list inference should not be exposed"
-      )
+      assert.is_true(hollow.ui.tags == nil, "the ambiguous tag facade should not be exposed")
+      assert.is_true(hollow.ui.rows == nil, "anonymous row-list inference should not be exposed")
     end)
   end)
 
@@ -73,23 +61,23 @@ describe("UI composition test suite", function()
           return hollow.ui.row({ "second" })
         end,
       })
-      harness.assert_equal(second, nil, "blocked modal should return nil")
-      harness.assert_equal(hollow.ui.overlay.depth(), 1, "only one modal should remain")
-      harness.assert_equal(unmounts, 0, "active modal should not unmount")
+      assert.equals(nil, second, "blocked modal should return nil")
+      assert.equals(1, hollow.ui.overlay.depth(), "only one modal should remain")
+      assert.equals(0, unmounts, "active modal should not unmount")
       hollow.ui.dispatch_overlay_key("x", 0)
-      harness.assert_equal(old_key_calls, 1, "active modal should still receive keys")
+      assert.equals(1, old_key_calls, "active modal should still receive keys")
       first.close()
-      harness.assert_equal(unmounts, 1, "active modal should unmount once when closed")
+      assert.equals(1, unmounts, "active modal should unmount once when closed")
       local next_modal = hollow.ui.modal({
         render = function()
           return hollow.ui.row({ "next" })
         end,
       })
-      harness.assert_true(next_modal ~= nil, "new modal should open after previous closes")
+      assert.is_true(next_modal ~= nil, "new modal should open after previous closes")
       first.close()
-      harness.assert_equal(hollow.ui.overlay.depth(), 1, "stale close must not close new modal")
+      assert.equals(1, hollow.ui.overlay.depth(), "stale close must not close new modal")
       next_modal.close()
-      harness.assert_equal(hollow.ui.overlay.depth(), 0, "new modal should close normally")
+      assert.equals(0, hollow.ui.overlay.depth(), "new modal should close normally")
     end)
 
     it("preserves unfinished input when another picker is requested", function()
@@ -103,10 +91,10 @@ describe("UI composition test suite", function()
       })
       hollow.ui.dispatch_overlay_key("x", 0)
       hollow.ui.workspace.open_switcher()
-      harness.assert_equal(hollow.ui.overlay.depth(), 1, "switcher must not replace input")
+      assert.equals(1, hollow.ui.overlay.depth(), "switcher must not replace input")
       hollow.ui.dispatch_overlay_key("enter", 0)
-      harness.assert_equal(value, "draftx", "original input and callback must survive")
-      harness.assert_equal(hollow.ui.overlay.depth(), 0, "ignored switcher must not open later")
+      assert.equals("draftx", value, "original input and callback must survive")
+      assert.equals(0, hollow.ui.overlay.depth(), "ignored switcher must not open later")
     end)
 
     it("preserves questions without firing callbacks for ignored dialogs", function()
@@ -129,9 +117,9 @@ describe("UI composition test suite", function()
       })
       hollow.ui.workspace.open_switcher()
       hollow.ui.dispatch_overlay_key("enter", 0)
-      harness.assert_equal(answer, true, "original question should receive the answer")
-      harness.assert_equal(ignored_callbacks, 0, "ignored dialogs should not fire callbacks")
-      harness.assert_equal(hollow.ui.overlay.depth(), 0, "no ignored dialogs should remain")
+      assert.equals(true, answer, "original question should receive the answer")
+      assert.equals(0, ignored_callbacks, "ignored dialogs should not fire callbacks")
+      assert.equals(0, hollow.ui.overlay.depth(), "no ignored dialogs should remain")
     end)
 
     it("preserves notifications and direct overlays with separate layout contexts", function()
@@ -153,14 +141,14 @@ describe("UI composition test suite", function()
         end,
       })
       local overlays = hollow.ui._overlay_state()
-      harness.assert_equal(#overlays, 3, "blocked modal should preserve other overlay kinds")
-      harness.assert_equal(overlays[1].stack_context, "overlay", "direct overlay context")
-      harness.assert_equal(overlays[2].stack_context, "notification", "notification context")
-      harness.assert_equal(overlays[3].stack_context, "modal", "modal context")
+      assert.equals(3, #overlays, "blocked modal should preserve other overlay kinds")
+      assert.equals("overlay", overlays[1].stack_context, "direct overlay context")
+      assert.equals("notification", overlays[2].stack_context, "notification context")
+      assert.equals("modal", overlays[3].stack_context, "modal context")
       hollow.ui.notify.clear()
-      harness.assert_equal(hollow.ui.overlay.depth(), 2, "clearing notifications must keep modal")
+      assert.equals(2, hollow.ui.overlay.depth(), "clearing notifications must keep modal")
       active.close()
-      harness.assert_equal(hollow.ui.overlay.depth(), 1, "closing modal must keep direct overlay")
+      assert.equals(1, hollow.ui.overlay.depth(), "closing modal must keep direct overlay")
     end)
   end)
 
@@ -176,11 +164,11 @@ describe("UI composition test suite", function()
           escape_called = true
         end,
       })
-      harness.assert_true(k("enter", "") == true, "ui.keys should dispatch enter")
-      harness.assert_true(enter_called, "enter handler should fire")
-      harness.assert_true(k("escape", "") == true, "ui.keys should dispatch escape")
-      harness.assert_true(escape_called, "escape handler should fire")
-      harness.assert_true(k("unknown", "") == false, "ui.keys should not dispatch unknown keys")
+      assert.is_true(k("enter", "") == true, "ui.keys should dispatch enter")
+      assert.is_true(enter_called, "enter handler should fire")
+      assert.is_true(k("escape", "") == true, "ui.keys should dispatch escape")
+      assert.is_true(escape_called, "escape handler should fire")
+      assert.is_true(k("unknown", "") == false, "ui.keys should not dispatch unknown keys")
     end)
 
     it("dispatches nav keys from list_nav", function()
@@ -191,18 +179,12 @@ describe("UI composition test suite", function()
           enter_called = true
         end,
       })
-      harness.assert_true(k2("tab", "") == true, "ui.keys should dispatch tab from nav")
-      harness.assert_true(
-        k2("arrow_right", "") == true,
-        "ui.keys should dispatch arrow_right from nav"
-      )
-      harness.assert_true(
-        k2("arrow_left", "") == true,
-        "ui.keys should dispatch arrow_left from nav"
-      )
-      harness.assert_true(k2("shift_tab", "") == true, "ui.keys should dispatch shift_tab from nav")
-      harness.assert_true(k2("enter", "") == true, "ui.keys should dispatch enter from second arg")
-      harness.assert_true(k2("unknown", "") == false, "ui.keys should not dispatch unknown")
+      assert.is_true(k2("tab", "") == true, "ui.keys should dispatch tab from nav")
+      assert.is_true(k2("arrow_right", "") == true, "ui.keys should dispatch arrow_right from nav")
+      assert.is_true(k2("arrow_left", "") == true, "ui.keys should dispatch arrow_left from nav")
+      assert.is_true(k2("shift_tab", "") == true, "ui.keys should dispatch shift_tab from nav")
+      assert.is_true(k2("enter", "") == true, "ui.keys should dispatch enter from second arg")
+      assert.is_true(k2("unknown", "") == false, "ui.keys should not dispatch unknown")
     end)
 
     it("dispatches text_input keys and printable input", function()
@@ -217,29 +199,29 @@ describe("UI composition test suite", function()
           ti_escape = true
         end,
       })
-      harness.assert_true(
+      assert.is_true(
         k3("arrow_left", "") == true,
         "ui.keys should dispatch arrow_left from text_input"
       )
-      harness.assert_true(
+      assert.is_true(
         k3("arrow_right", "") == true,
         "ui.keys should dispatch arrow_right from text_input"
       )
-      harness.assert_true(
+      assert.is_true(
         k3("backspace", "") == true,
         "ui.keys should dispatch backspace from text_input"
       )
-      harness.assert_true(
+      assert.is_true(
         k3("enter", "") == true,
         "ui.keys should dispatch enter from second arg (with text_input)"
       )
-      harness.assert_true(ti_enter, "enter handler should fire with text_input")
-      harness.assert_true(
+      assert.is_true(ti_enter, "enter handler should fire with text_input")
+      assert.is_true(
         k3("escape", "") == true,
         "ui.keys should dispatch escape from second arg (with text_input)"
       )
-      harness.assert_true(ti_escape, "escape handler should fire with text_input")
-      harness.assert_true(k3("x", "") == true, "ui.keys should dispatch printable via _else")
+      assert.is_true(ti_escape, "escape handler should fire with text_input")
+      assert.is_true(k3("x", "") == true, "ui.keys should dispatch printable via _else")
     end)
   end)
 end)

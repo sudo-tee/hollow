@@ -369,70 +369,8 @@ pub fn writeResultJson(allocator: std.mem.Allocator, response: Response) ![]u8 {
     return try allocator.dupe(u8, out.written());
 }
 
-pub fn cloneJsonValue(allocator: std.mem.Allocator, value: std.json.Value) !std.json.Value {
-    switch (value) {
-        .null => return .null,
-        .bool => |v| return .{ .bool = v },
-        .integer => |v| return .{ .integer = v },
-        .float => |v| return .{ .float = v },
-        .number_string => |v| return .{ .number_string = try allocator.dupe(u8, v) },
-        .string => |v| return .{ .string = try allocator.dupe(u8, v) },
-        .array => |arr| {
-            var out = std.json.Array.init(allocator);
-            errdefer {
-                for (out.items) |item| deinitJsonValue(allocator, item);
-                out.deinit();
-            }
-            for (arr.items) |item| {
-                const value_copy = try cloneJsonValue(allocator, item);
-                errdefer deinitJsonValue(allocator, value_copy);
-                try out.append(value_copy);
-            }
-            return .{ .array = out };
-        },
-        .object => |obj| {
-            var out: std.json.ObjectMap = .empty;
-            errdefer {
-                var it = out.iterator();
-                while (it.next()) |entry| {
-                    allocator.free(entry.key_ptr.*);
-                    deinitJsonValue(allocator, entry.value_ptr.*);
-                }
-                out.deinit(allocator);
-            }
-            var it = obj.iterator();
-            while (it.next()) |entry| {
-                const key = try allocator.dupe(u8, entry.key_ptr.*);
-                errdefer allocator.free(key);
-                const value_copy = try cloneJsonValue(allocator, entry.value_ptr.*);
-                errdefer deinitJsonValue(allocator, value_copy);
-                try out.put(allocator, key, value_copy);
-            }
-            return .{ .object = out };
-        },
-    }
-}
-
-pub fn deinitJsonValue(allocator: std.mem.Allocator, value: std.json.Value) void {
-    switch (value) {
-        .number_string => |v| allocator.free(v),
-        .string => |v| allocator.free(v),
-        .array => |arr| {
-            for (arr.items) |item| deinitJsonValue(allocator, item);
-            arr.deinit();
-        },
-        .object => |obj| {
-            var owned = obj;
-            var it = owned.iterator();
-            while (it.next()) |entry| {
-                allocator.free(entry.key_ptr.*);
-                deinitJsonValue(allocator, entry.value_ptr.*);
-            }
-            owned.deinit(allocator);
-        },
-        else => {},
-    }
-}
+pub const cloneJsonValue = @import("json_util.zig").cloneJsonValue;
+pub const deinitJsonValue = @import("json_util.zig").deinitJsonValue;
 
 pub fn parseKind(text: []const u8) !Kind {
     return std.meta.stringToEnum(Kind, text) orelse error.UnknownCommandKind;

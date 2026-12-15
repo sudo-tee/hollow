@@ -1,4 +1,3 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;src/lua/?.lua;" .. package.path
 local harness = require("tests.harness")
 
 describe("events test suite", function()
@@ -7,7 +6,7 @@ describe("events test suite", function()
   local recorded
   local state
 
-  setup(function()
+  before_each(function()
     env = harness.boot()
     hollow = env.hollow
     recorded = env.recorded
@@ -24,7 +23,7 @@ describe("events test suite", function()
       end)
       hollow.events.emit("custom:event", { value = 42 })
       hollow.events.emit("custom:event", { value = 99 })
-      harness.assert_equal(event_payload.value, 42, "once listeners should fire exactly once")
+      assert.equals(42, event_payload.value, "once listeners should fire exactly once")
     end)
   end)
 
@@ -40,10 +39,10 @@ describe("events test suite", function()
           received = event
         end)
         hollow._emit_builtin_event("workspace:closed", payload)
-        harness.assert_equal(received.name, payload.name)
-        harness.assert_equal(received.session_id, payload.session_id)
-        harness.assert_equal(received.session_host, payload.session_host)
-        harness.assert_equal(received.session_ended, payload.session_ended)
+        assert.equals(payload.name, received.name)
+        assert.equals(payload.session_id, received.session_id)
+        assert.equals(payload.session_host, received.session_host)
+        assert.equals(payload.session_ended, received.session_ended)
       end
     end)
 
@@ -60,7 +59,7 @@ describe("events test suite", function()
         local built_in_error = pcall(function()
           hollow.events.emit(name, {})
         end)
-        harness.assert_true(not built_in_error, name .. " should not be emitted from Lua")
+        assert.is_true(not built_in_error, name .. " should not be emitted from Lua")
       end
     end)
 
@@ -76,19 +75,15 @@ describe("events test suite", function()
         y = 24,
         text = 'C:\\tmp\\one.txt "C:\\tmp\\two files.txt"',
       })
-      harness.assert_equal(
-        file_drop_event.pane.id,
-        101,
-        "file-drop event should expose pane snapshot"
-      )
-      harness.assert_equal(
-        file_drop_event.paths[2],
+      assert.equals(101, file_drop_event.pane.id, "file-drop event should expose pane snapshot")
+      assert.equals(
         "C:\\tmp\\two files.txt",
+        file_drop_event.paths[2],
         "file-drop event should expose original paths"
       )
-      harness.assert_equal(
-        file_drop_event.text,
+      assert.equals(
         'C:\\tmp\\one.txt "C:\\tmp\\two files.txt"',
+        file_drop_event.text,
         "file-drop event should expose default text"
       )
     end)
@@ -109,8 +104,8 @@ describe("events test suite", function()
         x = 1,
         y = 2,
       })
-      harness.assert_true(result == false, "file-drop handler should return consume decision")
-      harness.assert_equal(received.pane.id, 101, "file-drop handler should expose pane snapshot")
+      assert.is_true(result == false, "file-drop handler should return consume decision")
+      assert.equals(101, received.pane.id, "file-drop handler should expose pane snapshot")
       hollow.on_file_drop(nil)
     end)
 
@@ -126,9 +121,9 @@ describe("events test suite", function()
         x = 1,
         y = 2,
       })
-      harness.assert_equal(
-        result,
+      assert.equals(
         "/mnt/project/one.txt",
+        result,
         "file-drop handler should return replacement text"
       )
       hollow.on_file_drop(nil)
@@ -144,17 +139,17 @@ describe("events test suite", function()
         title_event = payload
       end)
       hollow.term.set_title("editor", 201)
-      harness.assert_equal(
-        title_event.old_title,
+      assert.equals(
         "shell",
+        title_event.old_title,
         "title_changed should expose the previous title"
       )
-      harness.assert_equal(
-        title_event.new_title,
+      assert.equals(
         "editor",
+        title_event.new_title,
         "title_changed should expose the updated title"
       )
-      harness.assert_equal(title_event.pane.id, 101, "title_changed should adapt pane snapshots")
+      assert.equals(101, title_event.pane.id, "title_changed should adapt pane snapshots")
     end)
   end)
 
@@ -169,32 +164,32 @@ describe("events test suite", function()
       state.get().ui.topbar_cache_dirty = false
       state.get().ui.bottombar_cache_dirty = false
       hollow.term.set_pane_foreground_process(101, "zig build")
-      harness.assert_equal(
-        process_event.old_process,
+      assert.equals(
         "nvim",
+        process_event.old_process,
         "foreground_process_changed should expose the previous process"
       )
-      harness.assert_equal(
-        process_event.new_process,
+      assert.equals(
         "zig build",
+        process_event.new_process,
         "foreground_process_changed should expose the updated process"
       )
-      harness.assert_equal(
-        process_event.pane.id,
+      assert.equals(
         101,
+        process_event.pane.id,
         "foreground_process_changed should adapt pane snapshots"
       )
     end)
 
     it("invalidates bar caches", function()
-      harness.assert_equal(
-        state.get().ui.topbar_cache_dirty,
+      assert.equals(
         true,
+        state.get().ui.topbar_cache_dirty,
         "foreground_process_changed should invalidate the topbar cache"
       )
-      harness.assert_equal(
-        state.get().ui.bottombar_cache_dirty,
+      assert.equals(
         true,
+        state.get().ui.bottombar_cache_dirty,
         "foreground_process_changed should invalidate the bottombar cache"
       )
     end)
@@ -210,23 +205,19 @@ describe("events test suite", function()
       state.get().ui.topbar_cache_dirty = false
       state.get().ui.bottombar_cache_dirty = false
       hollow._emit_builtin_event("term:bell", { pane_id = 101 })
-      harness.assert_true(bell_event ~= nil, "term:bell should fire when emitted by the host")
-      harness.assert_equal(
-        bell_event.pane.id,
-        101,
-        "term:bell payload should expose a pane snapshot"
-      )
+      assert.is_true(bell_event ~= nil, "term:bell should fire when emitted by the host")
+      assert.equals(101, bell_event.pane.id, "term:bell payload should expose a pane snapshot")
     end)
 
     it("invalidates bar caches", function()
-      harness.assert_equal(
-        state.get().ui.topbar_cache_dirty,
+      assert.equals(
         true,
+        state.get().ui.topbar_cache_dirty,
         "term:bell should invalidate the topbar cache"
       )
-      harness.assert_equal(
-        state.get().ui.bottombar_cache_dirty,
+      assert.equals(
         true,
+        state.get().ui.bottombar_cache_dirty,
         "term:bell should invalidate the bottombar cache"
       )
     end)
@@ -246,16 +237,12 @@ describe("events test suite", function()
         id = "build",
         ttl_ms = 1200,
       })
-      harness.assert_equal(event.pane.id, 101, "notification event should expose pane snapshot")
-      harness.assert_equal(event.title, "Build", "notification event should preserve title")
-      harness.assert_equal(event.message, "Tests passed", "notification event should preserve body")
-      harness.assert_equal(
-        event.level,
-        "success",
-        "notification event should preserve urgency level"
-      )
-      harness.assert_equal(event.id, "build", "notification event should preserve protocol ID")
-      harness.assert_equal(event.ttl_ms, 1200, "notification event should preserve lifetime")
+      assert.equals(101, event.pane.id, "notification event should expose pane snapshot")
+      assert.equals("Build", event.title, "notification event should preserve title")
+      assert.equals("Tests passed", event.message, "notification event should preserve body")
+      assert.equals("success", event.level, "notification event should preserve urgency level")
+      assert.equals("build", event.id, "notification event should preserve protocol ID")
+      assert.equals(1200, event.ttl_ms, "notification event should preserve lifetime")
     end)
   end)
 end)

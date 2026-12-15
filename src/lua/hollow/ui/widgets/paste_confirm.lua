@@ -3,8 +3,7 @@
 local hollow = _G.hollow
 local ui = hollow.ui
 local host = require("hollow.state").get().host_api
-local props = require("hollow.ui.components.props")
-local shared = require("hollow.ui.shared")
+local confirmation = require("hollow.ui.widgets.terminal_confirmation")
 local M = {}
 local active, request
 
@@ -45,61 +44,25 @@ function M.open(req)
     request = req
     return active
   end
-  local handle, answered
-  local nav = ui.list_nav(2)
   request = req
-  local function answer(allow)
-    answered = true
-    local ok = answer_request(request, allow)
-    handle.close()
-    if allow and not ok then
-      ui.notify.error("Paste failed: the pane changed or lost focus.")
-    end
-  end
-  handle = ui.modal({
+  local handle = confirmation.open({
     title = "Paste anyway?",
-    theme = shared.widget_theme("confirm"),
-    width = 60,
-    backdrop = true,
-    render = function(theme, _, ctx)
-      return ui.components.dialog({
-        title = "Paste anyway?",
-        body = describe(request),
-        actions = {
-          {
-            id = "paste_confirm:cancel",
-            text = "Cancel",
-            kind = "primary",
-            on_click = function()
-              answer(false)
-            end,
-          },
-          {
-            id = "paste_confirm:allow",
-            text = "Paste anyway",
-            kind = "destructive",
-            on_click = function()
-              answer(true)
-            end,
-          },
-        },
-        selected = nav.index,
-        action_padding = { x = props.cell_w(ctx), y = math.floor(props.cell_h(ctx) * 0.2) },
-        theme = theme,
-      })
+    body = function()
+      return describe(request)
     end,
-    keys = ui.keys(nav, {
-      enter = function()
-        answer(nav.index == 2)
-      end,
-      escape = function()
-        handle.close()
-      end,
-      _else = function()
-        return true
-      end,
-    }),
-    on_unmount = function()
+    deny_id = "paste_confirm:cancel",
+    deny_text = "Cancel",
+    allow_id = "paste_confirm:allow",
+    allow_text = "Paste anyway",
+    answer = function(allow)
+      return answer_request(request, allow)
+    end,
+    after_answer = function(allow, ok)
+      if allow and not ok then
+        ui.notify.error("Paste failed: the pane changed or lost focus.")
+      end
+    end,
+    on_unmount = function(answered)
       local req = request
       active, request = nil, nil
       if not answered then

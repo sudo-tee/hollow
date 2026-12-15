@@ -10,7 +10,6 @@ const vt = @import("session_vt.zig");
 const identity = @import("session_identity_windows.zig");
 const keepalive = @import("session_keepalive_windows.zig");
 
-extern "kernel32" fn GetTickCount64() callconv(.winapi) u64;
 extern "kernel32" fn WaitForSingleObject(windows.HANDLE, windows.DWORD) callconv(.winapi) windows.DWORD;
 extern "kernel32" fn WaitForMultipleObjects(windows.DWORD, [*]const windows.HANDLE, windows.BOOL, windows.DWORD) callconv(.winapi) windows.DWORD;
 extern "kernel32" fn Sleep(windows.DWORD) callconv(.winapi) void;
@@ -595,28 +594,10 @@ fn startOwner(a: std.mem.Allocator, namespace: ?[]const u8, exe_path: []const u8
 }
 
 fn appendArg(a: std.mem.Allocator, out: *std.ArrayList(u8), arg: []const u8) !void {
-    try out.append(a, '"');
-    var slashes: usize = 0;
-    for (arg) |ch| switch (ch) {
-        '\\' => slashes += 1,
-        '"' => {
-            try out.appendNTimes(a, '\\', slashes * 2 + 1);
-            try out.append(a, '"');
-            slashes = 0;
-        },
-        else => {
-            try out.appendNTimes(a, '\\', slashes);
-            try out.append(a, ch);
-            slashes = 0;
-        },
-    };
-    try out.appendNTimes(a, '\\', slashes * 2);
-    try out.append(a, '"');
+    return @import("windows_args.zig").appendArg(a, out, arg, .always);
 }
 
-pub fn nowMs() u64 {
-    return GetTickCount64();
-}
+pub const nowMs = @import("util.zig").monotonicMsUnsigned;
 
 test "Windows owner launcher quotes paths and trailing backslashes" {
     const a = std.testing.allocator;

@@ -3,8 +3,7 @@
 local hollow = _G.hollow
 local ui = hollow.ui
 local host = require("hollow.state").get().host_api
-local props = require("hollow.ui.components.props")
-local shared = require("hollow.ui.shared")
+local confirmation = require("hollow.ui.widgets.terminal_confirmation")
 local M = {}
 local active, active_pane, active_generation, last_prompt_ms
 
@@ -31,67 +30,31 @@ function M.open(pane_id, generation)
     deny(pane_id, generation)
     return nil
   end
-  local handle, answered
-  local nav = ui.list_nav(2)
-  local function answer(allow)
-    answered = true
-    local ok = host.clipboard_read_authorize(pane_id, allow, generation)
-    handle.close()
-    if allow then
-      if ok then
-        ui.notify.info("Next clipboard read approved for this pane; retry within 30 seconds.")
-      else
-        ui.notify.error(
-          "Clipboard approval failed: request expired, pane changed, or text exceeds 48 KiB."
-        )
-      end
-    end
-  end
-  handle = ui.modal({
+  local handle = confirmation.open({
     title = "Allow next clipboard read?",
-    theme = shared.widget_theme("confirm"),
-    width = 60,
-    backdrop = true,
-    render = function(theme, _, ctx)
-      return ui.components.dialog({
-        title = "Allow next clipboard read?",
-        body = (generation and "The current request was denied. " or "")
-          .. "Programs in this pane, including remote programs, could read a snapshot of your clipboard once. Approval expires in 30 seconds. Retry in the application after approving.",
-        actions = {
-          {
-            id = "clipboard:deny",
-            text = "Deny",
-            kind = "primary",
-            on_click = function()
-              answer(false)
-            end,
-          },
-          {
-            id = "clipboard:allow",
-            text = "Allow once",
-            kind = "destructive",
-            on_click = function()
-              answer(true)
-            end,
-          },
-        },
-        selected = nav.index,
-        action_padding = { x = props.cell_w(ctx), y = math.floor(props.cell_h(ctx) * 0.2) },
-        theme = theme,
-      })
+    body = function()
+      return (generation and "The current request was denied. " or "")
+        .. "Programs in this pane, including remote programs, could read a snapshot of your clipboard once. Approval expires in 30 seconds. Retry in the application after approving."
     end,
-    keys = ui.keys(nav, {
-      enter = function()
-        answer(nav.index == 2)
-      end,
-      escape = function()
-        handle.close()
-      end,
-      _else = function()
-        return true
-      end,
-    }),
-    on_unmount = function()
+    deny_id = "clipboard:deny",
+    deny_text = "Deny",
+    allow_id = "clipboard:allow",
+    allow_text = "Allow once",
+    answer = function(allow)
+      return host.clipboard_read_authorize(pane_id, allow, generation)
+    end,
+    after_answer = function(allow, ok)
+      if allow then
+        if ok then
+          ui.notify.info("Next clipboard read approved for this pane; retry within 30 seconds.")
+        else
+          ui.notify.error(
+            "Clipboard approval failed: request expired, pane changed, or text exceeds 48 KiB."
+          )
+        end
+      end
+    end,
+    on_unmount = function(answered)
       active, active_pane, active_generation = nil, nil, nil
       if not answered then
         deny(pane_id, generation)

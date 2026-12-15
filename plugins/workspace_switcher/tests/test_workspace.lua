@@ -1,4 +1,3 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;src/lua/?.lua;" .. package.path
 local clay = require("tests.clay_helpers")
 local harness = require("tests.harness")
 
@@ -9,7 +8,7 @@ describe("UI workspace test suite", function()
   local on_key
   local workspace_actions
 
-  setup(function()
+  before_each(function()
     env = harness.boot_workspace_switcher()
     hollow = env.hollow
     recorded = env.recorded
@@ -17,73 +16,74 @@ describe("UI workspace test suite", function()
     workspace_actions = harness.workspace_internal("actions")
   end)
 
-  describe("workspace switcher", function()
-    it("configures switcher sources", function()
-      local function resolved(value)
-        return {
-          next = function(_, ok)
-            ok(value)
-          end,
-        }
-      end
-      local host = {
-        id = "workspace-test",
-        generation = "g1",
-        fs = {
-          list = function()
-            return resolved({ entries = { { name = "alpha" }, { name = "_scratch" } }, eof = true })
-          end,
-          stat = function()
-            return resolved({ kind = "directory" })
-          end,
-        },
+  local function configure_sources()
+    local function resolved(value)
+      return {
+        next = function(_, ok)
+          ok(value)
+        end,
       }
-      hollow.ui.workspace.configure({
-        cache_ttl_ms = 0,
-        sources = {
-          {
-            name = "Ubuntu",
-            domain = "main",
-            host = host,
-            roots = {
-              "/home/francis/Projects",
-            },
+    end
+    local host = {
+      id = "workspace-test",
+      generation = "g1",
+      fs = {
+        list = function()
+          return resolved({ entries = { { name = "alpha" }, { name = "_scratch" } }, eof = true })
+        end,
+        stat = function()
+          return resolved({ kind = "directory" })
+        end,
+      },
+    }
+    hollow.ui.workspace.configure({
+      cache_ttl_ms = 0,
+      sources = {
+        {
+          name = "Ubuntu",
+          domain = "main",
+          host = host,
+          roots = {
+            "/home/francis/Projects",
           },
         },
-        filter_item = function(item)
-          local basename = hollow.util.basename(item.cwd)
-          return basename and basename:sub(1, 1) ~= "_"
-        end,
-      })
-    end)
+      },
+      filter_item = function(item)
+        local basename = hollow.util.basename(item.cwd)
+        return basename and basename:sub(1, 1) ~= "_"
+      end,
+    })
+  end
 
+  describe("workspace switcher", function()
     it("includes open workspaces and agent-scanned roots", function()
+      configure_sources()
       hollow.ui.workspace.items(true)
       env.flush_deferred()
       local workspace_items = hollow.ui.workspace.items()
-      harness.assert_equal(
-        #workspace_items,
+      assert.equals(
         2,
+        #workspace_items,
         "workspace switcher should include open workspaces and agent-scanned roots"
       )
-      harness.assert_equal(
-        workspace_items[1].name,
+      assert.equals(
         "main",
+        workspace_items[1].name,
         "workspace switcher should dedupe an opened workspace against its known root entry"
       )
-      harness.assert_equal(
-        workspace_items[1].cwd,
+      assert.equals(
         "/tmp/project",
+        workspace_items[1].cwd,
         "workspace switcher should preserve the remembered cwd for the opened workspace entry"
       )
-      harness.assert_equal(
-        workspace_items[2].name,
+      assert.equals(
         "alpha",
+        workspace_items[2].name,
         "workspace switcher should keep host directory entries"
       )
-      harness.assert_equal(
-        workspace_items[2].cwd,
+      assert.equals(
         "/home/francis/Projects/alpha",
+        workspace_items[2].cwd,
         "workspace switcher should preserve guest-native cwd for launch"
       )
     end)
@@ -109,13 +109,13 @@ describe("UI workspace test suite", function()
       })
 
       hollow.workspace.bootstrap_project_async = original_bootstrap_project
-      harness.assert_equal(
-        bootstrapped_dir,
+      assert.equals(
         "/home/francis/dots",
+        bootstrapped_dir,
         "opening a known workspace should bootstrap its project cwd"
       )
-      harness.assert_equal(recorded.new_workspace.domain, "unix", "preserve launch domain")
-      harness.assert_equal(bootstrapped_domain, "unix", "preserve bootstrap host domain")
+      assert.equals("unix", recorded.new_workspace.domain, "preserve launch domain")
+      assert.equals("unix", bootstrapped_domain, "preserve bootstrap host domain")
     end)
 
     it("waits for canonical WSL cwd before bootstrapping project layouts", function()
@@ -136,9 +136,9 @@ describe("UI workspace test suite", function()
         source = "local",
         is_open = false,
       })
-      harness.assert_equal(
-        bootstrapped_dir,
+      assert.equals(
         nil,
+        bootstrapped_dir,
         "WSL workspace bootstrap should wait for shell cwd resolution"
       )
 
@@ -148,9 +148,9 @@ describe("UI workspace test suite", function()
         new_cwd = "/home/francis/dots",
       })
       hollow.workspace.bootstrap_project_async = original_bootstrap_project
-      harness.assert_equal(
-        bootstrapped_dir,
+      assert.equals(
         "/home/francis/dots",
+        bootstrapped_dir,
         "WSL workspace bootstrap should use canonical shell cwd"
       )
     end)
@@ -163,14 +163,14 @@ describe("UI workspace test suite", function()
         source = "ssh",
       })
 
-      harness.assert_equal(
-        recorded.new_workspace.cwd,
+      assert.equals(
         "/srv/project",
+        recorded.new_workspace.cwd,
         "SSH workspace opening should pass remote cwd through pane creation"
       )
-      harness.assert_equal(
-        recorded.new_workspace.command,
+      assert.equals(
         nil,
+        recorded.new_workspace.command,
         "SSH workspace opening should not inject cwd as a startup command"
       )
     end)
@@ -202,17 +202,17 @@ describe("UI workspace test suite", function()
         domain = "main",
         is_open = true,
       })
-      harness.assert_equal(input_opts.default, "other", "the selected workspace name is prefilled")
+      assert.equals("other", input_opts.default, "the selected workspace name is prefilled")
       input_opts.on_confirm("renamed")
 
       hollow.term.workspaces = workspaces
       hollow.term.set_workspace_name = set_workspace_name
       hollow.ui.input.open = input_open
 
-      harness.assert_equal(set_name_args.name, "renamed", "the selected workspace is renamed")
-      harness.assert_equal(
-        set_name_args.workspace_id,
+      assert.equals("renamed", set_name_args.name, "the selected workspace is renamed")
+      assert.equals(
         inactive.id,
+        set_name_args.workspace_id,
         "rename targets the selected workspace without switching focus"
       )
     end)
@@ -225,39 +225,42 @@ describe("UI workspace test suite", function()
     it("creates an overlay with semantic rows", function()
       hollow.ui.workspace.open_switcher()
       workspace_overlay = hollow.ui._overlay_state()
-      harness.assert_true(workspace_overlay ~= nil, "workspace switcher should create an overlay")
+      assert.is_true(workspace_overlay ~= nil, "workspace switcher should create an overlay")
       assert.is_true(workspace_overlay[1].clay)
       resolved_select_theme = hollow.ui.resolve_theme("select")
-      harness.assert_equal(
-        clay.find(hollow.ui, ":dialog").bg,
+      assert.equals(
         resolved_select_theme.panel_bg,
+        clay.find(hollow.ui, ":dialog").bg,
         "workspace switcher should use the select panel background"
       )
-      harness.assert_equal(
-        clay.find(hollow.ui, ":dialog").alpha or 255,
+      assert.equals(
         255,
+        clay.find(hollow.ui, ":dialog").alpha or 255,
         "workspace switcher should default overlay chrome alpha to opaque"
       )
-      harness.assert_equal(
-        clay.find(hollow.ui, ":select:item:1").bg,
+      assert.equals(
         resolved_select_theme.selection_bg,
+        clay.find(hollow.ui, ":select:item:1").bg,
         "workspace switcher should use the select selected background for the active row"
       )
-      harness.assert_true(
+      assert.is_true(
         clay.find(hollow.ui, ":select:item:1").list_item == true,
         "workspace switcher entries should expose stable semantic row ids"
       )
     end)
 
     it("filters by the first key", function()
-      harness.assert_true(on_key("a", 0), "workspace switcher should consume first-key filtering")
+      configure_sources()
+      hollow.ui.workspace.open_switcher()
+      env.flush_deferred()
+      assert.is_true(on_key("a", 0), "workspace switcher should consume first-key filtering")
       workspace_overlay = hollow.ui._overlay_state()
-      harness.assert_true(
+      assert.is_true(
         workspace_overlay ~= nil,
         "workspace switcher should remain open while filtering"
       )
       local filtered_workspace_text = clay.text(hollow.ui)
-      harness.assert_true(
+      assert.is_true(
         filtered_workspace_text:find("alpha", 1, true) ~= nil,
         "workspace switcher should match alpha on the first key"
       )
@@ -268,10 +271,10 @@ describe("UI workspace test suite", function()
       hollow.ui.workspace.open_switcher()
       hollow.ui.workspace.open_switcher()
       hollow.ui.workspace.open_switcher()
-      harness.assert_equal(hollow.ui.overlay.depth(), 1, "repeated switchers must not stack")
-      harness.assert_equal(hollow.ui._overlay_state()[1].stack_context, "modal", "switcher context")
-      harness.assert_true(on_key("escape", 0), "escape should close the current switcher")
-      harness.assert_equal(hollow.ui.overlay.depth(), 0, "escape must not reveal an older switcher")
+      assert.equals(1, hollow.ui.overlay.depth(), "repeated switchers must not stack")
+      assert.equals("modal", hollow.ui._overlay_state()[1].stack_context, "switcher context")
+      assert.is_true(on_key("escape", 0), "escape should close the current switcher")
+      assert.equals(0, hollow.ui.overlay.depth(), "escape must not reveal an older switcher")
     end)
 
     it("keeps the filtered switcher open after closing a workspace", function()
@@ -295,25 +298,25 @@ describe("UI workspace test suite", function()
     it("searches by basename", function()
       hollow.ui.workspace.open_switcher()
       workspace_overlay = hollow.ui._overlay_state()
-      harness.assert_true(
+      assert.is_true(
         workspace_overlay ~= nil,
         "workspace switcher should reopen for basename search test"
       )
-      harness.assert_true(
+      assert.is_true(
         on_key("h", 0),
         "workspace switcher should consume first key for basename search"
       )
-      harness.assert_true(
+      assert.is_true(
         on_key("o", 0),
         "workspace switcher should consume second key for basename search"
       )
       workspace_overlay = hollow.ui._overlay_state()
-      harness.assert_true(
+      assert.is_true(
         workspace_overlay ~= nil,
         "workspace switcher should remain open during basename search"
       )
       local basename_search_text = clay.text(hollow.ui)
-      harness.assert_true(
+      assert.is_true(
         basename_search_text:find("alpha", 1, true) == nil,
         "workspace switcher search should not match every /home path entry"
       )
@@ -483,23 +486,12 @@ describe("Workspace switcher bell attention", function()
 
   it("prioritizes attention from any pane in any tab", function()
     local items = hollow.ui.workspace.items()
-    harness.assert_equal(
-      items[1].name,
-      "zulu",
-      "bell workspace should sort before quiet workspaces"
-    )
-    harness.assert_true(
-      items[1].has_bell,
-      "bell state should include inactive tabs and split panes"
-    )
-    harness.assert_equal(items[2].name, "alpha", "quiet inactive workspace should retain its order")
-    harness.assert_equal(items[3].name, "main", "quiet active workspace should retain its order")
-    harness.assert_equal(
-      items[4].name,
-      "known",
-      "known workspaces should remain after open workspaces"
-    )
-    harness.assert_equal(items[4].has_bell, false, "closed known workspaces should have no bell")
+    assert.equals("zulu", items[1].name, "bell workspace should sort before quiet workspaces")
+    assert.is_true(items[1].has_bell, "bell state should include inactive tabs and split panes")
+    assert.equals("alpha", items[2].name, "quiet inactive workspace should retain its order")
+    assert.equals("main", items[3].name, "quiet active workspace should retain its order")
+    assert.equals("known", items[4].name, "known workspaces should remain after open workspaces")
+    assert.equals(false, items[4].has_bell, "closed known workspaces should have no bell")
   end)
 
   it(
@@ -507,31 +499,23 @@ describe("Workspace switcher bell attention", function()
     function()
       tree[1].tabs[1].panes[1].has_bell = true
       local items = hollow.ui.workspace.items()
-      harness.assert_equal(items[1].name, "zulu", "inactive bell workspace should remain first")
-      harness.assert_equal(
-        items[2].name,
-        "main",
-        "active bell workspace should precede quiet workspaces"
-      )
-      harness.assert_equal(items[3].name, "alpha", "quiet workspace should follow bell workspaces")
+      assert.equals("zulu", items[1].name, "inactive bell workspace should remain first")
+      assert.equals("main", items[2].name, "active bell workspace should precede quiet workspaces")
+      assert.equals("alpha", items[3].name, "quiet workspace should follow bell workspaces")
 
       tree[1].tabs[1].panes[1].has_bell = false
       tree[3].tabs[2].panes[2].has_bell = false
       items = hollow.ui.workspace.items()
-      harness.assert_equal(
-        items[1].name,
-        "alpha",
-        "clearing bells should restore existing ordering"
-      )
-      harness.assert_equal(items[2].name, "zulu", "cleared workspace should use normal ordering")
-      harness.assert_equal(
-        items[2].has_bell,
+      assert.equals("alpha", items[1].name, "clearing bells should restore existing ordering")
+      assert.equals("zulu", items[2].name, "cleared workspace should use normal ordering")
+      assert.equals(
         false,
+        items[2].has_bell,
         "bell state should not be cached with discovered items"
       )
-      harness.assert_equal(
-        items[3].name,
+      assert.equals(
         "main",
+        items[3].name,
         "quiet active workspace should remain last among open workspaces"
       )
     end
@@ -546,12 +530,12 @@ describe("Workspace switcher bell attention", function()
     for _, segment in ipairs(clay.nodes(hollow.ui)) do
       if (segment.text or ""):find("󰂚", 1, true) then
         saw_bell = true
-        harness.assert_equal(segment.fg, warn, "bell icon should use notification warning color")
-        harness.assert_true(segment.bold, "bell icon should be bold")
+        assert.equals(warn, segment.fg, "bell icon should use notification warning color")
+        assert.is_true(segment.bold, "bell icon should be bold")
       end
     end
-    harness.assert_true(saw_bell, "default workspace formatter should show bell icon")
-    harness.assert_true(
+    assert.is_true(saw_bell, "default workspace formatter should show bell icon")
+    assert.is_true(
       row_text:find("zulu", 1, true) ~= nil,
       "first selectable row should be bell workspace"
     )

@@ -12,7 +12,8 @@ if jit_mode == "off" then
   jit.off()
 end
 
-local ui = require("tests.harness").boot().hollow.ui
+local harness = require("tests.harness")
+local ui = (picker == "workspace" and harness.boot_workspace_switcher() or harness.boot()).hollow.ui
 local entries, workspaces = {}, {}
 for i = 1, 100 do
   entries[i] = { name = "command_" .. i, desc = "Command " .. i, category = "general", chords = {} }
@@ -20,7 +21,7 @@ for i = 1, 100 do
     { name = "workspace " .. i, cwd = "/srv/project/" .. i, domain = "remote", workspace_id = i }
 end
 if picker == "workspace" then
-  require("hollow.ui.workspace.source").items = function()
+  harness.workspace_internal("source").items = function()
     return workspaces
   end
 end

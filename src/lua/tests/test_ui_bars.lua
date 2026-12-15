@@ -1,4 +1,3 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;src/lua/?.lua;" .. package.path
 local harness = require("tests.harness")
 
 describe("UI bars test suite", function()
@@ -9,7 +8,7 @@ describe("UI bars test suite", function()
   local host_api
   local on_key
 
-  setup(function()
+  before_each(function()
     env = harness.boot_workspace_switcher({ activity_center = true })
     hollow = env.hollow
     recorded = env.recorded
@@ -36,23 +35,23 @@ describe("UI bars test suite", function()
         },
       })
       configured_topbar = hollow.ui._topbar_state()
-      harness.assert_true(
+      assert.is_true(
         configured_topbar ~= nil,
         "topbar.configure should provide a default topbar widget"
       )
-      harness.assert_equal(
-        configured_topbar.items[1].kind,
+      assert.equals(
         "segment",
+        configured_topbar.items[1].kind,
         "configured topbar should serialize workspace content"
       )
-      harness.assert_equal(
-        configured_topbar.items[2].kind,
+      assert.equals(
         "segment",
+        configured_topbar.items[2].kind,
         "configured topbar should serialize separators"
       )
-      harness.assert_equal(
-        configured_topbar.items[3].kind,
+      assert.equals(
         "tabs",
+        configured_topbar.items[3].kind,
         "configured topbar should serialize tabs content"
       )
     end)
@@ -74,48 +73,40 @@ describe("UI bars test suite", function()
       })
 
       local topbar = hollow.ui._topbar_state()
-      harness.assert_equal(
-        topbar.items[1].id,
+      assert.equals(
         "new-tab-button",
+        topbar.items[1].id,
         "configured topbar should include new-tab button"
       )
-      harness.assert_equal(
-        topbar.items[1].text,
-        "+",
-        "new-tab button should show plus when not shifted"
-      )
-      harness.assert_equal(
-        topbar.items[1].style.padding.left,
+      assert.equals("+", topbar.items[1].text, "new-tab button should show plus when not shifted")
+      assert.equals(5, topbar.items[1].style.padding.left, "plus should use symmetric left padding")
+      assert.equals(
         5,
-        "plus should use symmetric left padding"
-      )
-      harness.assert_equal(
         topbar.items[1].style.padding.right,
-        5,
         "plus should use symmetric right padding"
       )
 
       hollow._emit_builtin_event("topbar:hover", { id = "new-tab-button", shifted = true })
-      harness.assert_equal(
-        hollow.ui._topbar_state().items[1].text,
+      assert.equals(
         "",
+        hollow.ui._topbar_state().items[1].text,
         "hovered new-tab button should show down arrow when shifted"
       )
-      harness.assert_equal(
-        hollow.ui._topbar_state().items[1].style.padding.left,
+      assert.equals(
         5,
+        hollow.ui._topbar_state().items[1].style.padding.left,
         "shifted icon should keep the same left padding"
       )
-      harness.assert_equal(
-        hollow.ui._topbar_state().items[1].style.padding.right,
+      assert.equals(
         5,
+        hollow.ui._topbar_state().items[1].style.padding.right,
         "shifted icon should keep the same right padding"
       )
 
       hollow._emit_builtin_event("topbar:hover", { id = "new-tab-button", shifted = false })
-      harness.assert_equal(
-        hollow.ui._topbar_state().items[1].text,
+      assert.equals(
         "+",
+        hollow.ui._topbar_state().items[1].text,
         "new-tab button should return to plus when Shift is released"
       )
 
@@ -127,15 +118,15 @@ describe("UI bars test suite", function()
       assert.equals("New tab", hollow.ui._topbar_tooltip().text)
 
       hollow._emit_builtin_event("topbar:click", { id = "new-tab-button", shifted = false })
-      harness.assert_equal(recorded.new_tab_calls, 1, "plain new-tab click should create a tab")
-      harness.assert_true(recorded.new_tab.insert_at_end, "topbar new-tab click should append tab")
+      assert.equals(1, recorded.new_tab_calls, "plain new-tab click should create a tab")
+      assert.is_true(recorded.new_tab.insert_at_end, "topbar new-tab click should append tab")
 
       hollow._emit_builtin_event("topbar:click", {
         id = "new-tab-button",
         shifted = true,
         bounds = { x = 100, y = 0, width = 20, height = 20 },
       })
-      harness.assert_true(
+      assert.is_true(
         hollow.ui.overlay.depth() > 0,
         "shifted new-tab click should open a flat domain menu"
       )
@@ -417,15 +408,15 @@ describe("UI bars test suite", function()
   end)
 
   describe("tabs max_width", function()
-    local topbar_with_max_width
-
-    it("preserves short tab labels under max_width", function()
+    before_each(function()
+      hollow.config.set({ top_bar_mode = "always" })
       hollow.ui.topbar.configure({
         separator = false,
         cwd = false,
         key_legend = false,
         time = false,
         workspace = false,
+        new_tab = false,
         tabs = {
           fit = "content",
           max_width = 20,
@@ -437,20 +428,27 @@ describe("UI bars test suite", function()
           end,
         },
       })
-      topbar_with_max_width = hollow.ui._topbar_state()
-      harness.assert_equal(
-        topbar_with_max_width.items[1].kind,
-        "tabs",
-        "tabs-only topbar should serialize a tabs item"
-      )
-      harness.assert_equal(
-        topbar_with_max_width.items[1].max_width,
+    end)
+
+    local function tabs_item()
+      for _, item in ipairs(hollow.ui._topbar_state().items) do
+        if item.kind == "tabs" then
+          return item
+        end
+      end
+      error("topbar should serialize a tabs item")
+    end
+
+    it("preserves short tab labels under max_width", function()
+      local items = tabs_item()
+      assert.equals(
         20,
+        items.max_width,
         "tabs max_width should be preserved in serialized topbar state"
       )
-      harness.assert_equal(
-        topbar_with_max_width.items[1].tabs[1].text,
+      assert.equals(
         "prefix shell",
+        items.tabs[1].text,
         "short tab labels should remain unchanged under max_width"
       )
     end)
@@ -459,15 +457,15 @@ describe("UI bars test suite", function()
     -- serialized state keeps full text, styles and the clickable suffix.
     it("leaves long tab labels for native fitting", function()
       _G.host_api.set_tab_title_by_id(201, "this is a very looooong name that should be shorter")
-      topbar_with_max_width = hollow.ui._topbar_state()
-      local tab = topbar_with_max_width.items[1].tabs[1]
-      harness.assert_equal(
-        tab.text,
+      local items = tabs_item()
+      local tab = items.tabs[1]
+      assert.equals(
         "prefix this is a very looooong name that should be shorter",
+        tab.text,
         "serialized tab text should stay complete"
       )
-      harness.assert_equal(tab.segments[1].text, "prefix ", "segments should stay split")
-      harness.assert_equal(20, topbar_with_max_width.items[1].max_width, "cap stays native")
+      assert.equals("prefix ", tab.segments[1].text, "segments should stay split")
+      assert.equals(20, items.max_width, "cap stays native")
     end)
   end)
 
@@ -478,11 +476,11 @@ describe("UI bars test suite", function()
           return {}
         end,
       }))
-      harness.assert_true(
+      assert.is_true(
         hollow.ui._topbar_state() == nil,
         "topbar should auto-hide when no widgets render"
       )
-      harness.assert_true(
+      assert.is_true(
         hollow.ui._topbar_layout() == nil,
         "topbar layout should auto-hide when no widgets render"
       )
@@ -507,17 +505,17 @@ describe("UI bars test suite", function()
       })
       hollow.config.set({ theme = "hollow" })
       local topbar_before_theme_change = hollow.ui._topbar_state()
-      harness.assert_equal(
-        topbar_before_theme_change.items[1].style.bg,
+      assert.equals(
         hollow.config.get("resolved_theme").ui.top_bar.background,
+        topbar_before_theme_change.items[1].style.bg,
         "workspace segment should use the current resolved topbar background"
       )
 
       hollow.config.set({ theme = "nord" })
       local topbar_after_theme_change = hollow.ui._topbar_state()
-      harness.assert_equal(
-        topbar_after_theme_change.items[1].style.bg,
+      assert.equals(
         hollow.config.get("resolved_theme").ui.top_bar.background,
+        topbar_after_theme_change.items[1].style.bg,
         "theme changes should invalidate cached topbar workspace styles"
       )
 
@@ -529,9 +527,9 @@ describe("UI bars test suite", function()
         end,
       }))
       local mounted_topbar = hollow.ui._topbar_state()
-      harness.assert_equal(
-        mounted_topbar.items[1].text,
+      assert.equals(
         "mounted",
+        mounted_topbar.items[1].text,
         "mounted topbar should override configured defaults"
       )
       hollow.ui.topbar.unmount()
@@ -540,11 +538,11 @@ describe("UI bars test suite", function()
 
   describe("bottombar auto-hide", function()
     it("hides when no special widgets render", function()
-      harness.assert_true(
+      assert.is_true(
         hollow.ui._bottombar_state() == nil,
         "bottombar should auto-hide when no special widgets render"
       )
-      harness.assert_true(
+      assert.is_true(
         hollow.ui._bottombar_layout() == nil,
         "bottombar layout should auto-hide when inactive"
       )
@@ -557,23 +555,23 @@ describe("UI bars test suite", function()
       hollow.keymap.set_leader("<C-Space>", { timeout_ms = 1200 })
       hollow.keymap.set("<leader>x", function() end, { desc = "test leader" })
       local leader_key, leader_mods = hollow.keymap.parse_chord("<C-Space>")
-      harness.assert_true(on_key(leader_key, leader_mods), "leader key should activate leader mode")
+      assert.is_true(on_key(leader_key, leader_mods), "leader key should activate leader mode")
       local leader_bar = hollow.ui._bottombar_state()
-      harness.assert_true(leader_bar ~= nil, "bottombar should show in leader mode")
-      harness.assert_true(
+      assert.is_true(leader_bar ~= nil, "bottombar should show in leader mode")
+      assert.is_true(
         leader_bar.items[1].text:find("<leader>", 1, true) ~= nil,
         "leader mode widget should identify leader mode"
       )
-      harness.assert_true(
+      assert.is_true(
         #leader_bar.items >= 2,
         "leader mode should render the mode widget and legend region"
       )
-      harness.assert_true(
+      assert.is_true(
         leader_bar.items[#leader_bar.items].text:find("x", 1, true) ~= nil,
         "leader mode should show the next leader keys"
       )
-      harness.assert_true(on_key("z", 0), "unmatched leader continuation should clear leader mode")
-      harness.assert_true(
+      assert.is_true(on_key("z", 0), "unmatched leader continuation should clear leader mode")
+      assert.is_true(
         hollow.ui._bottombar_state() == nil,
         "bottombar should clear immediately after leader mode resets"
       )
@@ -582,24 +580,27 @@ describe("UI bars test suite", function()
 
   describe("copy mode bottombar", function()
     it("shows copy mode status and legend", function()
+      hollow.ui.leader_preview.configure({ mode = "bottombar" })
+      hollow.keymap.set_leader("<C-Space>", { timeout_ms = 1200 })
+      hollow.keymap.set("<leader>x", function() end, { desc = "test leader" })
       local leader_key, leader_mods = hollow.keymap.parse_chord("<C-Space>")
-      harness.assert_true(
+      assert.is_true(
         on_key(leader_key, leader_mods),
         "leader key should activate leader mode again"
       )
 
       hollow.action.copy_mode()
       local copy_bar = hollow.ui._bottombar_state()
-      harness.assert_true(copy_bar ~= nil, "bottombar should show in copy mode")
-      harness.assert_true(
+      assert.is_true(copy_bar ~= nil, "bottombar should show in copy mode")
+      assert.is_true(
         copy_bar.items[1].text:find("COPY", 1, true) ~= nil,
         "copy mode widget should identify copy mode"
       )
-      harness.assert_true(
+      assert.is_true(
         copy_bar.items[2].text:find("/search", 1, true) ~= nil,
         "copy mode should show search status"
       )
-      harness.assert_true(
+      assert.is_true(
         copy_bar.items[#copy_bar.items].text:find("Move", 1, true) ~= nil,
         "copy mode should show key legend hints"
       )
@@ -608,7 +609,7 @@ describe("UI bars test suite", function()
     it("hides after special modes clear", function()
       hollow.action.copy_mode_exit()
       on_key("z", 0)
-      harness.assert_true(
+      assert.is_true(
         hollow.ui._bottombar_state() == nil,
         "bottombar should hide again after special modes clear"
       )
@@ -619,16 +620,16 @@ describe("UI bars test suite", function()
     it("shows quick select mode and key legend", function()
       hollow._emit_builtin_event("quick_select:changed", { active = true, action = "open" })
       local quick_select_bar = hollow.ui._bottombar_state()
-      harness.assert_true(quick_select_bar ~= nil, "bottombar should show in quick select mode")
-      harness.assert_true(
+      assert.is_true(quick_select_bar ~= nil, "bottombar should show in quick select mode")
+      assert.is_true(
         quick_select_bar.items[1].text:find("QUICK SELECT", 1, true) ~= nil,
         "quick select widget should identify mode"
       )
-      harness.assert_true(
+      assert.is_true(
         quick_select_bar.items[2].text:find("open/copy", 1, true) ~= nil,
         "quick select widget should identify mixed action"
       )
-      harness.assert_true(
+      assert.is_true(
         quick_select_bar.items[#quick_select_bar.items].text:find("Choose", 1, true) ~= nil,
         "quick select should show key legend hints"
       )
@@ -636,7 +637,7 @@ describe("UI bars test suite", function()
 
     it("hides after quick select exits", function()
       hollow._emit_builtin_event("quick_select:changed", { active = false, action = "open" })
-      harness.assert_true(
+      assert.is_true(
         hollow.ui._bottombar_state() == nil,
         "bottombar should hide after quick select exits"
       )
@@ -657,22 +658,22 @@ describe("UI bars test suite", function()
         action = "command",
         pattern_index = nil,
       })
-      harness.assert_equal(
-        quick_select_action_event.text,
+      assert.equals(
         "src/main.zig",
+        quick_select_action_event.text,
         "quick-select action event should expose matched text"
       )
-      harness.assert_equal(
-        quick_select_action_event.kind,
+      assert.equals(
         "filename",
+        quick_select_action_event.kind,
         "quick-select action event should expose match kind"
       )
-      harness.assert_equal(
-        quick_select_action_event.action,
+      assert.equals(
         "command",
+        quick_select_action_event.action,
         "quick-select action event should expose executed action"
       )
-      harness.assert_true(
+      assert.is_true(
         quick_select_was_inactive_during_action,
         "quick-select should exit before action event dispatch"
       )

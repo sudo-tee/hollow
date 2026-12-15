@@ -134,6 +134,12 @@ function M.host_now_ms(host_api)
   return math.floor(os.time() * 1000)
 end
 
+---@param value any
+---@return string
+function M.trim(value)
+  return type(value) == "string" and value:match("^%s*(.-)%s*$") or ""
+end
+
 -- Path utilities
 ---@return table
 local function current_platform()

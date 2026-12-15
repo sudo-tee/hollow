@@ -1,6 +1,4 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;" .. package.path
 local harness = require("tests.harness")
-local json = require("dkjson")
 
 describe("empty state snapshots", function()
   it("preserves empty select, mux, and activity views", function()
@@ -9,15 +7,7 @@ describe("empty state snapshots", function()
     local stack = require("hollow.state").get().ui.overlay_stack
     local ctx = { width = 800, height = 600, cell_w = 8, cell_h = 19 }
     local function snapshot()
-      local nodes = json.decode(json.encode(stack[#stack]._layout_surface:snapshot(ctx)))
-      for _, node in ipairs(nodes) do
-        for _, field in ipairs({ "id", "reveal", "scrollbar_id" }) do
-          if node[field] then
-            node[field] = node[field]:gsub("^layout:%d+:", "test:")
-          end
-        end
-      end
-      return nodes
+      return harness.snapshot_surface(stack[#stack]._layout_surface, ctx)
     end
     ui.select.open({ items = {} })
     local snapshots = { snapshot() }

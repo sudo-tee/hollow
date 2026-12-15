@@ -1,4 +1,3 @@
-package.path = "src/lua/?.lua;src/lua/?/init.lua;" .. package.path
 local harness = require("tests.harness")
 describe("toggleable TUI example test suite", function()
   it("docks the split and toggles it by tag", function()

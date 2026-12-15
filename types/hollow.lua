@@ -3264,6 +3264,8 @@ function leader_preview.configure(opts) end
 ---@field rich_height fun(children: HollowUiChild[], ctx?: HollowUiLayoutContext): number
 ---@field program_status HollowUiKitProgramStatus
 ---@field workspace_menu fun(event: HollowUiBarNodePayload, switch?: fun())
+---@field notify_warn fun(message: string, ttl_ms: number)
+---@field mux_layout_events fun(...: string): string[]
 ---@field stylesheet HollowUiKitStylesheet
 ---@field hover fun(style: HollowUiNodeStyle, hovered_id?: string): HollowUiNodeStyle
 ---@field highlight fun(nodes: HollowUiRenderableNode[]|nil, query: string, match_style: HollowUiNodeStyle): HollowUiRenderableNode[]
@@ -3941,6 +3943,7 @@ hollow.platform = {
 ---@field hex_luminance fun(hex:string): number
 
 ---@class HollowUtilNamespace
+---@field trim fun(value: any): string
 ---@field clone_value fun(value:any, seen:table|nil): any
 ---@field merge_tables fun(dst:table, src:table): table
 ---@field unsupported fun(name:string)

@@ -57,27 +57,21 @@ pub const Query = struct {
                 break :req .{ .id = 0, .op = .resume_inspect, .session = self.session.?, .pane = self.inspect_pane orelse return error.InvalidPane };
             },
         });
-        for (0..2) |_| {
-            const message = connection.poll() orelse return .pending;
-            var transferred = false;
-            defer if (!transferred) message.deinit();
-            if (message.kind == .welcome) continue;
-            if (message.kind != .reply or message.request_id != self.request_id) return error.InvalidReply;
-            const parsed = try p.parse(p.Reply, self.allocator, message.payload);
-            errdefer parsed.deinit();
-            if (parsed.value.id != self.request_id.?) return error.InvalidReply;
-            if (!parsed.value.ok) {
-                defer parsed.deinit();
-                if (parsed.value.@"error") |text| self.remote = try self.allocator.dupe(u8, text);
-                return .{ .failed = self.fail(error.Rejected, .rejected) };
-            }
-            if (self.op == .list and parsed.value.sessions == null) return error.InvalidReply;
-            if (self.op == .resume_candidates and parsed.value.resume_candidates == null) return error.InvalidReply;
-            self.finished = true;
-            transferred = true;
-            return .{ .done = .{ .message = message, .reply = parsed } };
+        const message = try connection.pollReply(self.request_id.?) orelse return .pending;
+        var transferred = false;
+        defer if (!transferred) message.deinit();
+        const parsed = try p.parse(p.Reply, self.allocator, message.payload);
+        defer if (!transferred) parsed.deinit();
+        if (parsed.value.id != self.request_id.?) return error.InvalidReply;
+        if (!parsed.value.ok) {
+            if (parsed.value.@"error") |text| self.remote = try self.allocator.dupe(u8, text);
+            return .{ .failed = self.fail(error.Rejected, .rejected) };
         }
-        return .pending;
+        if (self.op == .list and parsed.value.sessions == null) return error.InvalidReply;
+        if (self.op == .resume_candidates and parsed.value.resume_candidates == null) return error.InvalidReply;
+        self.finished = true;
+        transferred = true;
+        return .{ .done = .{ .message = message, .reply = parsed } };
     }
 
     fn outcome(self: *Query) open.Outcome {
