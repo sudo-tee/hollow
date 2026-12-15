@@ -387,7 +387,7 @@ Catch new slop automatically in local and CI harness runs without slowing down n
 - [x] Phase 3C: Prune trivial Lua tests and merge 1-test micro-files
 - [x] Phase 3D: Extract snapshot helper and shrink oversized JSON snapshot fixtures
 - [x] Phase 4: Deduplicate Lua helpers, confirmation modals, and rename `ui/inline.lua`
-- [ ] Phase 5: Split oversized Lua `M.setup` closures and `harness.lua`
+- [x] Phase 5: Split oversized Lua `M.setup` closures and `harness.lua`
 - [ ] Phase 6A: Split `src/lua_bridge.zig`
 - [ ] Phase 6B: Split `src/render/sokol_runtime.zig`
 - [ ] Phase 6C: Trim `src/app.zig`
@@ -439,3 +439,13 @@ Catch new slop automatically in local and CI harness runs without slowing down n
   The old import still works with only the embedded module searcher.
 - Lua, bundled LuaJIT, harness tests, and the Windows build passed.
   The full StyLua check reports the same 23 previously unformatted files.
+
+### Phase 5
+
+- Split `hollow.term` into `term/{tags,snapshots,run,sessions,input,panes}.lua` behind `term.lua`.
+  Moved `hollow.term.run_domain_process` into `M.setup` so it uses the passed `hollow` and `host_api` references instead of globals.
+- Split `hollow.actions` into `actions/{registry,builtins,workspace_moves}.lua` behind `actions.lua`.
+- Split `hollow.ui.shared` into `ui/{palettes,chrome,search,text_nodes}.lua` with `attach(target)` wiring so monkey-patched `shared` methods remain observable by internal callers.
+- Split `activity_center/widget.lua` into `format.lua`, `render.lua`, and `keymap.lua` using only `hollow.bundled.activity_center.*` and public `hollow.ui.kit` seams.
+- Split `src/lua/tests/harness.lua` into `harness/{host_runtime,host_term,host_ui}.lua` and replaced hardcoded bundled-plugin module lists with directory discovery.
+- `zig build test-lua` (1,160 passed), `zig build test-luajit`, `zig build test-harness`, `zig build test`, and `stylua --check` on all touched files passed.
