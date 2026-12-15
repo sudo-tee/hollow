@@ -151,17 +151,16 @@ hollow.ui.topbar.mount(hollow.ui.topbar.new({
 }))
 ```
 
-The shipped configuration shows Split Right and Split Down by default.
-Minimize, Maximize/Restore, and Close remain hidden unless enabled.
+The shipped configuration shows Split Right, Split Down, Minimize, Maximize/Restore, and Close by default.
 Each button can be configured independently:
 
 ```lua
 hollow.ui.topbar.configure({
   split_right = false,
   split_down = false,
-  minimize = true,
-  maximize = true,
-  close = true,
+  minimize = false,
+  maximize = false,
+  close = false,
 })
 ```
 

@@ -38,7 +38,6 @@ local hollow = require("hollow")
 hollow.config.set({
   fonts = { size = 16, family = "Cascadia Mono" },
   scrollback = 128_000_000,
-  window_titlebar_show = false,
 })
 ```
 
@@ -48,14 +47,19 @@ Reload at runtime with `<leader>uu` (binds `hollow.config.reload()`).
 
 ### Window
 
+Hollow hides the OS title bar by default and shows Minimize, Maximize/Restore, and Close in its top bar.
+To restore the OS title bar and hide Hollow's window buttons:
+
 ```lua
 hollow.config.set({
   window_title = "hollow",
   window_width = 1600,
   window_height = 1000,
-  window_titlebar_show = false, -- hide the OS title bar
+  window_titlebar_show = true,
   padding = 5,
 })
+
+hollow.ui.topbar.configure({ minimize = false, maximize = false, close = false })
 ```
 
 ### Fonts

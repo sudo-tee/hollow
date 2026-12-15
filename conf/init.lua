@@ -46,6 +46,7 @@ hollow.config.set({
   window_title = "hollow",
   window_width = 1440,
   window_height = 900,
+  window_titlebar_show = false,
   restore_window_placement = true, -- Windows: remember window size, position, and maximized state
   top_bar_mode = "always",
   split_width = 1,
@@ -70,7 +71,6 @@ hollow.config.set({
   },
   -- Hover buttons on a pane's top edge; see hollow.ui.pane_controls.
   pane_controls = require("hollow.ui.pane_controls").defaults(),
-  window_titlebar_show = true,
   scrollbar = {
     enabled = false,
     width = 12,
@@ -103,6 +103,9 @@ hollow.ui.topbar.configure({
   time = false,
   split_right = true,
   split_down = true,
+  minimize = true,
+  maximize = true,
+  close = true,
   workspace = {
     style = function()
       return {
@@ -339,7 +342,7 @@ hollow.keymap.default(
 -- hollow.config.set({
 --   default_domain = "pwsh",
 --   top_bar_mode = "always",
---   window_titlebar_show = false,
+--   window_titlebar_show = true,
 --   fonts = { size = 16, family = "Consolas" },
 --   watch_dirs = {
 --     "./local",
