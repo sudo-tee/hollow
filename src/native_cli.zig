@@ -1920,25 +1920,7 @@ fn jsonObjectString(object: std.json.ObjectMap, key: []const u8) ?[]const u8 {
     };
 }
 
-fn appendJsonString(allocator: std.mem.Allocator, list: *std.ArrayListUnmanaged(u8), value: []const u8) !void {
-    try list.append(allocator, '"');
-    for (value) |ch| {
-        switch (ch) {
-            '\\' => try list.appendSlice(allocator, "\\\\"),
-            '"' => try list.appendSlice(allocator, "\\\""),
-            '\n' => try list.appendSlice(allocator, "\\n"),
-            '\r' => try list.appendSlice(allocator, "\\r"),
-            '\t' => try list.appendSlice(allocator, "\\t"),
-            0...8, 11, 12, 14...31 => {
-                var buf: [6]u8 = undefined;
-                _ = try std.fmt.bufPrint(&buf, "\\u{X:0>4}", .{ch});
-                try list.appendSlice(allocator, &buf);
-            },
-            else => try list.append(allocator, ch),
-        }
-    }
-    try list.append(allocator, '"');
-}
+const appendJsonString = @import("json_util.zig").appendJsonString;
 
 fn writeJsonValue(value: std.json.Value, pretty: bool, stderr: bool) !void {
     var out: std.Io.Writer.Allocating = .init(std.heap.page_allocator);

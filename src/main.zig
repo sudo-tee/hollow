@@ -582,25 +582,7 @@ fn printAvailableFontsJson(allocator: std.mem.Allocator, families: []const font_
     try writeConsoleText(list.items);
 }
 
-fn appendJsonString(allocator: std.mem.Allocator, list: *std.ArrayListUnmanaged(u8), value: []const u8) !void {
-    try list.append(allocator, '"');
-    for (value) |ch| {
-        switch (ch) {
-            '\\' => try list.appendSlice(allocator, "\\\\"),
-            '"' => try list.appendSlice(allocator, "\\\""),
-            '\n' => try list.appendSlice(allocator, "\\n"),
-            '\r' => try list.appendSlice(allocator, "\\r"),
-            '\t' => try list.appendSlice(allocator, "\\t"),
-            0...8, 11, 12, 14...31 => {
-                var buf: [6]u8 = undefined;
-                _ = try std.fmt.bufPrint(&buf, "\\u{X:0>4}", .{ch});
-                try list.appendSlice(allocator, &buf);
-            },
-            else => try list.append(allocator, ch),
-        }
-    }
-    try list.append(allocator, '"');
-}
+const appendJsonString = @import("json_util.zig").appendJsonString;
 
 fn fontFamilyMatchesQuery(family: font_config.FontFamilyInfo, query: ?[]const u8) bool {
     const q = query orelse return true;
@@ -663,6 +645,7 @@ fn windowsStdHandle(stream_id: win32.DWORD) ?std.Io.File {
 }
 
 test {
+    _ = @import("json_util.zig");
     _ = @import("app/session_controller.zig");
     _ = @import("app/session_open.zig");
     _ = @import("app/session_query.zig");

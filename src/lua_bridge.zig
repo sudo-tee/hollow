@@ -1007,27 +1007,7 @@ pub const BottomBarLayout = struct {
     height_px: u32 = 0,
 };
 
-fn deinitJsonValue(allocator: std.mem.Allocator, value: std.json.Value) void {
-    switch (value) {
-        .number_string => |v| allocator.free(v),
-        .string => |v| allocator.free(v),
-        .array => |arr| {
-            for (arr.items) |item| deinitJsonValue(allocator, item);
-            var owned = arr;
-            owned.deinit();
-        },
-        .object => |obj| {
-            var owned = obj;
-            var it = owned.iterator();
-            while (it.next()) |entry| {
-                allocator.free(entry.key_ptr.*);
-                deinitJsonValue(allocator, entry.value_ptr.*);
-            }
-            owned.deinit(allocator);
-        },
-        else => {},
-    }
-}
+const deinitJsonValue = @import("json_util.zig").deinitJsonValue;
 
 pub const HtpQueryResult = struct {
     success: bool,
