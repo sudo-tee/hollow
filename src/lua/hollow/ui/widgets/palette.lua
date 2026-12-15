@@ -1,6 +1,7 @@
 local c = require("hollow.ui.components")
 local categories = require("hollow.ui.behaviors.categories")
 local category_row = require("hollow.ui.components.category")
+local history_file = require("hollow.ui.widgets.lua_repl.history_file")
 local keycap = require("hollow.ui.keycap")
 local list_item = require("hollow.ui.components.list_item")
 local list_row = require("hollow.ui.recipes.list_row")
@@ -65,7 +66,9 @@ local function new_entry(fields)
 end
 
 -- Keep names only. Resolve availability and callbacks anew on each open.
-local recent = {}
+local RECENT_FILE = "command_palette_history"
+local RECENT_LIMIT = 5
+local recent
 local function remember(name)
   for i, previous in ipairs(recent) do
     if previous == name then
@@ -74,7 +77,8 @@ local function remember(name)
     end
   end
   table.insert(recent, 1, name)
-  recent[6] = nil
+  recent[RECENT_LIMIT + 1] = nil
+  history_file.save(recent, RECENT_FILE)
 end
 
 local providers = {}
@@ -308,6 +312,9 @@ function ui.command_palette.open(opts)
   end
   local category_keys = {}
   local ranks
+  if not opts.entries then
+    recent = recent or history_file.load(RECENT_FILE, RECENT_LIMIT)
+  end
   if not opts.entries and #recent > 0 then
     ranks = {}
     category_keys["palette:recent"] = 0

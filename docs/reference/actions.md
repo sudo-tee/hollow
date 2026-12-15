@@ -167,7 +167,8 @@ usual categories, or clear the query to see Recent again.
 Only successful palette invocations count. An action that reports failure
 or returns `false` stays out of the list. Asynchronous work can still fail
 after an action returns. Custom pickers and keyboard shortcuts leave the
-order alone. The palette keeps only action names in memory until Lua reloads.
+order alone. The palette saves only action names and restores the list across
+restarts and configuration reloads.
 
 ## Debug actions
 

@@ -1,4 +1,4 @@
--- Keeps console histories between launches in the user data directory.
+-- Keeps histories between launches in the user data directory.
 -- One entry per line; backslashes and newlines are escaped so multi-line
 -- entries stay on one line. Read or write failures only lose history.
 local util = require("hollow.util")
@@ -17,7 +17,7 @@ local function decode(line)
   return (line:gsub("\\(.)", { ["\\"] = "\\", n = "\n" }))
 end
 
-function M.load(name)
+function M.load(name, limit)
   local ok, text = pcall(function()
     local file = path(name)
     return host.path_exists(file) and host.read_file(file) or ""
@@ -25,6 +25,9 @@ function M.load(name)
   local entries = {}
   for line in (ok and text or ""):gmatch("[^\r\n]+") do
     table.insert(entries, decode(line))
+    if #entries == limit then
+      break
+    end
   end
   return entries
 end
@@ -34,7 +37,9 @@ function M.save(entries, name)
   for i, entry in ipairs(entries) do
     lines[i] = encode(entry)
   end
-  pcall(host.write_file, path(name), table.concat(lines, "\n") .. "\n")
+  pcall(function()
+    host.write_file(path(name), table.concat(lines, "\n") .. "\n")
+  end)
 end
 
 return M

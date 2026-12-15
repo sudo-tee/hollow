@@ -2,8 +2,12 @@ package.path = "src/lua/?.lua;src/lua/?/init.lua;" .. package.path
 local harness = require("tests.harness")
 
 describe("recent palette actions", function()
-  local function fixture()
-    local h = harness.boot().hollow
+  local function fixture(saved_files)
+    local env = harness.boot()
+    local h = env.hollow
+    for path, contents in pairs(saved_files or {}) do
+      env.recorded.files[path] = contents
+    end
     local list
     local actions = {}
     for i = 1, 7 do
@@ -36,15 +40,16 @@ describe("recent palette actions", function()
       end
       error("missing action " .. name)
     end
-    return open, choose, actions
+    return open, choose, actions, env.recorded.files
   end
 
-  it("promotes the last five successful choices once each", function()
-    local open, choose = fixture()
+  it("restores the last five successful choices once each after a fresh boot", function()
+    local open, choose, _, files = fixture()
     for i = 1, 7 do
       choose("example_" .. i)
     end
     choose("example_4")
+    open = fixture(files)
     local flat = open()
     assert.are.equal("Recent", flat[1].label)
     local names = {}
@@ -54,7 +59,13 @@ describe("recent palette actions", function()
       end
     end
     assert.are.same({
-      "example_4", "example_6", "example_5", "example_3", "example_2", "example_1", "example_7",
+      "example_4",
+      "example_6",
+      "example_5",
+      "example_3",
+      "example_2",
+      "example_1",
+      "example_7",
     }, names)
     assert.are.equal("Tab", flat[7].label)
   end)
